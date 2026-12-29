@@ -10,6 +10,7 @@ import {
   PackStats,
   Polarity,
 } from '../types/pack';
+import { EXTRA_CELL_SPECS } from '../data/cellLibrary';
 
 export const CELL_SPECS: Record<CellModelId, CellSpec> = {
   '32140': {
@@ -120,7 +121,13 @@ export const CELL_SPECS: Record<CellModelId, CellSpec> = {
     oemSleeveLabel: 'POUCH 50',
     unitPriceCny: 88,
   },
+  ...Object.fromEntries(EXTRA_CELL_SPECS.map((s) => [s.id, s])),
 };
+
+/** Resolve the effective cell spec: custom cell wins, then library, then 32140 fallback. */
+export function resolveSpec(snapshot: PackSnapshot): CellSpec {
+  return snapshot.customCell ?? CELL_SPECS[snapshot.cellModelId] ?? CELL_SPECS['32140'];
+}
 
 /** Returns horizontal X width and Z depth footprint (mm) for any cell form */
 export function getCellFootprintMm(spec: CellSpec): { w: number; d: number } {

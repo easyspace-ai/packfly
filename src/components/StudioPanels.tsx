@@ -82,7 +82,7 @@ export function LayersDockPanel({
     tab: 'layout' | 'box' | 'hardware';
     dot: string;
   }> = [
-    { id: 'cells', label: '电芯阵列', visible: true, locked: cellsLocked, onToggle: () => {}, onLock: onToggleCellsLocked, tab: 'layout', dot: '#2563eb' },
+    { id: 'cells', label: '电芯阵列', visible: visibility.cells !== false, locked: cellsLocked, onToggle: () => onToggleVisibility('cells'), onLock: onToggleCellsLocked, tab: 'layout', dot: '#2563eb' },
     { id: 'holders', label: '定位支架', visible: visibility.holders, onToggle: () => onToggleVisibility('holders'), tab: 'layout', dot: '#64748b' },
     { id: 'busbars', label: '汇流排 / 焊点', visible: visibility.busbars, onToggle: () => onToggleVisibility('busbars'), tab: 'hardware', dot: '#c97b4c' },
     { id: 'bms', label: '采样线 / BMS', visible: visibility.bms, onToggle: () => onToggleVisibility('bms'), tab: 'hardware', dot: '#059669' },

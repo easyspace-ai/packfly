@@ -695,6 +695,7 @@ export function PackViewport3D(props: PackViewportProps) {
         ? topBusbarLayer.position.y + thickMm * MM + 0.011
         : baseFloorY + stackH + 0.025;
       numbersLayer.visible = propsRef.current.visibility.numbers;
+      cellsLayer.visible = propsRef.current.visibility.cells !== false;
       bmsLayer.position.y = baseFloorY + e * 0.85;
       wrapLayer.position.y = baseFloorY + e * 0.1;
       gasketLayer.position.y = enc.innerH * MM + enc.wallT * MM + e * 0.9;

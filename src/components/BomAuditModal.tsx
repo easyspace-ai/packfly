@@ -20,6 +20,8 @@ import {
   exportProjectJson,
   exportSopSvg,
 } from '../utils/packEngineering';
+import { exportStep, exportStlZip, exportUnfoldDxf, openQuoteReport } from '../export/delivery';
+import { buildQuoteHtml } from '../export/quoteReport';
 import {
   BusbarConfig,
   CellInstance,
@@ -390,7 +392,86 @@ export function BomAuditModal({
                     <FileText className="h-3.5 w-3.5 text-[#475668]" />
                     <span>方案 (.json)</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportStlZip(snapshot, spec, packLabel);
+                      onNotify(`已导出分件 STL：OpenPack_STL分件_${packLabel}.zip`);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[#7c3aed]" />
+                    <span>分件 STL (.zip)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportStep(snapshot, spec, packLabel);
+                      onNotify(`已导出 STEP（faceted 壳）：OpenPack_${packLabel}.step`);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[#7c3aed]" />
+                    <span>STEP 装配</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportUnfoldDxf(snapshot, packLabel);
+                      onNotify(`已导出钣金展开图：OpenPack_钣金展开_${packLabel}.dxf`);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 text-[#b45309]" />
+                    <span>钣金展开 (.dxf)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ok = openQuoteReport(
+                        buildQuoteHtml({
+                          projectName: packLabel,
+                          snapshot,
+                          stats,
+                          bom,
+                          terms: { marginPct: 15, qty: 1, taxPct: 13, extraCny: 0 },
+                          includeCosts: true,
+                        }),
+                        `${packLabel} 报价单`,
+                      );
+                      onNotify(ok ? '报价单已打开，打印对话框选「另存为 PDF」' : '浏览器拦截了新窗口，请允许弹窗后重试');
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-[#dc2626]" />
+                    <span>报价单 PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ok = openQuoteReport(
+                        buildQuoteHtml({
+                          projectName: packLabel,
+                          snapshot,
+                          stats,
+                          bom,
+                          terms: { marginPct: 15, qty: 1, taxPct: 13, extraCny: 0 },
+                          includeCosts: false,
+                        }),
+                        `${packLabel} 客户报价单`,
+                      );
+                      onNotify(ok ? '客户版报价单已打开（不含成本明细）' : '浏览器拦截了新窗口，请允许弹窗后重试');
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-[#059669]" />
+                    <span>客户报价单</span>
+                  </button>
                 </div>
+                <p className="text-[11px] leading-relaxed text-[#64748b]">
+                  STL/STEP 为包络几何（支架包络盒、箱体六面盒，开孔未布尔切除）；开孔轮廓在钣金展开 DXF 的 CUT 图层。STEP 为
+                  faceted 曲面壳，非 B-rep 实体。
+                </p>
               </div>
             </div>
           )}

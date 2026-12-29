@@ -12,6 +12,7 @@ import {
 } from '../types/pack';
 import { COMPONENT_SPECS } from './enclosureComponents';
 import { computeBusbarSegments, getSeriesColor, round2 } from './packMath';
+import type { PriceOverrides } from '../data/prices';
 
 export interface DfmCheckItem {
   id: string;
@@ -244,12 +245,14 @@ export function computeBom(params: {
   components: EnclosureComponentInstance[];
   stats: PackStats;
   loadCurrentA: number;
+  prices?: PriceOverrides;
+  holderUnitPriceCny?: number;
 }): BomSummary {
   const { cells, spec, enclosure, busbarConfig, components, stats, loadCurrentA } = params;
   const items: BomLineItem[] = [];
 
   // 1. Cells
-  const cellUnitPrice = spec.unitPriceCny ?? CELL_UNIT_PRICE_CNY[spec.id] ?? 20;
+  const cellUnitPrice = params.prices?.cellUnitPriceCny ?? spec.unitPriceCny ?? CELL_UNIT_PRICE_CNY[spec.id] ?? 20;
   items.push({
     id: 'bom_cells',
     category: '电芯',
@@ -263,7 +266,7 @@ export function computeBom(params: {
   });
 
   // 2. Upper & Lower Cell Holders
-  const holderUnit = round2(12 + cells.length * 0.45);
+  const holderUnit = params.holderUnitPriceCny ?? params.prices?.holderUnitCny ?? round2(12 + cells.length * 0.45);
   items.push({
     id: 'bom_holders',
     category: '结构与绝缘',
@@ -294,7 +297,7 @@ export function computeBom(params: {
   // 4. Stamped Busbars (Top + Bottom + Bridges)
   const segments = computeBusbarSegments(cells, spec);
   const density = BUSBAR_DENSITY_G_CM3[busbarConfig.material];
-  const pricePerKg = BUSBAR_PRICE_PER_KG[busbarConfig.material];
+  const pricePerKg = params.prices?.busbarPricePerKg?.[busbarConfig.material] ?? BUSBAR_PRICE_PER_KG[busbarConfig.material];
   let busbarVolCm3 = 0;
   const barWmm = spec.diameterMm * 0.56;
   for (const s of segments) {
@@ -321,7 +324,7 @@ export function computeBom(params: {
 
   // 5. Smart BMS Board + Sampling Harness + NTC
   const bmsTierA = loadCurrentA <= 60 ? 60 : loadCurrentA <= 100 ? 100 : loadCurrentA <= 150 ? 150 : 200;
-  const bmsPrice = round2(115 + stats.seriesCount * 8.5 + bmsTierA * 1.4);
+  const bmsPrice = params.prices?.bmsBaseCny ?? round2(115 + stats.seriesCount * 8.5 + bmsTierA * 1.4);
   items.push({
     id: 'bom_bms',
     category: 'BMS 与线束',
@@ -399,7 +402,7 @@ export function computeBom(params: {
   const materialTotalCny = round2(items.reduce((sum, it) => sum + it.subtotalCny, 0));
   const totalWeightKg = round2(items.reduce((sum, it) => sum + it.weightKg, 0));
   const weldPointsCount = cells.length * 4; // 2 welds top + 2 welds bottom per cell
-  const laborAndWeldingCny = round2(120 + weldPointsCount * 0.35 + components.length * 12);
+  const laborAndWeldingCny = round2(120 + weldPointsCount * (params.prices?.laborPerWeldCny ?? 0.35) + components.length * 12);
   const grandTotalCny = round2(materialTotalCny + laborAndWeldingCny);
   const wh = Math.max(1, stats.energyKwh * 1000);
 

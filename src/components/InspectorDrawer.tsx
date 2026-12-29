@@ -43,6 +43,9 @@ import {
 } from '../utils/enclosureComponents';
 import { ThermalBusbarEstimate } from '../utils/packEngineering';
 import { CELL_SPECS, getSeriesColor } from '../utils/packMath';
+import type { PackSnapshot } from '../types/pack';
+import type { PriceOverrides } from '../data/prices';
+import { BmsHolderWrapSection, CustomCellSection, PriceSection } from './ParamSections';
 
 interface InspectorDrawerProps {
   open: boolean;
@@ -105,6 +108,12 @@ interface InspectorDrawerProps {
   onChangeTab?: (tab: InspectorTabId) => void;
   embedded?: boolean;
   onResetDemo: () => void;
+  snapshot?: PackSnapshot;
+  onPatchSnapshot?: (patch: Partial<PackSnapshot>) => void;
+  prices?: PriceOverrides;
+  onChangePrices?: (p: PriceOverrides) => void;
+  onUpdateCutout?: (id: string, patch: Partial<EnclosureCutout>) => void;
+  onUpdateManualLink?: (id: string, patch: Partial<ManualBusbarLink>) => void;
 }
 
 export type InspectorTabId = 'layout' | 'box' | 'hardware' | 'guide';
@@ -448,13 +457,36 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                             : 'border-[#e6ecf2] bg-[#f8fafc]'
                         }`}
                       >
-                        <div className="min-w-0 truncate">
+                        <div className="min-w-0">
                           <span className="font-medium text-[#111827]">
                             {c.label || c.shape}
                           </span>
-                          <span className="ml-1.5 text-[11.5px] text-[#64748b] font-mono-num">
-                            {faceLabel} · {Math.round(c.widthMm)}×{Math.round(c.heightMm)}
-                          </span>
+                          <span className="ml-1.5 text-[11.5px] text-[#64748b]">{faceLabel}</span>
+                          {props.onUpdateCutout && (
+                            <span className="mt-1 flex items-center gap-1 text-[11px] text-[#64748b]">
+                              {(
+                                [
+                                  ['宽', 'widthMm'],
+                                  ['高', 'heightMm'],
+                                  ['u', 'u'],
+                                  ['v', 'v'],
+                                ] as Array<[string, 'widthMm' | 'heightMm' | 'u' | 'v']>
+                              ).map(([label, key]) => (
+                                <label key={key} className="flex items-center gap-0.5">
+                                  {label}
+                                  <input
+                                    type="number"
+                                    className="w-14 rounded border border-[#d1dae5] bg-white px-1 py-0.5 font-mono-num text-[11px]"
+                                    value={Math.round(c[key])}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value);
+                                      if (Number.isFinite(v)) props.onUpdateCutout?.(c.id, { [key]: v });
+                                    }}
+                                  />
+                                </label>
+                              ))}
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {c.conflict && (
@@ -812,6 +844,10 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
               </div>
             </div>
 
+            {props.snapshot && props.onPatchSnapshot && (
+              <CustomCellSection snapshot={props.snapshot} onPatch={props.onPatchSnapshot} />
+            )}
+
             <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
               <div className="flex items-center justify-between">
                 <span className="text-[12.5px] font-semibold text-[#111827]">垂直叠层数</span>
@@ -1076,6 +1112,18 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
               </button>
             </div>
 
+            {props.snapshot && props.onPatchSnapshot && (
+              <BmsHolderWrapSection
+                snapshot={props.snapshot}
+                seriesCount={stats.seriesCount}
+                loadCurrentA={props.loadCurrentA}
+                onPatch={props.onPatchSnapshot}
+              />
+            )}
+            {props.prices && props.onChangePrices && (
+              <PriceSection prices={props.prices} onChange={props.onChangePrices} />
+            )}
+
             {/* Manual Busbar Wiring Links */}
             <div className="space-y-2 border-t border-[#e6ecf2] pt-4">
               <div className="flex items-center justify-between">
@@ -1103,8 +1151,65 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                       key={ml.id}
                       className="flex items-center justify-between rounded-md border border-[#e6ecf2] bg-[#f8fafc] px-2.5 py-1.5 text-xs"
                     >
-                      <span className="truncate font-mono-num text-[#111827]">
-                        跨接 #{idx + 1} · {ml.fromCellId.slice(-4)} → {ml.toCellId.slice(-4)}
+                      <span className="min-w-0">
+                        <span className="block truncate font-mono-num text-[#111827]">
+                          跨接 #{idx + 1} · {ml.fromCellId.slice(-4)} → {ml.toCellId.slice(-4)}
+                          {ml.waypoints?.length ? ` · ${ml.waypoints.length} 拐点` : ''}
+                        </span>
+                        {props.onUpdateManualLink && (
+                          <span className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-[#64748b]">
+                            <label className="flex items-center gap-0.5">
+                              宽
+                              <input
+                                type="number"
+                                className="w-12 rounded border border-[#d1dae5] bg-white px-1 py-0.5 font-mono-num"
+                                value={ml.widthMm ?? 20}
+                                onChange={(e) => props.onUpdateManualLink?.(ml.id, { widthMm: Number(e.target.value) || 20 })}
+                              />
+                            </label>
+                            <label className="flex items-center gap-0.5">
+                              厚
+                              <input
+                                type="number"
+                                step={0.1}
+                                className="w-12 rounded border border-[#d1dae5] bg-white px-1 py-0.5 font-mono-num"
+                                value={ml.thicknessMm ?? 1.5}
+                                onChange={(e) => props.onUpdateManualLink?.(ml.id, { thicknessMm: Number(e.target.value) || 1.5 })}
+                              />
+                            </label>
+                            <select
+                              className="rounded border border-[#d1dae5] bg-white px-1 py-0.5"
+                              value={ml.material ?? 'copper'}
+                              onChange={(e) =>
+                                props.onUpdateManualLink?.(ml.id, { material: e.target.value as BusbarMaterialType })
+                              }
+                            >
+                              <option value="copper">紫铜</option>
+                              <option value="nickel">纯镍</option>
+                              <option value="tinned">镀锡铜</option>
+                            </select>
+                            <button
+                              type="button"
+                              className="rounded border border-[#d8e0e8] bg-white px-1.5 py-0.5 hover:border-[#93c5fd]"
+                              onClick={() =>
+                                props.onUpdateManualLink?.(ml.id, {
+                                  waypoints: [...(ml.waypoints ?? []), { x: 0, z: 0 }],
+                                })
+                              }
+                            >
+                              +拐点(中心)
+                            </button>
+                            {(ml.waypoints?.length ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                className="rounded border border-[#d8e0e8] bg-white px-1.5 py-0.5 hover:border-[#f2b8b5]"
+                                onClick={() => props.onUpdateManualLink?.(ml.id, { waypoints: [] })}
+                              >
+                                清拐点
+                              </button>
+                            )}
+                          </span>
+                        )}
                       </span>
                       <button
                         type="button"
@@ -1253,9 +1358,10 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
             </div>
 
             <div className="space-y-1">
-              <div className="font-semibold text-[#111827]">4. 正式版制造导出路线</div>
+              <div className="font-semibold text-[#111827]">4. 制造导出</div>
               <p>
-                前端 JSON 保存箱体尺寸、形态与组件 UV 开孔清单；后端可用 CadQuery / OpenSCAD 做布尔开孔（CSG），一键输出激光切割展开图 DXF 与可加工 STEP/STL。
+                在「体检·BOM」弹窗可导出分件 STL（zip）、STEP 装配（faceted 壳）、钣金六面展开 DXF（含折弯线与开孔轮廓）、报价单
+                PDF。STL/STEP 为包络几何，开孔未做布尔切除，加工以展开 DXF 的 CUT 图层为准。
               </p>
             </div>
           </div>

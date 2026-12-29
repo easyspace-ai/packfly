@@ -1,4 +1,5 @@
-export type CellModelId = '32140' | '21700' | '18650' | 'eve280' | 'blade600' | 'pouch50';
+/** Built-in ids ('32140'…) plus library/custom ids — open string since cell library expansion. */
+export type CellModelId = string;
 
 export type CellForm = 'cylindrical' | 'prismatic' | 'pouch' | 'blade';
 
@@ -49,7 +50,36 @@ export interface ManualBusbarLink {
   layer: 'top' | 'bottom';
   widthMm?: number;
   thicknessMm?: number;
+  material?: BusbarMaterialType;
   waypoints?: Array<{ x: number; z: number }>;
+}
+
+export interface BmsConfig {
+  /** Rated series count of the BMS board */
+  series: number;
+  /** Continuous current rating (A) */
+  currentA: number;
+  /** Passive balance current (mA) */
+  balanceMa: number;
+  /** Temperature probe count */
+  tempProbes: number;
+}
+
+export interface HolderConfig {
+  wallMm: number;
+  heightMm: number;
+  material: 'pc-abs' | 'pa66-gf' | 'fr4';
+  /** Per-piece price override (CNY); undefined = formula */
+  unitPriceCny?: number;
+}
+
+export interface WrapConfig {
+  /** Epoxy board thickness (mm) */
+  epoxyMm: number;
+  /** Foam layer thickness (mm) */
+  foamMm: number;
+  /** Outer film thickness (mm) */
+  filmMm: number;
 }
 
 export type GridPattern = 'rect' | 'hex';
@@ -155,6 +185,7 @@ export interface BusbarConfig {
 }
 
 export interface VisibilityConfig {
+  cells?: boolean;
   busbars: boolean;
   holders: boolean;
   bms: boolean;
@@ -179,6 +210,11 @@ export interface PackSnapshot {
   components?: EnclosureComponentInstance[];
   cutouts?: EnclosureCutout[];
   manualLinks?: ManualBusbarLink[];
+  /** User-defined cell spec; when present it overrides the library lookup */
+  customCell?: CellSpec;
+  bms?: BmsConfig;
+  holder?: HolderConfig;
+  wrap?: WrapConfig;
 }
 
 export interface BusbarSegment {

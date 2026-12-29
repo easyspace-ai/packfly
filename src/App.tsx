@@ -93,6 +93,7 @@ import {
   generateMatrixCells,
   getPitch,
   loadSnapshotFromStorage,
+  resolveSpec,
   round2,
   saveSnapshotToStorage,
 } from './utils/packMath';
@@ -102,6 +103,11 @@ import {
   exportProjectJson,
   runDfmAudit,
 } from './utils/packEngineering';
+import { parsePackSnapshot } from './io/schema';
+import { decodeShare, encodeShare } from './export/shareCodec';
+import { encodeGif } from './export/gif';
+import { downloadBlob } from './export/delivery';
+import { loadPriceOverrides, savePriceOverrides, type PriceOverrides } from './data/prices';
 
 type DeskId = 'design' | 'intake' | 'quote' | 'demo' | 'workshop';
 
@@ -192,6 +198,8 @@ export default function App() {
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [cellsLocked, setCellsLocked] = useState(false);
+  const [readOnlyShare, setReadOnlyShare] = useState(false);
+  const [prices, setPrices] = useState<PriceOverrides>(() => loadPriceOverrides());
 
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('copy');
   const [enclosureMode, setEnclosureMode] = useState<EnclosureMode>('xray');
@@ -203,6 +211,7 @@ export default function App() {
     showWelds: true,
   });
   const [visibility, setVisibility] = useState<VisibilityConfig>({
+    cells: true,
     busbars: true,
     holders: true,
     bms: true,
@@ -244,7 +253,7 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const resizeStartSnapshotRef = useRef<PackSnapshot | null>(null);
 
-  const spec = CELL_SPECS[snapshot.cellModelId];
+  const spec = resolveSpec(snapshot);
   const layers = snapshot.layers ?? 1;
   const logoText = snapshot.logoText ?? 'OpenPack Studio';
   const manualLinks = useMemo<ManualBusbarLink[]>(() => snapshot.manualLinks ?? [], [snapshot.manualLinks]);
@@ -318,8 +327,10 @@ export default function App() {
         components,
         stats,
         loadCurrentA,
+        prices,
+        holderUnitPriceCny: snapshot.holder?.unitPriceCny,
       }),
-    [snapshot.cells, spec, snapshot.enclosure, busbarConfig, components, stats, loadCurrentA],
+    [snapshot.cells, spec, snapshot.enclosure, busbarConfig, components, stats, loadCurrentA, prices, snapshot.holder],
   );
 
   const dfmFailCount = dfmChecks.filter((c) => c.status === 'fail').length;
@@ -342,11 +353,42 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
 
-  // Persist snapshot & layout
+  // Persist snapshot & layout（只读分享不覆盖本地数据）
   useEffect(() => {
+    if (readOnlyShare) return;
     saveSnapshotToStorage(snapshot);
     setSavedAt(formatTimeNow());
-  }, [snapshot]);
+  }, [snapshot, readOnlyShare]);
+
+  // 分享链接：#share=v1.… 打开即只读查看，不污染本地工程
+  useEffect(() => {
+    const m = window.location.hash.match(/#share=([A-Za-z0-9._-]+)/);
+    if (!m) return;
+    try {
+      const checked = parsePackSnapshot(decodeShare(m[1]));
+      if (checked.ok) {
+        setSnapshot(checked.snapshot);
+        readOnlyRef.current = true;
+        setReadOnlyShare(true);
+        showToast('只读分享视图：可旋转查看，编辑已锁定');
+      } else {
+        showToast('分享链接数据不合法，已忽略');
+      }
+    } catch {
+      showToast('分享链接解析失败，已忽略');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleCopyShareLink = useCallback(async () => {
+    const link = `${window.location.origin}${window.location.pathname}#share=${encodeShare(snapshot)}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      showToast('分享链接已复制（只读，不含价格信息）');
+    } catch {
+      window.prompt('复制分享链接：', link);
+    }
+  }, [snapshot, showToast]);
 
   useEffect(() => {
     try {
@@ -376,7 +418,9 @@ export default function App() {
     }));
   }, []);
 
+  const readOnlyRef = useRef(false);
   const commitSnapshot = useCallback((next: PackSnapshot, recordUndo = true) => {
+    if (readOnlyRef.current) return;
     setSnapshot((prev) => {
       if (recordUndo) {
         setPast((p) => [...p.slice(-39), prev]);
@@ -1142,14 +1186,16 @@ export default function App() {
       try {
         const parsed = JSON.parse(text) as Record<string, unknown>;
         if (parsed.snapshot && typeof parsed.snapshot === 'object') {
-          const imported = parsed.snapshot as PackSnapshot;
-          if (Array.isArray(imported.cells) && imported.cells.length > 0) {
-            commitSnapshot(imported);
+          const checked = parsePackSnapshot(parsed.snapshot);
+          if (checked.ok) {
+            commitSnapshot(checked.snapshot);
             setActiveDesk('design');
             requestCamera('iso');
             showToast('已导入 OpenPack Studio 工程 JSON');
             return;
           }
+          showToast(`工程 JSON 校验失败：${checked.errors[0] ?? '格式不合法'}`);
+          return;
         }
         if (parsed.input && parsed.output && typeof parsed.input === 'object' && typeof parsed.output === 'object') {
           const adapted = adaptBlueflyToSnapshot(
@@ -1164,7 +1210,12 @@ export default function App() {
           return;
         }
         if (Array.isArray(parsed.cells) && parsed.enclosure) {
-          commitSnapshot(parsed as unknown as PackSnapshot);
+          const checked = parsePackSnapshot(parsed);
+          if (!checked.ok) {
+            showToast(`方案 JSON 校验失败：${checked.errors[0] ?? '格式不合法'}`);
+            return;
+          }
+          commitSnapshot(checked.snapshot);
           setActiveDesk('design');
           requestCamera('iso');
           showToast('已导入电池包方案 JSON');
@@ -1431,6 +1482,34 @@ export default function App() {
       showToast('截图导出失败，请重试');
     }
   }, [projectName, parallelLabel, showToast]);
+
+  const handleExportGif = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      showToast('画布尚未就绪，请稍后重试');
+      return;
+    }
+    showToast('正在录制 GIF（3 秒）…');
+    setDemoProgress(0);
+    applyDemoFrame(0, demoScript);
+    setDemoPlaying(true);
+    const W = 480;
+    const H = Math.max(2, Math.round((canvas.height / canvas.width) * W));
+    const off = document.createElement('canvas');
+    off.width = W;
+    off.height = H;
+    const ctx = off.getContext('2d');
+    if (!ctx) return;
+    const frames: Array<{ width: number; height: number; rgba: Uint8ClampedArray; delayCs: number }> = [];
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      ctx.drawImage(canvas, 0, 0, W, H);
+      frames.push({ width: W, height: H, rgba: ctx.getImageData(0, 0, W, H).data, delayCs: 10 });
+    }
+    setDemoPlaying(false);
+    downloadBlob(encodeGif(frames) as BlobPart, `OpenPack_演示_${parallelLabel}.gif`, 'image/gif');
+    showToast(`已导出 GIF：OpenPack_演示_${parallelLabel}.gif`);
+  }, [applyDemoFrame, demoScript, parallelLabel, showToast]);
 
   const handleStartRecordVideo = useCallback(() => {
     if (isRecording) {
@@ -1957,6 +2036,13 @@ export default function App() {
                   </>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={handleExportGif}
+                className="flex items-center gap-1 rounded-lg border border-[#d8e0e8] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#111827] transition-colors hover:bg-[#f4f7fb] whitespace-nowrap"
+              >
+                <span>导出 GIF</span>
+              </button>
             </div>
           </>
         )}
@@ -2125,6 +2211,19 @@ export default function App() {
             className="rounded-lg p-1.5 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#111827] disabled:opacity-35"
           >
             <Redo2 className="h-4 w-4" />
+          </button>
+          {readOnlyShare && (
+            <span className="rounded-full bg-[#fef3c7] px-2.5 py-1 text-[11px] font-semibold text-[#92400e]">
+              只读分享
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={handleCopyShareLink}
+            title="复制只读分享链接（不含价格）"
+            className="flex items-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-1.5 text-[12.5px] font-semibold text-[#111827] transition-colors hover:bg-[#f1f5f9] whitespace-nowrap"
+          >
+            <span className="hidden sm:inline">分享</span>
           </button>
           <button
             type="button"
@@ -2330,6 +2429,25 @@ export default function App() {
                     activeTab={drawerTab}
                     onChangeTab={setDrawerTab}
                     onResetDemo={handleResetDemo}
+                    snapshot={snapshot}
+                    onPatchSnapshot={(patch) => commitSnapshot({ ...snapshot, ...patch })}
+                    prices={prices}
+                    onChangePrices={(p) => {
+                      setPrices(p);
+                      savePriceOverrides(p);
+                    }}
+                    onUpdateCutout={(id, patch) =>
+                      commitSnapshot({
+                        ...snapshot,
+                        cutouts: (snapshot.cutouts ?? []).map((c) => (c.id === id ? { ...c, ...patch } : c)),
+                      })
+                    }
+                    onUpdateManualLink={(id, patch) =>
+                      commitSnapshot({
+                        ...snapshot,
+                        manualLinks: (snapshot.manualLinks ?? []).map((m) => (m.id === id ? { ...m, ...patch } : m)),
+                      })
+                    }
                   />
                 );
               }
