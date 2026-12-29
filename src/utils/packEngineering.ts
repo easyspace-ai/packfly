@@ -20,6 +20,8 @@ export interface DfmCheckItem {
   title: string;
   detail: string;
   status: 'pass' | 'warn' | 'fail';
+  /** 问题电芯 id（3D 定位高亮用）；无具体电芯时省略 */
+  cellIds?: string[];
 }
 
 export interface ThermalBusbarEstimate {
@@ -29,6 +31,10 @@ export interface ThermalBusbarEstimate {
   totalJouleLossW: number;
   estTempRiseC: number;
   status: 'ok' | 'warm' | 'hot';
+  /** 电阻率口径 Ω·mm²/m（20°C） */
+  resistivityOhmMm2M: number;
+  /** 计算口径说明（UI 明示，工程师可追溯） */
+  formulaNote: string;
 }
 
 export interface BomLineItem {
@@ -106,6 +112,8 @@ export function estimateBusbarThermal(
     totalJouleLossW: round2(totalLossW),
     estTempRiseC: round2(estTempRiseC),
     status,
+    resistivityOhmMm2M: rho,
+    formulaNote: `口径：排宽=电芯直径×0.58，截面积=排宽×排厚；单段电阻=ρ(${rho} Ω·mm²/m)×段长/截面积，焦耳损耗=I²R×串间段数；温升=电流密度²×${busbarConfig.material === 'nickel' ? '1.45' : '0.42'}（密闭包内自然对流经验系数，筛查口径不替代实测）。`,
   };
 }
 
@@ -120,11 +128,16 @@ export function runDfmAudit(params: {
   components: EnclosureComponentInstance[];
   componentValidations: Record<string, EnclosureComponentValidation>;
   stats: PackStats;
+  /** 电芯膨胀率 %；缺省按形态：方壳 3、刀片 2、软包 5、圆柱 0.5 */
+  swellingPct?: number;
+  /** BMS 额定串数；提供时校验采样线序 */
+  bmsSeries?: number;
 }): DfmCheckItem[] {
   const {
     cells,
     spec,
     gapMm,
+    enclosure,
     clearance,
     busbarConfig,
     loadCurrentA,
@@ -135,8 +148,22 @@ export function runDfmAudit(params: {
 
   const items: DfmCheckItem[] = [];
 
+  const groups = new Map<number, CellInstance[]>();
+  for (const c of cells) {
+    const arr = groups.get(c.seriesGroup) ?? [];
+    arr.push(c);
+    groups.set(c.seriesGroup, arr);
+  }
+
   // 1. Parallel balance across series groups
   const imbalanced = stats.minParallel !== stats.maxParallel;
+  const typicalParallel = Math.max(1, Math.round(stats.avgParallel));
+  const abnormalCellIds: string[] = [];
+  if (imbalanced) {
+    groups.forEach((list) => {
+      if (list.length !== typicalParallel) abnormalCellIds.push(...list.map((c) => c.id));
+    });
+  }
   items.push({
     id: 'sp_balance',
     category: '电气安全',
@@ -145,15 +172,10 @@ export function runDfmAudit(params: {
       ? `检测到各串并联支数不一致（${stats.minParallel}P ~ ${stats.maxParallel}P），会导致木桶效应过充过放。`
       : `全部 ${stats.seriesCount} 串均为 ${stats.minParallel}P，支数完全均衡。`,
     status: imbalanced ? 'fail' : 'pass',
+    cellIds: abnormalCellIds.length > 0 ? abnormalCellIds : undefined,
   });
 
   // 2. Polarity consistency inside each series group (prevents dead short!)
-  const groups = new Map<number, CellInstance[]>();
-  for (const c of cells) {
-    const arr = groups.get(c.seriesGroup) ?? [];
-    arr.push(c);
-    groups.set(c.seriesGroup, arr);
-  }
   const mixedGroups: number[] = [];
   groups.forEach((list, gid) => {
     const pols = new Set(list.map((c) => c.polarity));
@@ -168,6 +190,10 @@ export function runDfmAudit(params: {
         ? `第 ${mixedGroups.join(', ')} 串内存在正负朝向混装，直接并联汇流排将导致短路！`
         : '所有串联组内电芯朝向一致，未发现误短接风险。',
     status: mixedGroups.length > 0 ? 'fail' : 'pass',
+    cellIds:
+      mixedGroups.length > 0
+        ? mixedGroups.flatMap((gid) => (groups.get(gid) ?? []).map((c) => c.id))
+        : undefined,
   });
 
   // 3. Busbar current density & temperature rise
@@ -216,6 +242,10 @@ export function runDfmAudit(params: {
           ? `箱体内高不足（顶余量 ${clearance.top.toFixed(1)} mm），无法容纳汇流排与绝缘盖。`
           : `水平最小余量 ${clearance.minHorizontal.toFixed(1)} mm · 顶部 ${clearance.top.toFixed(1)} mm。`,
     status: hasCellCollision || hasOob || clearance.top < 0 ? 'fail' : clearance.status === 'tight' ? 'warn' : 'pass',
+    cellIds:
+      hasCellCollision || hasOob
+        ? [...new Set([...clearance.collidingCellIds, ...clearance.outOfBoundsCellIds])]
+        : undefined,
   });
 
   // 6. Mounted panel components depth / overlap check
@@ -233,6 +263,47 @@ export function runDfmAudit(params: {
           : `全部 ${components.length} 个面板组件开孔间距与内部接线深度校验通过。`,
     status: conflictComps.length > 0 ? 'fail' : edgeComps.length > 0 ? 'warn' : 'pass',
   });
+
+  // 7. Swelling clearance (worst-case envelope growth vs inner cavity)
+  const defaultSwelling: Record<CellSpec['form'], number> = {
+    prismatic: 3,
+    blade: 2,
+    pouch: 5,
+    cylindrical: 0.5,
+  };
+  const swellingPct = params.swellingPct ?? defaultSwelling[spec.form];
+  const r = swellingPct / 100;
+  const marginW = enclosure.innerW - stats.cellBounds.width * (1 + r);
+  const marginD = enclosure.innerD - stats.cellBounds.depth * (1 + r);
+  const stackH = stats.layerCount * spec.heightMm;
+  const marginH = enclosure.innerH - stackH * (1 + r);
+  const minSwellMargin = Math.min(marginW, marginD, marginH);
+  items.push({
+    id: 'swelling_clearance',
+    category: '结构装配',
+    title: `膨胀余量校核（${swellingPct}%）`,
+    detail:
+      minSwellMargin < 0
+        ? `膨胀后包络超出内腔 ${Math.abs(minSwellMargin).toFixed(1)} mm（宽余量 ${marginW.toFixed(1)} / 深 ${marginD.toFixed(1)} / 高 ${marginH.toFixed(1)} mm），盖不上盖或挤压电芯。口径：阵列包络按膨胀率等比放大的最不利估算，未计泡棉压缩吸收。`
+        : minSwellMargin < 3
+          ? `膨胀后最小余量仅 ${minSwellMargin.toFixed(1)} mm（宽 ${marginW.toFixed(1)} / 深 ${marginD.toFixed(1)} / 高 ${marginH.toFixed(1)} mm），建议预留泡棉压缩量复核。口径：包络等比放大最不利估算，未计泡棉吸收。`
+          : `膨胀 ${swellingPct}% 后最小余量 ${minSwellMargin.toFixed(1)} mm（宽 ${marginW.toFixed(1)} / 深 ${marginD.toFixed(1)} / 高 ${marginH.toFixed(1)} mm）。口径：包络等比放大最不利估算，未计泡棉吸收。`,
+    status: minSwellMargin < 0 ? 'fail' : minSwellMargin < 3 ? 'warn' : 'pass',
+  });
+
+  // 8. BMS sampling order (series match)
+  if (params.bmsSeries !== undefined) {
+    const match = params.bmsSeries === stats.seriesCount;
+    items.push({
+      id: 'sampling_order',
+      category: '电气安全',
+      title: 'BMS 采样线序',
+      detail: match
+        ? `BMS ${params.bmsSeries}S 与方案 ${stats.seriesCount}S 一致，采样线 B0–B${stats.seriesCount} 共 ${stats.seriesCount + 1} 根，逐根对应串组电位节点。`
+        : `BMS 额定 ${params.bmsSeries}S 与方案 ${stats.seriesCount}S 不匹配：采样线 B0–B${params.bmsSeries} 与串组电位节点错位，接线将导致采样电压错序、烧板甚至起火风险，必须更换 ${stats.seriesCount}S 保护板。`,
+      status: match ? 'pass' : 'fail',
+    });
+  }
 
   return items;
 }

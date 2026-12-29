@@ -31,6 +31,8 @@ import {
   exportSopSvg,
 } from '../utils/packEngineering';
 import { CELL_SPECS, getCellFootprintMm } from '../utils/packMath';
+import { exportStep, exportStlZip, exportUnfoldDxf, downloadBlob } from '../export/delivery';
+import { busbarFlatDxf, exportDeliveryPack, holderDxf, samplingSvg } from '../export/deliveryPack';
 
 /* ---------- 1. Intake Desk (Reverse-engineer Pack from Requirements) ---------- */
 interface IntakeDeskProps {
@@ -396,7 +398,7 @@ export function WorkshopDesk({
               <span>车间交付中心 · {packLabel}</span>
             </h1>
             <p className="mt-1 text-[13px] text-[#475569]">
-              浏览器本地生成激光切割排布 DXF、产线摆芯 SOP 图、BOM 表格与 OpenPack 兼容 JSON。
+              一键车间交付包（钣金展开/汇流片展开/支架孔位/采样落点/BOM/STL/STEP），也可单独下载每份文件。
             </p>
           </div>
           <span className="rounded-lg border border-[#d8e0e8] bg-white px-3 py-1.5 text-[12px] font-mono-num font-medium text-[#334155]">
@@ -434,6 +436,76 @@ export function WorkshopDesk({
               onClick: () => {
                 exportSopSvg(cells, spec, enclosure, stats, packLabel);
                 onNotify(`已导出 SOP 极性图：OpenPack_SOP摆芯图_${packLabel}.svg`);
+              },
+            },
+            {
+              icon: Download,
+              color: 'text-[#7c3aed]',
+              title: '车间交付包 (.zip)',
+              desc: '展开/汇流片/支架/采样/BOM/STL/STEP 全套',
+              onClick: () => {
+                exportDeliveryPack({ snapshot, spec, stats, bom, busbar: busbarConfig, label: packLabel });
+                onNotify(`已导出车间交付包：OpenPack_车间交付包_${packLabel}.zip`);
+              },
+            },
+            {
+              icon: FileCode2,
+              color: 'text-[#b45309]',
+              title: '钣金展开图 (.dxf)',
+              desc: '六面展开+折弯线+开孔',
+              onClick: () => {
+                exportUnfoldDxf(snapshot, packLabel);
+                onNotify('已导出钣金展开 DXF');
+              },
+            },
+            {
+              icon: FileCode2,
+              color: 'text-[#c2410c]',
+              title: '汇流片展开 (.dxf)',
+              desc: '激光下料条+焊点位',
+              onClick: () => {
+                downloadBlob(busbarFlatDxf(snapshot, spec, busbarConfig), `OpenPack_汇流片展开_${packLabel}.dxf`, 'application/dxf');
+                onNotify('已导出汇流片展开 DXF');
+              },
+            },
+            {
+              icon: FileCode2,
+              color: 'text-[#0f766e]',
+              title: '支架孔位图 (.dxf)',
+              desc: '支架板外形+全部孔位',
+              onClick: () => {
+                downloadBlob(holderDxf(snapshot, spec), `OpenPack_支架孔位_${packLabel}.dxf`, 'application/dxf');
+                onNotify('已导出支架孔位 DXF');
+              },
+            },
+            {
+              icon: ImageIcon,
+              color: 'text-[#dc2626]',
+              title: '采样落点图 (.svg)',
+              desc: 'B0–Bn 落点+期望电压表',
+              onClick: () => {
+                downloadBlob(samplingSvg(snapshot, spec), `OpenPack_采样落点_${packLabel}.svg`, 'image/svg+xml');
+                onNotify('已导出采样落点图，插 BMS 前逐 pin 复测');
+              },
+            },
+            {
+              icon: Download,
+              color: 'text-[#7c3aed]',
+              title: '分件 STL (.zip)',
+              desc: '箱体/盖板/支架/电芯',
+              onClick: () => {
+                exportStlZip(snapshot, spec, packLabel);
+                onNotify('已导出分件 STL');
+              },
+            },
+            {
+              icon: Download,
+              color: 'text-[#475569]',
+              title: 'STEP 装配',
+              desc: 'faceted 壳，客户评审用',
+              onClick: () => {
+                exportStep(snapshot, spec, packLabel);
+                onNotify('已导出 STEP（faceted 壳）');
               },
             },
             {

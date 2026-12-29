@@ -1268,7 +1268,12 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                   <span className="text-[#64748b]">焦耳损耗</span>
                   <span className="font-mono-num text-[#111827]">{props.thermal.totalJouleLossW} W</span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-[#64748b]">电阻率 ρ</span>
+                  <span className="font-mono-num text-[#111827]">{props.thermal.resistivityOhmMm2M} Ω·mm²/m</span>
+                </div>
               </div>
+              <p className="text-[11px] leading-relaxed text-[#94a3b8]">{props.thermal.formulaNote}</p>
               <button
                 type="button"
                 onClick={() => props.onOpenBomModal('dfm')}

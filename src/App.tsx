@@ -199,6 +199,7 @@ export default function App() {
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [cellsLocked, setCellsLocked] = useState(false);
   const [readOnlyShare, setReadOnlyShare] = useState(false);
+  const [highlightCellIds, setHighlightCellIds] = useState<string[]>([]);
   const [prices, setPrices] = useState<PriceOverrides>(() => loadPriceOverrides());
 
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('copy');
@@ -302,6 +303,7 @@ export default function App() {
         components,
         componentValidations,
         stats,
+        bmsSeries: snapshot.bms?.series,
       }),
     [
       snapshot.cells,
@@ -1227,6 +1229,18 @@ export default function App() {
       }
     },
     [commitSnapshot, projectName, requestCamera, showToast],
+  );
+
+  const handleLocateCells = useCallback(
+    (cellIds: string[] | undefined, title: string) => {
+      if (!cellIds || cellIds.length === 0) return;
+      setHighlightCellIds(cellIds);
+      setSelectedCellId(cellIds[0]);
+      setActiveDesk('design');
+      setBomModalOpen(false);
+      showToast(`已定位「${title}」涉及的 ${cellIds.length} 支电芯（高亮显示）`);
+    },
+    [showToast],
   );
 
   const handleOpenBomModal = useCallback((tab: 'dfm' | 'bom' = 'dfm') => {
@@ -2458,7 +2472,7 @@ export default function App() {
                   />
                 );
               }
-              return <HealthDockPanel checks={dfmChecks} onOpenModal={handleOpenBomModal} />;
+              return <HealthDockPanel checks={dfmChecks} onOpenModal={handleOpenBomModal} onLocate={handleLocateCells} />;
             }}
           />
         )}
@@ -2565,6 +2579,7 @@ export default function App() {
         stats={stats}
         packLabel={parallelLabel}
         onNotify={showToast}
+        onLocate={handleLocateCells}
       />
 
       <NewProjectModal

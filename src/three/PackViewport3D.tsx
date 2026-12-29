@@ -79,6 +79,7 @@ export interface PackViewportProps {
   sectionAxis: SectionAxis;
   sectionPct: number;
   wiringSourceId?: string | null;
+  highlightCellIds?: string[];
   components: EnclosureComponentInstance[];
   componentValidations: Record<string, EnclosureComponentValidation>;
   selectedComponentId: string | null;
@@ -919,7 +920,7 @@ export function PackViewport3D(props: PackViewportProps) {
         const isPosUp = cell.polarity === 'pos_up';
         const isCollision =
           clearance.collidingCellIds.has(cell.id) || clearance.outOfBoundsCellIds.has(cell.id);
-        const isSelected = cell.id === selectedCellId || cell.id === wiringSourceId;
+        const isSelected = cell.id === selectedCellId || cell.id === wiringSourceId || (propsRef.current.highlightCellIds?.includes(cell.id) ?? false);
         const isHovered = cell.id === hoveredCellId;
 
         let g: THREE.Group;
@@ -2463,7 +2464,7 @@ export function PackViewport3D(props: PackViewportProps) {
     rebuildWrapRef.current();
     rebuildDimLinesRef.current();
     applyExplodeRef.current();
-  }, [props.cells, props.spec, props.cellColorMode, props.selectedCellId, props.wiringSourceId, props.clearance, props.visibility.numbers]);
+  }, [props.cells, props.spec, props.cellColorMode, props.selectedCellId, props.wiringSourceId, props.highlightCellIds, props.clearance, props.visibility.numbers]);
 
   useEffect(() => {
     rebuildBusbarsRef.current();

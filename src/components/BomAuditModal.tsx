@@ -48,6 +48,7 @@ interface BomAuditModalProps {
   stats: PackStats;
   packLabel: string;
   onNotify: (msg: string) => void;
+  onLocate?: (cellIds: string[] | undefined, title: string) => void;
 }
 
 export function BomAuditModal({
@@ -67,6 +68,7 @@ export function BomAuditModal({
   stats,
   packLabel,
   onNotify,
+  onLocate,
 }: BomAuditModalProps) {
   const [tab, setTab] = useState<'dfm' | 'bom'>(initialTab);
 
@@ -241,7 +243,12 @@ export function BomAuditModal({
                   const isFail = item.status === 'fail';
                   const isWarn = item.status === 'warn';
                   return (
-                    <div key={item.id} className="flex items-start gap-3 px-4 py-3">
+                    <div
+                      key={item.id}
+                      className={`flex items-start gap-3 px-4 py-3 ${item.cellIds?.length ? 'cursor-pointer hover:bg-[#f7f9fb]' : ''}`}
+                      title={item.cellIds?.length ? '点击在 3D 中定位问题电芯' : undefined}
+                      onClick={() => item.cellIds?.length && onLocate?.(item.cellIds, item.title)}
+                    >
                       <div className="mt-0.5 shrink-0">
                         {isFail ? (
                           <ShieldAlert className="h-4 w-4 text-[#dc2626]" />

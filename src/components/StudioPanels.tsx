@@ -317,9 +317,10 @@ export function ProjectsDockPanel({
 interface HealthDockPanelProps {
   checks: DfmCheckItem[];
   onOpenModal: (tab: 'dfm' | 'bom') => void;
+  onLocate?: (cellIds: string[] | undefined, title: string) => void;
 }
 
-export function HealthDockPanel({ checks, onOpenModal }: HealthDockPanelProps) {
+export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPanelProps) {
   const fails = checks.filter((c) => c.status === 'fail');
   const warns = checks.filter((c) => c.status === 'warn');
 
@@ -357,7 +358,8 @@ export function HealthDockPanel({ checks, onOpenModal }: HealthDockPanelProps) {
           return (
             <div
               key={item.id}
-              onClick={() => onOpenModal('dfm')}
+              onClick={() => (item.cellIds?.length ? onLocate?.(item.cellIds, item.title) : onOpenModal('dfm'))}
+              title={item.cellIds?.length ? '点击在 3D 中定位问题电芯' : undefined}
               className="flex cursor-pointer items-start gap-2 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-[#e2e8f0] hover:bg-[#f7f9fb]"
             >
               <div className="mt-0.5 shrink-0">

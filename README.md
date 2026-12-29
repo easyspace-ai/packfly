@@ -10,6 +10,16 @@ bun run dev        # http://localhost:3000
 bun run gate       # typecheck + bun test + build
 ```
 
+拉代码冲突（多半是 bun.lock 被本地 `bun install` 改写）：不要忽略锁文件，它保证所有人装到同一依赖。正确姿势：
+
+```bash
+git restore bun.lock        # 丢弃本地锁文件改动（或 git checkout -- bun.lock）
+git pull
+bun install --frozen-lockfile
+```
+
+若已在冲突状态：`git checkout --theirs bun.lock && git add bun.lock` 后继续。bun 版本建议与 package.json 的 packageManager 一致（1.4.4），版本不同会再生锁文件造成反复冲突。
+
 ## 功能
 
 - **排布编辑**：S×P 矩阵/蜂窝错位/多层叠层，单颗与 Shift 批量复制拖拽、整行整列复制、极性翻转、改串组、编号贴纸、碰撞/越界实时反馈

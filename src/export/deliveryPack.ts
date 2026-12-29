@@ -1,0 +1,88 @@
+import type { BusbarConfig, CellSpec, PackSnapshot, PackStats } from '../types/pack';
+import type { BomSummary } from '../utils/packEngineering';
+import { computeBusbarSegments } from '../utils/packMath';
+import { buildBusbarFlatDxf } from './busbarFlatDxf';
+import { enclosureBoxes, holderBoxes, downloadBlob } from './delivery';
+import { buildHolderDxf } from './holderDxf';
+import { buildSamplingSvg } from './sampling';
+import { buildStepFaceted } from './stepFaceted';
+import { boxStl, cylinderStl } from './stl';
+import { buildUnfoldDxf } from './unfoldDxf';
+import { makeZip } from './zipStore';
+
+const MATERIAL_LABEL: Record<BusbarConfig['material'], string> = {
+  copper: '紫铜排',
+  nickel: '纯镍排',
+  tinned: '镀锡铜排',
+};
+
+export function busbarFlatDxf(snapshot: PackSnapshot, spec: CellSpec, busbar: BusbarConfig): string {
+  return buildBusbarFlatDxf(
+    computeBusbarSegments(snapshot.cells, spec),
+    spec,
+    busbar.thicknessMm,
+    MATERIAL_LABEL[busbar.material],
+  );
+}
+
+export function holderDxf(snapshot: PackSnapshot, spec: CellSpec): string {
+  return buildHolderDxf(snapshot.cells, spec, snapshot.enclosure, snapshot.holder);
+}
+
+export function samplingSvg(snapshot: PackSnapshot, spec: CellSpec): string {
+  return buildSamplingSvg(snapshot.cells, spec, snapshot.enclosure);
+}
+
+/** 车间交付包：一键打包全部制造文件 */
+export function exportDeliveryPack(params: {
+  snapshot: PackSnapshot;
+  spec: CellSpec;
+  stats: PackStats;
+  bom: BomSummary;
+  busbar: BusbarConfig;
+  label: string;
+}): void {
+  const { snapshot: snap, spec, stats, bom, busbar, label } = params;
+  const enc = enclosureBoxes(snap);
+  const cellStl = snap.cells
+    .map((c) => {
+      const y = (c.layerIndex ?? 0) * spec.heightMm + spec.heightMm / 2;
+      return spec.form === 'cylindrical'
+        ? cylinderStl(`cell_${c.id}`, c.x, y, c.z, spec.diameterMm / 2, spec.heightMm, 24)
+        : boxStl(`cell_${c.id}`, c.x, y, c.z, spec.widthMm ?? spec.diameterMm, spec.heightMm, spec.depthMm ?? spec.diameterMm);
+    })
+    .join('\n');
+  const bomCsv =
+    '﻿类别,名称,规格,数量,单位,单价(元),小计(元),重量(kg)\n' +
+    bom.items
+      .map((i) => [i.category, i.name, `"${i.spec}"`, i.qty, i.unit, i.unitPriceCny, i.subtotalCny, i.weightKg].join(','))
+      .join('\n');
+  const files = [
+    { name: '01_钣金展开.dxf', data: buildUnfoldDxf(snap.enclosure, snap.cutouts ?? [], { bendRadiusMm: Math.max(1, snap.enclosure.wallT), kFactor: 0.44 }) },
+    { name: '02_汇流片展开.dxf', data: busbarFlatDxf(snap, spec, busbar) },
+    { name: '03_支架孔位.dxf', data: holderDxf(snap, spec) },
+    { name: '04_采样落点图.svg', data: samplingSvg(snap, spec) },
+    { name: '05_BOM.csv', data: bomCsv },
+    { name: '06_箱体.stl', data: enc.map((b, i) => boxStl(`enclosure_${i}`, b.cx, b.cy, b.cz, b.w, b.h, b.d)).join('\n') },
+    { name: '07_支架.stl', data: holderBoxes(snap, spec).map((b, i) => boxStl(`holder_${i}`, b.cx, b.cy, b.cz, b.w, b.h, b.d)).join('\n') },
+    { name: '08_电芯阵列.stl', data: cellStl },
+    {
+      name: '09_装配.step',
+      data: buildStepFaceted([
+        { name: 'enclosure', boxes: enc },
+        { name: 'holders', boxes: holderBoxes(snap, spec) },
+      ]),
+    },
+    {
+      name: '00_交付说明.txt',
+      data:
+        `OpenPack 车间交付包 · ${label}\n${stats.seriesCount}S · ${stats.cellCount} 支 · ${stats.nominalVoltage}V · ${stats.capacityAh}Ah · ${stats.energyKwh}kWh\n生成 ${new Date().toISOString().slice(0, 10)}\n\n` +
+        `01 钣金展开 DXF：OUTLINE/BEND/CUT 图层，折弯扣除为参考口径（K=0.44），BACK/LEFT/TOP 面折叠后镜像，非对称开孔下料前核对。\n` +
+        `02 汇流片展开 DXF：条长=折线长+端部余量，焊点在 WELD 层，折弯件需加折弯余量。\n` +
+        `03 支架孔位 DXF：孔径=电芯尺寸+0.5mm 间隙。\n` +
+        `04 采样落点图：B0-Bn 期望电压为标称口径，插 BMS 前逐 pin 万用表复测。\n` +
+        `STL/STEP 为包络几何，开孔未布尔切除，加工以 DXF 为准。STEP 为 faceted 壳，非 B-rep。\n`,
+    },
+  ];
+  downloadBlob(makeZip(files) as BlobPart, `OpenPack_车间交付包_${label}.zip`, 'application/zip');
+}
