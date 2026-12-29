@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // Relative base so the static build works on GitHub Pages project path (/packfly/) and any subpath.
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
