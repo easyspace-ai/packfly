@@ -1142,7 +1142,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
               </div>
               {props.manualLinks.length === 0 ? (
                 <p className="text-[11.5px] leading-relaxed text-[#64748b]">
-                  切换至底部「走线 (W)」模式，依次点击两支电芯即可追加镀金跨接汇流排。
+                  点左侧工具栏的「手工走线」图标（或按 W 键），再依次点击 3D 里两支电芯的顶面，即可追加镀金跨接汇流排。点同一支可取消起点。
                 </p>
               ) : (
                 <div className="space-y-1">

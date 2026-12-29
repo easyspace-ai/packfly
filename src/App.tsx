@@ -1737,6 +1737,13 @@ export default function App() {
 
       {/* 3D Canvas Container */}
       <div className="relative min-h-0 flex-1 overflow-hidden bg-[#f4f6f9]">
+        {interactionMode === 'wiring' && (
+          <div className="absolute left-1/2 top-3 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#111827] px-4 py-1.5 text-[12.5px] font-medium text-white shadow-lg">
+            {wiringSourceId
+              ? '手工走线：起点已选（高亮电芯），再点终点电芯生成跨接排 · 点同一支取消'
+              : '手工走线：点击第一支电芯的顶面作为起点'}
+          </div>
+        )}
         <PackViewport3D
           cells={snapshot.cells}
           spec={spec}
