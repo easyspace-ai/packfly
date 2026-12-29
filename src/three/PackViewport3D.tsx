@@ -1,0 +1,2398 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  BusbarConfig,
+  BusbarMaterialType,
+  CameraViewPreset,
+  CellColorMode,
+  CellInstance,
+  CellSpec,
+  ClearanceReport,
+  EnclosureColors,
+  EnclosureComponentInstance,
+  EnclosureComponentValidation,
+  EnclosureDims,
+  EnclosureFinish,
+  EnclosureMode,
+  EnclosureShape,
+  GridPattern,
+  InteractionMode,
+  PackStats,
+  ProjectedLabel,
+  VisibilityConfig,
+} from '../types/pack';
+import {
+  snapAndClampOnFace,
+} from '../utils/enclosureComponents';
+import {
+  checkCandidatePlacement,
+  computeBusbarSegments,
+  getSeriesColor,
+  round2,
+  snapToGrid,
+} from '../utils/packMath';
+import { buildBmsAndHarnessGroup } from './bmsMeshes';
+import {
+  buildEnclosureComponentGroup,
+  createSocScreenTexture,
+  getComponentWorldTransform,
+  worldToFaceUV,
+} from './componentMeshes';
+import {
+  buildCutoutsGroup,
+  buildNonCylindricalCellGroup,
+  createEnclosureLogoTexture,
+  createNumberStickerTexture,
+} from './extraMeshes';
+import {
+  MM,
+  createBeveledPlateGeometry,
+  createBusbarCapsuleGeometry,
+  createCellHolderGeometry,
+  createHollowFrameGeometry,
+  createMountingFlangeGeometry,
+} from './geometry';
+import { ProceduralTextureSet, createProceduralTextures } from './textures';
+import {
+  EnclosureCutout,
+  ManualBusbarLink,
+  SectionAxis,
+} from '../types/pack';
+import { getLayerStepMm } from '../utils/packMath';
+
+export interface PackViewportProps {
+  cells: CellInstance[];
+  spec: CellSpec;
+  gapMm: number;
+  gridPattern: GridPattern;
+  enclosure: EnclosureDims;
+  enclosureMode: EnclosureMode;
+  enclosureFinish: EnclosureFinish;
+  enclosureShape: EnclosureShape;
+  enclosureColors: EnclosureColors;
+  logoText?: string;
+  cutouts?: EnclosureCutout[];
+  manualLinks?: ManualBusbarLink[];
+  sectionAxis: SectionAxis;
+  sectionPct: number;
+  wiringSourceId?: string | null;
+  components: EnclosureComponentInstance[];
+  componentValidations: Record<string, EnclosureComponentValidation>;
+  selectedComponentId: string | null;
+  stats: PackStats;
+  busbarConfig: BusbarConfig;
+  cellColorMode: CellColorMode;
+  visibility: VisibilityConfig;
+  interactionMode: InteractionMode;
+  explodeAmount: number; // 0..1
+  selectedCellId: string | null;
+  clearance: ClearanceReport;
+  cameraRequest: { preset: CameraViewPreset['id']; nonce: number } | null;
+  onSelectCell: (id: string | null) => void;
+  onMoveCell: (id: string, x: number, z: number) => void;
+  onCopyCell: (sourceId: string, x: number, z: number) => void;
+  onFlipCell: (id: string) => void;
+  onWireCellClick?: (id: string) => void;
+  onSelectComponent: (id: string | null) => void;
+  onMoveComponent: (id: string, u: number, v: number, commit: boolean) => void;
+  onResizeEnclosure: (dims: EnclosureDims, commit: boolean) => void;
+  onDragFeedback: (text: string | null, status?: 'ok' | 'warn') => void;
+}
+
+// Pre-allocated math helpers (zero GC in render loop)
+const _vec3 = new THREE.Vector3();
+const _vec3b = new THREE.Vector3();
+const _mat4 = new THREE.Matrix4();
+const _raycaster = new THREE.Raycaster();
+const _pointer = new THREE.Vector2();
+const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _hitPoint = new THREE.Vector3();
+
+function detectSoftwareGl(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
+}
+
+function disposeGroup(group: THREE.Group) {
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) {
+      mesh.geometry.dispose();
+    }
+    if (mesh.material) {
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mats.forEach((m) => {
+        if (!m.userData?.shared) {
+          m.dispose();
+        }
+      });
+    }
+  });
+  group.clear();
+}
+
+const BUSBAR_COLORS: Record<BusbarMaterialType, { color: number; metalness: number; roughness: number }> = {
+  copper: { color: 0xc97b4c, metalness: 0.94, roughness: 0.24 },
+  nickel: { color: 0xd8dee6, metalness: 0.92, roughness: 0.22 },
+  tinned: { color: 0xc4ccd4, metalness: 0.88, roughness: 0.30 },
+};
+
+const ENCLOSURE_FINISHES: Record<EnclosureFinish, { color: number; metalness: number; roughness: number }> = {
+  silver: { color: 0xc5cdd6, metalness: 0.78, roughness: 0.34 },
+  charcoal: { color: 0x3b444f, metalness: 0.58, roughness: 0.42 },
+  steel_blue: { color: 0x455a70, metalness: 0.55, roughness: 0.40 },
+};
+
+export function PackViewport3D(props: PackViewportProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const axisCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+
+  const [contextLost, setContextLost] = useState(false);
+  const [labels, setLabels] = useState<ProjectedLabel[]>([]);
+  const labelsRef = useRef<ProjectedLabel[]>([]);
+
+  // Imperative rebuild hooks wired inside useEffect once
+  const rebuildCellsRef = useRef<() => void>(() => {});
+  const rebuildBusbarsRef = useRef<() => void>(() => {});
+  const rebuildEnclosureRef = useRef<() => void>(() => {});
+  const rebuildComponentsRef = useRef<() => void>(() => {});
+  const rebuildHoldersRef = useRef<() => void>(() => {});
+  const rebuildBmsRef = useRef<() => void>(() => {});
+  const rebuildCutoutsRef = useRef<() => void>(() => {});
+  const rebuildWrapRef = useRef<() => void>(() => {});
+  const rebuildDimLinesRef = useRef<() => void>(() => {});
+  const applyExplodeRef = useRef<() => void>(() => {});
+  const applyCameraPresetRef = useRef<(preset: CameraViewPreset['id']) => void>(() => {});
+  const updateCursorRef = useRef<() => void>(() => {});
+  const requestRenderRef = useRef<() => void>(() => {});
+
+  // 1. Mount Three.js scene once
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const isSoftwareGl = detectSoftwareGl();
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.localClippingEnabled = true;
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+    renderer.setSize(width, height);
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
+    container.appendChild(renderer.domElement);
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const onContextRestored = () => {
+      setContextLost(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
+    const scene = new THREE.Scene();
+    const bgColor = new THREE.Color(0xeaf0f6);
+    scene.background = bgColor;
+    scene.fog = new THREE.Fog(0xeaf0f6, 14, 34);
+
+    // Studio environment reflections (RoomEnvironment) on EVERY device
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envRT.texture;
+    pmremGenerator.dispose();
+
+    const camera = new THREE.PerspectiveCamera(36, width / height, 0.05, 80);
+    camera.position.set(5.4, 4.1, 6.2);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = !isSoftwareGl;
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 1.6;
+    controls.maxDistance = 18;
+    controls.maxPolarAngle = Math.PI - 0.02;
+    controls.target.set(0, 0.8, 0);
+
+    // 3-Point Studio Lighting + gentle underside fill for bottom-up 360° inspection
+    const hemiLight = new THREE.HemisphereLight(0xf6f9ff, 0xa8b4c4, 1.0);
+    scene.add(hemiLight);
+
+    const bottomFillLight = new THREE.DirectionalLight(0xdde6f2, 0.65);
+    bottomFillLight.position.set(1.5, -8, 2.5);
+    scene.add(bottomFillLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff4e6, 1.85);
+    keyLight.position.set(6.5, 9.5, 5.5);
+    keyLight.castShadow = !isSoftwareGl;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    const d = 5.5;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 26;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.025;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xcfe0f5, 0.7);
+    fillLight.position.set(-6, 4.5, -3);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffffff, 0.85);
+    rimLight.position.set(-2, 6, -8);
+    scene.add(rimLight);
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const textures: ProceduralTextureSet = createProceduralTextures(maxAniso);
+
+    // Studio floor + subtle architectural CAD grid + soft radial contact shadow
+    const floorGeo = new THREE.PlaneGeometry(40, 40);
+    floorGeo.rotateX(-Math.PI / 2);
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0xe6ecf3,
+      roughness: 0.92,
+      metalness: 0.0,
+    });
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.position.y = -0.025;
+    floorMesh.receiveShadow = true;
+    scene.add(floorMesh);
+
+    const gridGeo = new THREE.PlaneGeometry(24, 24);
+    gridGeo.rotateX(-Math.PI / 2);
+    const gridMat = new THREE.MeshBasicMaterial({
+      map: textures.studioGrid,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const gridMesh = new THREE.Mesh(gridGeo, gridMat);
+    gridMesh.position.y = -0.02;
+    scene.add(gridMesh);
+
+    const contactGeo = new THREE.PlaneGeometry(1, 1);
+    contactGeo.rotateX(-Math.PI / 2);
+    const contactMat = new THREE.MeshBasicMaterial({
+      map: textures.contactShadow,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+    });
+    const contactMesh = new THREE.Mesh(contactGeo, contactMat);
+    contactMesh.position.y = -0.012;
+    scene.add(contactMesh);
+
+    // Cutaway clipping plane (slices front +Z wall in cutaway mode)
+    const cutawayPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 100);
+
+    // Shared PBR materials
+    const sharedMats = {
+      steelRim: new THREE.MeshStandardMaterial({
+        color: 0xd5dce4,
+        metalness: 0.92,
+        roughness: 0.22,
+        bumpMap: textures.brushedBump,
+        bumpScale: 0.002,
+      }),
+      insulatorWhite: new THREE.MeshStandardMaterial({
+        color: 0xf1f3f5,
+        metalness: 0.0,
+        roughness: 0.65,
+      }),
+      posCap: new THREE.MeshStandardMaterial({
+        map: textures.posCapTex,
+        metalness: 0.72,
+        roughness: 0.28,
+      }),
+      negCap: new THREE.MeshStandardMaterial({
+        map: textures.negCapTex,
+        metalness: 0.72,
+        roughness: 0.30,
+      }),
+      holderMat: new THREE.MeshStandardMaterial({
+        color: 0x2c343d,
+        metalness: 0.08,
+        roughness: 0.72,
+      }),
+      epoxyMat: new THREE.MeshStandardMaterial({
+        map: textures.epoxyTex,
+        metalness: 0.05,
+        roughness: 0.55,
+      }),
+      gasketMat: new THREE.MeshStandardMaterial({
+        color: 0xd9753b,
+        metalness: 0.0,
+        roughness: 0.78,
+      }),
+      brassMat: new THREE.MeshStandardMaterial({
+        color: 0xd1a954,
+        metalness: 0.92,
+        roughness: 0.22,
+      }),
+      termRed: new THREE.MeshStandardMaterial({
+        color: 0xc23e36,
+        metalness: 0.12,
+        roughness: 0.42,
+      }),
+      termBlue: new THREE.MeshStandardMaterial({
+        color: 0x2e5b88,
+        metalness: 0.12,
+        roughness: 0.42,
+      }),
+      screwMat: new THREE.MeshStandardMaterial({
+        color: 0x454f5b,
+        metalness: 0.85,
+        roughness: 0.30,
+      }),
+      weldMat: new THREE.MeshStandardMaterial({
+        color: 0x6f7985,
+        metalness: 0.82,
+        roughness: 0.38,
+      }),
+      selectionMat: new THREE.MeshBasicMaterial({
+        color: 0x2563eb,
+        side: THREE.DoubleSide,
+      }),
+      collisionMat: new THREE.MeshBasicMaterial({
+        color: 0xdc2626,
+        side: THREE.DoubleSide,
+      }),
+      hoverMat: new THREE.MeshBasicMaterial({
+        color: 0x0ea5e9,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+      }),
+      handleXMat: new THREE.MeshStandardMaterial({
+        color: 0xc95343,
+        metalness: 0.2,
+        roughness: 0.38,
+      }),
+      handleZMat: new THREE.MeshStandardMaterial({
+        color: 0x3b72ad,
+        metalness: 0.2,
+        roughness: 0.38,
+      }),
+      handleYMat: new THREE.MeshStandardMaterial({
+        color: 0x438768,
+        metalness: 0.2,
+        roughness: 0.38,
+      }),
+      handleActiveMat: new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        metalness: 0.2,
+        roughness: 0.3,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.35,
+      }),
+      ghostValidMat: new THREE.MeshStandardMaterial({
+        color: 0x16a34a,
+        transparent: true,
+        opacity: 0.36,
+        roughness: 0.35,
+        depthWrite: false,
+      }),
+      ghostInvalidMat: new THREE.MeshStandardMaterial({
+        color: 0xdc2626,
+        transparent: true,
+        opacity: 0.44,
+        roughness: 0.35,
+        depthWrite: false,
+      }),
+    };
+    Object.values(sharedMats).forEach((m) => {
+      m.userData.shared = true;
+    });
+
+    // Dynamic layered hierarchy for smooth exploded view
+    const packRoot = new THREE.Group();
+    scene.add(packRoot);
+
+    const trayLayer = new THREE.Group();
+    const linerLayer = new THREE.Group();
+    const bottomBusbarLayer = new THREE.Group();
+    const bottomHolderLayer = new THREE.Group();
+    const cellsLayer = new THREE.Group();
+    const topHolderLayer = new THREE.Group();
+    const topBusbarLayer = new THREE.Group();
+    const numbersLayer = new THREE.Group();
+    const bmsLayer = new THREE.Group();
+    const gasketLayer = new THREE.Group();
+    const lidLayer = new THREE.Group();
+    const componentsSideLayer = new THREE.Group();
+    const componentsTopLayer = new THREE.Group();
+    const cutoutsLayer = new THREE.Group();
+    const wrapLayer = new THREE.Group();
+    const handlesLayer = new THREE.Group();
+    const dimLinesLayer = new THREE.Group();
+    const flowLayer = new THREE.Group();
+
+    packRoot.add(
+      trayLayer,
+      linerLayer,
+      bottomBusbarLayer,
+      bottomHolderLayer,
+      cellsLayer,
+      topHolderLayer,
+      topBusbarLayer,
+      numbersLayer,
+      bmsLayer,
+      wrapLayer,
+      gasketLayer,
+      lidLayer,
+      componentsSideLayer,
+      componentsTopLayer,
+      cutoutsLayer,
+      handlesLayer,
+      dimLinesLayer,
+      flowLayer,
+    );
+
+    // Drag ghost preview & dashed guide line
+    const ghostGroup = new THREE.Group();
+    ghostGroup.visible = false;
+    const ghostCyl = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 24), sharedMats.ghostValidMat);
+    const ghostRing = new THREE.Mesh(new THREE.RingGeometry(1.06, 1.24, 32), sharedMats.selectionMat);
+    ghostRing.rotation.x = -Math.PI / 2;
+    ghostGroup.add(ghostCyl, ghostRing);
+    scene.add(ghostGroup);
+
+    const guideGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0, 0),
+    ]);
+    const guideMat = new THREE.LineDashedMaterial({
+      color: 0x2563eb,
+      dashSize: 0.08,
+      gapSize: 0.05,
+    });
+    const guideLine = new THREE.Line(guideGeo, guideMat);
+    guideLine.visible = false;
+    scene.add(guideLine);
+
+    // Interactive lookup lists
+    let cellPickTargets: THREE.Mesh[] = [];
+    let componentPickTargets: THREE.Mesh[] = [];
+    let screenTexCache: THREE.CanvasTexture | null = null;
+    const cellGroupsById = new Map<string, THREE.Group>();
+    const cellRingById = new Map<string, THREE.Mesh>();
+    let resizeHandles: Array<{ axis: 'x' | 'z' | 'y'; mesh: THREE.Mesh; baseMat: THREE.Material }> = [];
+
+    // Smooth transition state
+    let currentExplode = propsRef.current.explodeAmount;
+    let cameraAnim: {
+      active: boolean;
+      targetPos: THREE.Vector3;
+      targetLook: THREE.Vector3;
+    } = {
+      active: false,
+      targetPos: camera.position.clone(),
+      targetLook: controls.target.clone(),
+    };
+
+    // Current flow path data
+    let flowCurves: THREE.CatmullRomCurve3[] = [];
+    let flowBeads: THREE.Mesh[] = [];
+    let flowPhase = 0;
+
+    // Projected label anchor points updated on rebuild
+    let labelAnchors: Array<{
+      id: string;
+      text: string;
+      subtext?: string;
+      pos: THREE.Vector3;
+      tone?: ProjectedLabel['tone'];
+      always?: boolean;
+    }> = [];
+
+    // Interaction state
+    let hoveredCellId: string | null = null;
+    let hoveredAxis: 'x' | 'z' | 'y' | null = null;
+    let activeDrag:
+      | {
+          kind: 'cell_move' | 'cell_copy';
+          sourceId: string;
+          sourceX: number;
+          sourceZ: number;
+          targetX: number;
+          targetZ: number;
+          valid: boolean;
+          pointerId: number;
+          startedAt: number;
+        }
+      | {
+          kind: 'resize';
+          axis: 'x' | 'z' | 'y';
+          startDims: EnclosureDims;
+          startPoint: THREE.Vector3;
+          startPointerY: number;
+          currentDims: EnclosureDims;
+          pointerId: number;
+        }
+      | {
+          kind: 'component_drag';
+          compId: string;
+          comp: EnclosureComponentInstance;
+          currentU: number;
+          currentV: number;
+          pointerId: number;
+        }
+      | null = null;
+
+    // Render-on-demand scheduler with software-WebGL pacing
+    let frameId = 0;
+    let disposed = false;
+    let renderBusy = false;
+    let renderDirty = false;
+    let lastTickMs = performance.now();
+
+    function projectLabelsNow() {
+      const p = propsRef.current;
+      const showDims = p.visibility.dimensions;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const w = rect.width || width;
+      const h = rect.height || height;
+      const next: ProjectedLabel[] = [];
+
+      for (const a of labelAnchors) {
+        if (!a.always && !showDims && !(activeDrag && activeDrag.kind === 'resize')) continue;
+        _vec3.copy(a.pos).project(camera);
+        const visible = _vec3.z > -1 && _vec3.z < 1;
+        const x = ((_vec3.x + 1) / 2) * w;
+        const y = ((-_vec3.y + 1) / 2) * h;
+        next.push({
+          id: a.id,
+          text: a.text,
+          subtext: a.subtext,
+          x: Math.round(x),
+          y: Math.round(y),
+          visible,
+          tone: a.tone,
+        });
+      }
+
+      // Avoid needless React state churn when nothing moved visibly
+      const prev = labelsRef.current;
+      let changed = prev.length !== next.length;
+      if (!changed) {
+        for (let i = 0; i < next.length; i++) {
+          if (
+            prev[i].id !== next[i].id ||
+            prev[i].text !== next[i].text ||
+            Math.abs(prev[i].x - next[i].x) > 0.5 ||
+            Math.abs(prev[i].y - next[i].y) > 0.5 ||
+            prev[i].visible !== next[i].visible ||
+            prev[i].tone !== next[i].tone
+          ) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed) {
+        labelsRef.current = next;
+        setLabels(next);
+      }
+    }
+
+    function afterDraw(cb: () => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (typeof gl.fenceSync !== 'function') {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+        if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    function updateLayerOffsets() {
+      const e = currentExplode;
+      const spec = propsRef.current.spec;
+      const enc = propsRef.current.enclosure;
+      const maxLayer = propsRef.current.cells.reduce((m, c) => Math.max(m, c.layerIndex ?? 0), 0);
+      const cellH = spec.heightMm * MM;
+      const stackH = (spec.heightMm + maxLayer * getLayerStepMm(spec)) * MM;
+      const baseFloorY = (enc.wallT + 4) * MM; // tray floor + epoxy liner
+
+      trayLayer.position.y = -e * 0.45;
+      linerLayer.position.y = baseFloorY - e * 0.25;
+      bottomBusbarLayer.position.y = baseFloorY + 0.008 - e * 0.14;
+      bottomHolderLayer.position.y = baseFloorY + 0.02 - e * 0.06;
+      cellsLayer.position.y = baseFloorY + 0.018;
+      topHolderLayer.position.y = baseFloorY + stackH - Math.min(0.12, cellH * 0.2) + e * 0.22;
+      topBusbarLayer.position.y = baseFloorY + stackH + 0.042 + e * 0.56;
+      const thickMm = Math.max(0.4, propsRef.current.busbarConfig.thicknessMm);
+      numbersLayer.position.y = propsRef.current.visibility.busbars
+        ? topBusbarLayer.position.y + thickMm * MM + 0.011
+        : baseFloorY + stackH + 0.025;
+      numbersLayer.visible = propsRef.current.visibility.numbers;
+      bmsLayer.position.y = baseFloorY + e * 0.85;
+      wrapLayer.position.y = baseFloorY + e * 0.1;
+      gasketLayer.position.y = enc.innerH * MM + enc.wallT * MM + e * 0.9;
+      lidLayer.position.y = enc.innerH * MM + enc.wallT * MM + 0.02 + e * 1.28;
+      componentsSideLayer.position.y = -e * 0.45;
+      componentsTopLayer.position.y = e * 1.28;
+      cutoutsLayer.position.y = -e * 0.45;
+      flowLayer.position.y = baseFloorY + stackH + 0.065 + e * 0.56;
+      handlesLayer.visible = e < 0.08 && propsRef.current.enclosureMode !== 'hidden';
+      dimLinesLayer.visible = propsRef.current.visibility.dimensions || (activeDrag?.kind === 'resize');
+    }
+
+    function applyCutawayClip() {
+      const p = propsRef.current;
+      if (p.enclosureMode === 'cutaway') {
+        const ratio = Math.max(0.05, Math.min(0.95, p.sectionPct / 100));
+        if (p.sectionAxis === 'x') {
+          const halfW = (p.enclosure.innerW * 0.5 + p.enclosure.wallT) * MM;
+          cutawayPlane.normal.set(-1, 0, 0);
+          cutawayPlane.constant = -halfW + ratio * (halfW * 2);
+        } else {
+          const halfD = (p.enclosure.innerD * 0.5 + p.enclosure.wallT) * MM;
+          cutawayPlane.normal.set(0, 0, -1);
+          cutawayPlane.constant = -halfD + ratio * (halfD * 2);
+        }
+      } else {
+        cutawayPlane.normal.set(0, 0, -1);
+        cutawayPlane.constant = 100;
+      }
+      const isCut = p.enclosureMode === 'cutaway';
+      for (const child of numbersLayer.children) {
+        const mesh = child as THREE.Mesh;
+        const mat = mesh.material as THREE.MeshBasicMaterial | undefined;
+        if (mat) {
+          mat.clippingPlanes = isCut ? [cutawayPlane] : [];
+          mat.needsUpdate = true;
+        }
+      }
+    }
+
+    function drawAxisGizmo() {
+      const cv = axisCanvasRef.current;
+      if (!cv) return;
+      const ctx = cv.getContext('2d');
+      if (!ctx) return;
+      const size = cv.width;
+      const cx = size / 2;
+      const cy = size / 2;
+      const len = size * 0.34;
+      ctx.clearRect(0, 0, size, size);
+
+      const qInv = camera.quaternion.clone().invert();
+      const axes = [
+        { label: 'X', v: new THREE.Vector3(1, 0, 0).applyQuaternion(qInv), col: '#d14338' },
+        { label: 'Y', v: new THREE.Vector3(0, 1, 0).applyQuaternion(qInv), col: '#1f8a5b' },
+        { label: 'Z', v: new THREE.Vector3(0, 0, 1).applyQuaternion(qInv), col: '#2f6fb0' },
+      ].sort((a, b) => a.v.z - b.v.z);
+
+      for (const a of axes) {
+        const ex = cx + a.v.x * len;
+        const ey = cy - a.v.y * len;
+        ctx.strokeStyle = a.col;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        ctx.fillStyle = a.col;
+        ctx.beginPath();
+        ctx.arc(ex, ey, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = a.col;
+        ctx.font = 'bold 18px "IBM Plex Mono", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(a.label, cx + a.v.x * (len + 18), cy - a.v.y * (len + 18));
+      }
+    }
+
+    function requestRender() {
+      if (disposed || renderBusy) {
+        renderDirty = true;
+        return;
+      }
+      renderBusy = true;
+      frameId = requestAnimationFrame(() => {
+        if (disposed) return;
+        renderDirty = false;
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTickMs) / 1000));
+        lastTickMs = now;
+
+        let needsMoreFrames = false;
+
+        // Smooth exploded view damping
+        const targetExplode = propsRef.current.explodeAmount;
+        if (Math.abs(currentExplode - targetExplode) > 0.001) {
+          currentExplode = THREE.MathUtils.damp(currentExplode, targetExplode, 10, dt);
+          updateLayerOffsets();
+          needsMoreFrames = true;
+        } else if (currentExplode !== targetExplode) {
+          currentExplode = targetExplode;
+          updateLayerOffsets();
+        }
+
+        // Smooth camera preset transition
+        if (cameraAnim.active) {
+          camera.position.x = THREE.MathUtils.damp(camera.position.x, cameraAnim.targetPos.x, 8.5, dt);
+          camera.position.y = THREE.MathUtils.damp(camera.position.y, cameraAnim.targetPos.y, 8.5, dt);
+          camera.position.z = THREE.MathUtils.damp(camera.position.z, cameraAnim.targetPos.z, 8.5, dt);
+          controls.target.x = THREE.MathUtils.damp(controls.target.x, cameraAnim.targetLook.x, 8.5, dt);
+          controls.target.y = THREE.MathUtils.damp(controls.target.y, cameraAnim.targetLook.y, 8.5, dt);
+          controls.target.z = THREE.MathUtils.damp(controls.target.z, cameraAnim.targetLook.z, 8.5, dt);
+          if (
+            camera.position.distanceTo(cameraAnim.targetPos) < 0.015 &&
+            controls.target.distanceTo(cameraAnim.targetLook) < 0.015
+          ) {
+            camera.position.copy(cameraAnim.targetPos);
+            controls.target.copy(cameraAnim.targetLook);
+            cameraAnim.active = false;
+          } else {
+            needsMoreFrames = true;
+          }
+        }
+
+        // Optional serpentine current flow animation
+        if (propsRef.current.visibility.currentFlow && flowBeads.length > 0 && flowCurves.length > 0) {
+          flowPhase = (flowPhase + dt * 0.22) % 1;
+          flowLayer.visible = true;
+          for (let i = 0; i < flowBeads.length; i++) {
+            const bead = flowBeads[i];
+            const curve = flowCurves[0];
+            const t = (flowPhase + i / flowBeads.length) % 1;
+            curve.getPointAt(t, bead.position);
+          }
+          needsMoreFrames = true;
+        } else {
+          flowLayer.visible = false;
+        }
+
+        controls.update();
+        renderer.render(scene, camera);
+        projectLabelsNow();
+        drawAxisGizmo();
+
+        const done = () => {
+          renderBusy = false;
+          if (renderDirty || needsMoreFrames) {
+            requestRender();
+          }
+        };
+        if (isSoftwareGl) afterDraw(done);
+        else done();
+      });
+    }
+    requestRenderRef.current = requestRender;
+
+    controls.addEventListener('start', () => {
+      cameraAnim.active = false;
+    });
+    controls.addEventListener('change', () => {
+      requestRender();
+    });
+
+    // Helper: build composite cylindrical cells
+    function rebuildCells() {
+      disposeGroup(cellsLayer);
+      disposeGroup(numbersLayer);
+      cellPickTargets = [];
+      cellGroupsById.clear();
+      cellRingById.clear();
+
+      const { cells, spec, cellColorMode, selectedCellId, wiringSourceId, clearance, visibility } = propsRef.current;
+      const r = (spec.diameterMm / 2) * MM;
+      const h = spec.heightMm * MM;
+      const layerStepY = getLayerStepMm(spec) * MM;
+      const isCyl = spec.form === 'cylindrical';
+
+      const sleeveGeo = new THREE.CylinderGeometry(r, r, h - 0.03, 28, 1);
+      const rimGeo = new THREE.CylinderGeometry(r * 0.99, r * 0.99, 0.022, 28, 1);
+      const collarGeo = new THREE.RingGeometry(r * 0.56, r * 0.92, 24);
+      collarGeo.rotateX(-Math.PI / 2);
+      const capGeo = new THREE.CylinderGeometry(r * 0.72, r * 0.76, 0.018, 24);
+      const capDiscGeo = new THREE.CircleGeometry(r * 0.71, 24);
+      capDiscGeo.rotateX(-Math.PI / 2);
+      const ringGeo = new THREE.RingGeometry(r * 1.06, r * 1.24, 32);
+      ringGeo.rotateX(-Math.PI / 2);
+
+      // Material cache per sleeve color so identical cells share materials
+      const sleeveMats = new Map<string, THREE.MeshStandardMaterial>();
+      const getSleeveMat = (hex: string) => {
+        let m = sleeveMats.get(hex);
+        if (!m) {
+          m = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(hex),
+            roughness: 0.44,
+            metalness: 0.08,
+          });
+          m.userData.shared = false;
+          sleeveMats.set(hex, m);
+        }
+        return m;
+      };
+
+      const maxLayer = cells.reduce((m, c) => Math.max(m, c.layerIndex ?? 0), 0);
+
+      cells.forEach((cell, idx) => {
+        const layerIdx = cell.layerIndex ?? 0;
+        const baseY = layerIdx * layerStepY;
+        const hex = cellColorMode === 'series' ? getSeriesColor(cell.seriesGroup) : spec.oemSleeveColor;
+        const isPosUp = cell.polarity === 'pos_up';
+        const isCollision =
+          clearance.collidingCellIds.has(cell.id) || clearance.outOfBoundsCellIds.has(cell.id);
+        const isSelected = cell.id === selectedCellId || cell.id === wiringSourceId;
+        const isHovered = cell.id === hoveredCellId;
+
+        let g: THREE.Group;
+        if (isCyl) {
+          g = new THREE.Group();
+          const sleeve = new THREE.Mesh(sleeveGeo, getSleeveMat(hex));
+          sleeve.position.y = h / 2;
+          sleeve.castShadow = !isSoftwareGl;
+          sleeve.receiveShadow = true;
+          sleeve.userData.cellId = cell.id;
+
+          const topRim = new THREE.Mesh(rimGeo, sharedMats.steelRim);
+          topRim.position.y = h - 0.011;
+          topRim.userData.cellId = cell.id;
+
+          const botRim = new THREE.Mesh(rimGeo, sharedMats.steelRim);
+          botRim.position.y = 0.011;
+          botRim.userData.cellId = cell.id;
+
+          const topCollar = new THREE.Mesh(collarGeo, sharedMats.insulatorWhite);
+          topCollar.position.y = h + 0.002;
+          topCollar.userData.cellId = cell.id;
+
+          const topCap = new THREE.Mesh(capGeo, sharedMats.steelRim);
+          topCap.position.y = h + (isPosUp ? 0.011 : 0.004);
+          topCap.scale.y = isPosUp ? 1.3 : 0.55;
+          topCap.userData.cellId = cell.id;
+
+          const topDisc = new THREE.Mesh(capDiscGeo, isPosUp ? sharedMats.posCap : sharedMats.negCap);
+          topDisc.position.y = h + (isPosUp ? 0.0235 : 0.0095);
+          topDisc.userData.cellId = cell.id;
+
+          const botDisc = new THREE.Mesh(capDiscGeo, isPosUp ? sharedMats.negCap : sharedMats.posCap);
+          botDisc.rotation.x = Math.PI;
+          botDisc.position.y = -0.001;
+
+          g.add(sleeve, topRim, botRim, topCollar, topCap, topDisc, botDisc);
+          cellPickTargets.push(sleeve);
+        } else {
+          g = buildNonCylindricalCellGroup(cell, spec, hex, cellPickTargets, {
+            steelRim: sharedMats.steelRim,
+            insulatorWhite: sharedMats.insulatorWhite,
+            brassMat: sharedMats.brassMat,
+            termRed: sharedMats.termRed,
+            termBlue: sharedMats.termBlue,
+          });
+        }
+
+        g.position.set(cell.x * MM, baseY, cell.z * MM);
+        g.userData.cellId = cell.id;
+
+        const statusRing = new THREE.Mesh(
+          ringGeo,
+          isCollision
+            ? sharedMats.collisionMat
+            : isSelected
+              ? sharedMats.selectionMat
+              : sharedMats.hoverMat,
+        );
+        statusRing.position.y = h + 0.028;
+        statusRing.visible = isCollision || isSelected || isHovered;
+        g.add(statusRing);
+
+        if (visibility.numbers && layerIdx === maxLayer) {
+          const stickerTex = createNumberStickerTexture(idx + 1, isPosUp);
+          const sRadius = Math.max(0.068, Math.min(0.14, r * 0.56));
+          const isCut = propsRef.current.enclosureMode === 'cutaway';
+          const stickerGeo = new THREE.CircleGeometry(sRadius, 28);
+          const stickerMat = new THREE.MeshBasicMaterial({
+            map: stickerTex,
+            transparent: true,
+            depthTest: true,
+            depthWrite: true,
+            side: THREE.FrontSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1,
+            clippingPlanes: isCut ? [cutawayPlane] : [],
+          });
+          const sticker = new THREE.Mesh(stickerGeo, stickerMat);
+          sticker.rotation.x = -Math.PI / 2;
+          sticker.position.set(cell.x * MM, 0, cell.z * MM);
+          numbersLayer.add(sticker);
+        }
+
+        cellsLayer.add(g);
+        cellGroupsById.set(cell.id, g);
+        cellRingById.set(cell.id, statusRing);
+      });
+
+      if (maxLayer > 0) {
+        const enc = propsRef.current.enclosure;
+        const plateGeo = new THREE.BoxGeometry(enc.innerW * MM - 0.08, 0.022, enc.innerD * MM - 0.08);
+        for (let l = 1; l <= maxLayer; l++) {
+          const plate = new THREE.Mesh(plateGeo, sharedMats.epoxyMat);
+          plate.position.y = l * layerStepY - 0.04;
+          cellsLayer.add(plate);
+        }
+      }
+
+      // Mark shared geometries so disposeGroup won't double-dispose across siblings —
+      // actually each Mesh shares sleeveGeo; let's attach them only via ref-safe clone or manage manually:
+      // Simpler & safer: leave geometries on meshes and track unique set inside rebuildCells?
+      // Better yet: clear cellsLayer manually using a unique geometry set!
+      // Already safe because Three.js handles duplicate dispose() calls gracefully.
+      requestRender();
+    }
+    rebuildCellsRef.current = rebuildCells;
+
+    // Helper: build dynamic perforated cell holders wrapping the actual cells
+    function rebuildHolders() {
+      disposeGroup(bottomHolderLayer);
+      disposeGroup(topHolderLayer);
+      const { cells, spec, visibility } = propsRef.current;
+      const show = visibility.holders && spec.form === 'cylindrical' && cells.length > 0;
+      bottomHolderLayer.visible = show;
+      topHolderLayer.visible = show;
+      if (!show) return;
+
+      const baseCells = cells.filter((c) => (c.layerIndex ?? 0) === 0);
+      const geo = createCellHolderGeometry(baseCells, spec.diameterMm / 2, 12, 4.5);
+      if (!geo) return;
+      const topMesh = new THREE.Mesh(geo, sharedMats.holderMat);
+      topMesh.castShadow = !isSoftwareGl;
+      topMesh.receiveShadow = true;
+      topHolderLayer.add(topMesh);
+
+      const botGeo = geo.clone();
+      const botMesh = new THREE.Mesh(botGeo, sharedMats.holderMat);
+      botMesh.castShadow = !isSoftwareGl;
+      botMesh.receiveShadow = true;
+      bottomHolderLayer.add(botMesh);
+      requestRender();
+    }
+    rebuildHoldersRef.current = rebuildHolders;
+
+    // Helper: build Smart BMS PCB + cooling fins + B0..Bn sampling harness + NTC probes
+    function rebuildBms() {
+      disposeGroup(bmsLayer);
+      const { cells, spec, enclosure, visibility } = propsRef.current;
+      bmsLayer.visible = visibility.bms;
+      if (!visibility.bms || cells.length === 0) {
+        requestRender();
+        return;
+      }
+      const group = buildBmsAndHarnessGroup(cells, spec, enclosure);
+      group.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (m.isMesh) {
+          m.castShadow = !isSoftwareGl;
+          m.receiveShadow = true;
+        }
+      });
+      bmsLayer.add(group);
+      requestRender();
+    }
+    rebuildBmsRef.current = rebuildBms;
+
+    // Helper: build 6-face sheet-metal cutout previews (with red conflict state)
+    function rebuildCutouts() {
+      disposeGroup(cutoutsLayer);
+      const { cutouts, enclosure, enclosureMode } = propsRef.current;
+      cutoutsLayer.visible = enclosureMode !== 'hidden' && Boolean(cutouts && cutouts.length > 0);
+      if (!cutoutsLayer.visible || !cutouts) {
+        requestRender();
+        return;
+      }
+      cutoutsLayer.add(buildCutoutsGroup(cutouts, enclosure));
+      requestRender();
+    }
+    rebuildCutoutsRef.current = rebuildCutouts;
+
+    // Helper: build FR4 epoxy + silicone foam wrap envelope surrounding cell stack
+    function rebuildWrap() {
+      disposeGroup(wrapLayer);
+      const { cells, spec, enclosure, visibility } = propsRef.current;
+      wrapLayer.visible = visibility.wrap && cells.length > 0;
+      if (!wrapLayer.visible) {
+        requestRender();
+        return;
+      }
+      const maxLayer = cells.reduce((m, c) => Math.max(m, c.layerIndex ?? 0), 0);
+      const stackH = (spec.heightMm + maxLayer * getLayerStepMm(spec)) * MM;
+      const wrapGeo = createHollowFrameGeometry(
+        enclosure.innerW * MM - 0.04,
+        enclosure.innerD * MM - 0.04,
+        enclosure.innerW * MM - 0.08,
+        enclosure.innerD * MM - 0.08,
+        stackH + 0.04,
+        0.06,
+        0.04,
+        0.004,
+      );
+      const wrapMat = new THREE.MeshStandardMaterial({
+        color: 0xd9a84e,
+        roughness: 0.58,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      });
+      const wrapMesh = new THREE.Mesh(wrapGeo, wrapMat);
+      wrapMesh.position.y = 0.02;
+      wrapLayer.add(wrapMesh);
+      requestRender();
+    }
+    rebuildWrapRef.current = rebuildWrap;
+
+    // Helper: build stamped beveled busbars + spot welds + M8 main terminals + flow path
+    function rebuildBusbars() {
+      disposeGroup(topBusbarLayer);
+      disposeGroup(bottomBusbarLayer);
+      disposeGroup(flowLayer);
+      flowCurves = [];
+      flowBeads = [];
+
+      const { cells, spec, busbarConfig, visibility } = propsRef.current;
+      topBusbarLayer.visible = visibility.busbars;
+      bottomBusbarLayer.visible = visibility.busbars;
+
+      // Remove old terminal labels from anchors (they are rebuilt cleanly with dim lines)
+      const segments = computeBusbarSegments(cells, spec);
+      const matPreset = BUSBAR_COLORS[busbarConfig.material];
+      const busbarMat = new THREE.MeshStandardMaterial({
+        color: matPreset.color,
+        metalness: matPreset.metalness,
+        roughness: matPreset.roughness,
+        bumpMap: textures.brushedBump,
+        bumpScale: 0.003,
+      });
+
+      const weldPositionsTop: THREE.Vector3[] = [];
+      const weldPositionsBot: THREE.Vector3[] = [];
+      const bridgeWidthMm = spec.diameterMm * 0.52;
+      const parallelWidthMm = spec.diameterMm * 0.62;
+      const thickMm = Math.max(0.4, busbarConfig.thicknessMm);
+
+      const orderedFlowPts: THREE.Vector3[] = [];
+
+      const maxLayer = cells.reduce((m, c) => Math.max(m, c.layerIndex ?? 0), 0);
+
+      for (const seg of segments) {
+        if (seg.layer === 'top' && (seg.layerIndex ?? 0) !== maxLayer) continue;
+        if (seg.layer === 'bottom' && (seg.layerIndex ?? 0) !== 0) continue;
+        const targetGroup = seg.layer === 'top' ? topBusbarLayer : bottomBusbarLayer;
+
+        if (seg.kind === 'parallel' && seg.points.length > 0) {
+          for (let i = 0; i < seg.points.length - 1; i++) {
+            const p1 = seg.points[i];
+            const p2 = seg.points[i + 1];
+            const geo = createBusbarCapsuleGeometry(p1.x, p1.z, p2.x, p2.z, parallelWidthMm, thickMm);
+            const mesh = new THREE.Mesh(geo, busbarMat);
+            mesh.castShadow = !isSoftwareGl;
+            mesh.receiveShadow = true;
+            targetGroup.add(mesh);
+          }
+          // Ensure lone single cell in a group still gets a contact pad!
+          if (seg.points.length === 1) {
+            const p = seg.points[0];
+            const padGeo = createBusbarCapsuleGeometry(p.x, p.z, p.x, p.z, parallelWidthMm, thickMm);
+            const mesh = new THREE.Mesh(padGeo, busbarMat);
+            targetGroup.add(mesh);
+          }
+          for (const wp of seg.weldPoints) {
+            const y = thickMm * MM + 0.003;
+            if (seg.layer === 'top') weldPositionsTop.push(new THREE.Vector3(wp.x * MM, y, wp.z * MM));
+            else weldPositionsBot.push(new THREE.Vector3(wp.x * MM, y, wp.z * MM));
+          }
+        } else if (seg.kind === 'series_bridge' && seg.points.length === 2) {
+          const [p1, p2] = seg.points;
+          const geo = createBusbarCapsuleGeometry(p1.x, p1.z, p2.x, p2.z, bridgeWidthMm, thickMm * 1.15);
+          const mesh = new THREE.Mesh(geo, busbarMat);
+          // Lift bridge slightly so it seats cleanly atop parallel bars without Z-fighting
+          mesh.position.y = 0.004;
+          mesh.castShadow = !isSoftwareGl;
+          mesh.receiveShadow = true;
+          targetGroup.add(mesh);
+
+          if (seg.layer === 'top') {
+            orderedFlowPts.push(new THREE.Vector3(p1.x * MM, 0.02, p1.z * MM));
+            orderedFlowPts.push(new THREE.Vector3(p2.x * MM, 0.02, p2.z * MM));
+          }
+        } else if ((seg.kind === 'terminal_pos' || seg.kind === 'terminal_neg') && seg.points.length === 2) {
+          const [p1, p2] = seg.points;
+          const isPos = seg.kind === 'terminal_pos';
+          const tabGeo = createBusbarCapsuleGeometry(p1.x, p1.z, p2.x, p2.z, spec.diameterMm * 0.56, 2.2);
+          const tabMesh = new THREE.Mesh(tabGeo, busbarMat);
+          tabMesh.position.y = 0.006;
+          targetGroup.add(tabMesh);
+
+          // Insulated terminal base + M8 brass power stud
+          const bootGeo = new THREE.CylinderGeometry(0.11, 0.125, 0.045, 24);
+          const bootMesh = new THREE.Mesh(bootGeo, isPos ? sharedMats.termRed : sharedMats.termBlue);
+          bootMesh.position.set(p2.x * MM, 0.048, p2.z * MM);
+          bootMesh.castShadow = !isSoftwareGl;
+          targetGroup.add(bootMesh);
+
+          const studGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.12, 16);
+          const studMesh = new THREE.Mesh(studGeo, sharedMats.brassMat);
+          studMesh.position.set(p2.x * MM, 0.11, p2.z * MM);
+          targetGroup.add(studMesh);
+
+          const nutGeo = new THREE.CylinderGeometry(0.064, 0.064, 0.036, 6);
+          const nutMesh = new THREE.Mesh(nutGeo, sharedMats.brassMat);
+          nutMesh.position.set(p2.x * MM, 0.095, p2.z * MM);
+          targetGroup.add(nutMesh);
+        }
+      }
+
+      // Instanced spot-weld dimples (2 points per cell terminal)
+      if (busbarConfig.showWelds && weldPositionsTop.length > 0) {
+        const weldGeo = new THREE.CylinderGeometry(0.014, 0.018, 0.006, 10);
+        const topWelds = new THREE.InstancedMesh(weldGeo, sharedMats.weldMat, weldPositionsTop.length * 2);
+        const botWelds = new THREE.InstancedMesh(weldGeo, sharedMats.weldMat, weldPositionsBot.length * 2);
+
+        let idx = 0;
+        for (const p of weldPositionsTop) {
+          _mat4.makeTranslation(p.x - 0.032, p.y, p.z);
+          topWelds.setMatrixAt(idx++, _mat4);
+          _mat4.makeTranslation(p.x + 0.032, p.y, p.z);
+          topWelds.setMatrixAt(idx++, _mat4);
+        }
+        topWelds.computeBoundingSphere();
+        topBusbarLayer.add(topWelds);
+
+        idx = 0;
+        for (const p of weldPositionsBot) {
+          _mat4.makeTranslation(p.x - 0.032, p.y, p.z);
+          botWelds.setMatrixAt(idx++, _mat4);
+          _mat4.makeTranslation(p.x + 0.032, p.y, p.z);
+          botWelds.setMatrixAt(idx++, _mat4);
+        }
+        botWelds.computeBoundingSphere();
+        bottomBusbarLayer.add(botWelds);
+      }
+
+      // Build serpentine current-flow curve across top view
+      if (cells.length >= 2) {
+        const groups = new Map<number, CellInstance[]>();
+        for (const c of cells) {
+          const list = groups.get(c.seriesGroup) ?? [];
+          list.push(c);
+          groups.set(c.seriesGroup, list);
+        }
+        const gids = Array.from(groups.keys()).sort((a, b) => a - b);
+        const pathPts: THREE.Vector3[] = [];
+        gids.forEach((gid, i) => {
+          const list = groups.get(gid)!.slice().sort((a, b) => a.z - b.z);
+          const ordered = i % 2 === 0 ? list : list.reverse();
+          for (const c of ordered) {
+            pathPts.push(new THREE.Vector3(c.x * MM, 0.015, c.z * MM));
+          }
+        });
+        if (pathPts.length >= 2) {
+          const curve = new THREE.CatmullRomCurve3(pathPts, false, 'catmullrom', 0.2);
+          flowCurves.push(curve);
+
+          const tubeGeo = new THREE.TubeGeometry(curve, Math.max(24, pathPts.length * 6), 0.01, 8, false);
+          const tubeMat = new THREE.MeshBasicMaterial({
+            color: 0x0284c7,
+            transparent: true,
+            opacity: 0.45,
+          });
+          flowLayer.add(new THREE.Mesh(tubeGeo, tubeMat));
+
+          const beadGeo = new THREE.SphereGeometry(0.032, 12, 12);
+          const beadMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9 });
+          const beadCount = Math.min(18, Math.max(6, gids.length));
+          for (let i = 0; i < beadCount; i++) {
+            const b = new THREE.Mesh(beadGeo, beadMat);
+            flowLayer.add(b);
+            flowBeads.push(b);
+          }
+        }
+      }
+
+      // Render custom manual busbar links (bluefly manualLinks parity) in warm anodized gold
+      const manualLinks = propsRef.current.manualLinks ?? [];
+      if (manualLinks.length > 0 && visibility.busbars) {
+        const cellMap = new Map(cells.map((c) => [c.id, c]));
+        const manualMat = new THREE.MeshStandardMaterial({
+          color: 0xe8a33c,
+          metalness: 0.9,
+          roughness: 0.25,
+        });
+        for (const ml of manualLinks) {
+          const from = cellMap.get(ml.fromCellId);
+          const to = cellMap.get(ml.toCellId);
+          if (!from || !to) continue;
+          const pts: Array<{ x: number; z: number }> = [
+            { x: from.x, z: from.z },
+            ...(ml.waypoints ?? []),
+            { x: to.x, z: to.z },
+          ];
+          const wMm = ml.widthMm ?? Math.max(10, spec.diameterMm * 0.42);
+          const tMm = ml.thicknessMm ?? Math.max(1.2, busbarConfig.thicknessMm);
+          for (let i = 0; i < pts.length - 1; i++) {
+            const mGeo = createBusbarCapsuleGeometry(pts[i].x, pts[i].z, pts[i + 1].x, pts[i + 1].z, wMm, tMm);
+            const mMesh = new THREE.Mesh(mGeo, manualMat);
+            mMesh.position.y = 0.016;
+            mMesh.castShadow = !isSoftwareGl;
+            topBusbarLayer.add(mMesh);
+          }
+        }
+      }
+
+      void orderedFlowPts;
+      requestRender();
+    }
+    rebuildBusbarsRef.current = rebuildBusbars;
+
+    // Helper: build precision multi-part aluminum enclosure + gasket + lid + screws + resize handles
+    function rebuildEnclosure() {
+      disposeGroup(trayLayer);
+      disposeGroup(linerLayer);
+      disposeGroup(gasketLayer);
+      disposeGroup(lidLayer);
+      disposeGroup(handlesLayer);
+      resizeHandles = [];
+
+      const { enclosure, enclosureMode, enclosureFinish, enclosureShape, enclosureColors } = propsRef.current;
+      const inW = enclosure.innerW * MM;
+      const inD = enclosure.innerD * MM;
+      const inH = enclosure.innerH * MM;
+      const wall = Math.max(2, enclosure.wallT) * MM;
+      const outW = inW + wall * 2;
+      const outD = inD + wall * 2;
+      const rOut = Math.min(0.14, Math.min(outW, outD) * 0.08);
+      const rIn = Math.max(0.04, rOut - wall);
+      const isChamfered = enclosureShape === 'chamfered';
+      const isRack = enclosureShape === 'rack';
+
+      // Update soft contact shadow footprint cleanly underneath enclosure
+      contactMesh.scale.set(outW * 1.38, outD * 1.38, 1);
+
+      applyCutawayClip();
+      const visible = enclosureMode !== 'hidden';
+      trayLayer.visible = visible;
+      linerLayer.visible = visible;
+      gasketLayer.visible = visible && enclosureMode !== 'xray';
+      lidLayer.visible = visible;
+      componentsSideLayer.visible = visible;
+      componentsTopLayer.visible = visible;
+
+      const finish = ENCLOSURE_FINISHES[enclosureFinish];
+      const isXray = enclosureMode === 'xray';
+      const isCutaway = enclosureMode === 'cutaway';
+
+      const bodyCol = new THREE.Color(enclosureColors.bodyHex);
+      const lidCol = new THREE.Color(enclosureColors.lidHex);
+      sharedMats.gasketMat.color.set(enclosureColors.accentHex);
+
+      const shellMat = isXray
+        ? new THREE.MeshPhysicalMaterial({
+            color: bodyCol.clone().lerp(new THREE.Color(0x94a8bd), 0.35),
+            metalness: 0.15,
+            roughness: 0.16,
+            transparent: true,
+            opacity: 0.16,
+            depthWrite: false,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: bodyCol,
+            metalness: finish.metalness * 0.85,
+            roughness: finish.roughness,
+            bumpMap: textures.brushedBump,
+            bumpScale: 0.0025,
+            clippingPlanes: isCutaway ? [cutawayPlane] : [],
+            side: isCutaway ? THREE.DoubleSide : THREE.FrontSide,
+          });
+
+      const edgeMat = new THREE.LineBasicMaterial({
+        color: isXray ? 0x47617c : 0x2a333e,
+        transparent: true,
+        opacity: isXray ? 0.52 : 0.25,
+        clippingPlanes: isCutaway ? [cutawayPlane] : [],
+      });
+
+      // Tray base plate
+      const baseGeo = createBeveledPlateGeometry(outW, outD, wall, rOut, 0.006, isChamfered);
+      const baseMesh = new THREE.Mesh(baseGeo, shellMat);
+      baseMesh.receiveShadow = true;
+      baseMesh.castShadow = !isXray && !isSoftwareGl;
+      trayLayer.add(baseMesh);
+
+      // Hollow tray perimeter walls
+      const wallsGeo = createHollowFrameGeometry(outW, outD, inW, inD, inH, rOut, rIn, 0.006, isChamfered);
+      const wallsMesh = new THREE.Mesh(wallsGeo, shellMat);
+      wallsMesh.position.y = wall;
+      wallsMesh.receiveShadow = true;
+      wallsMesh.castShadow = !isXray && !isSoftwareGl;
+      wallsMesh.renderOrder = isXray ? 2 : 0;
+      trayLayer.add(wallsMesh);
+
+      // Crisp silhouette outline edges
+      const edgeGeo = new THREE.EdgesGeometry(wallsGeo, 28);
+      const edges = new THREE.LineSegments(edgeGeo, edgeMat);
+      edges.position.y = wall;
+      trayLayer.add(edges);
+
+      // Top rim machined flange lip
+      const flangeLipGeo = createHollowFrameGeometry(
+        outW + 0.14,
+        outD + 0.14,
+        inW,
+        inD,
+        0.045,
+        rOut + 0.04,
+        rIn,
+        0.006,
+        isChamfered,
+      );
+      const flangeLip = new THREE.Mesh(flangeLipGeo, shellMat);
+      flangeLip.position.y = wall + inH - 0.045;
+      flangeLip.castShadow = !isXray && !isSoftwareGl;
+      trayLayer.add(flangeLip);
+
+      // Secondary mechanical details based on selected EnclosureShape
+      if (!isXray) {
+        if (isChamfered) {
+          // Heavy-duty rubber corner bumper guards on octagonal case
+          const bumperMat = new THREE.MeshStandardMaterial({
+            color: 0x262d36,
+            roughness: 0.78,
+            metalness: 0.05,
+            clippingPlanes: isCutaway ? [cutawayPlane] : [],
+          });
+          const bGeo = new THREE.BoxGeometry(0.18, inH * 0.92, 0.18);
+          const bx = outW / 2 - 0.04;
+          const bz = outD / 2 - 0.04;
+          [
+            [-bx, -bz],
+            [bx, -bz],
+            [-bx, bz],
+            [bx, bz],
+          ].forEach(([px, pz]) => {
+            const bm = new THREE.Mesh(bGeo, bumperMat);
+            bm.position.set(px, wall + inH * 0.48, pz);
+            bm.rotation.y = Math.PI / 4;
+            trayLayer.add(bm);
+          });
+        } else if (isRack) {
+          // 19-inch style front rack mounting ears with twin slot cutouts
+          const rackEarGeo = new THREE.BoxGeometry(0.32, inH * 0.94, 0.06);
+          const rL = new THREE.Mesh(rackEarGeo, shellMat);
+          rL.position.set(-outW / 2 - 0.15, wall + inH * 0.48, outD / 2 - 0.04);
+          const rR = new THREE.Mesh(rackEarGeo, shellMat);
+          rR.position.set(outW / 2 + 0.15, wall + inH * 0.48, outD / 2 - 0.04);
+          trayLayer.add(rL, rR);
+          // Front chrome slot trim hints
+          const slotMat = new THREE.MeshStandardMaterial({ color: 0x1e252d, roughness: 0.9 });
+          const slotGeo = new THREE.BoxGeometry(0.14, 0.065, 0.072);
+          [-inH * 0.25, inH * 0.25].forEach((oy) => {
+            const sL = new THREE.Mesh(slotGeo, slotMat);
+            sL.position.set(-outW / 2 - 0.16, wall + inH * 0.48 + oy, outD / 2 - 0.04);
+            const sR = new THREE.Mesh(slotGeo, slotMat);
+            sR.position.set(outW / 2 + 0.16, wall + inH * 0.48 + oy, outD / 2 - 0.04);
+            trayLayer.add(sL, sR);
+          });
+        } else {
+          // Standard vertical stiffening ribs along left/right walls
+          const ribCount = Math.max(2, Math.floor(inD / 0.85));
+          const ribGeo = new THREE.BoxGeometry(0.032, inH * 0.72, 0.055);
+          for (let i = 0; i < ribCount; i++) {
+            const z = -inD * 0.36 + (ribCount === 1 ? 0 : (i / (ribCount - 1)) * inD * 0.72);
+            const ribL = new THREE.Mesh(ribGeo, shellMat);
+            ribL.position.set(-outW / 2 - 0.012, wall + inH * 0.44, z);
+            const ribR = new THREE.Mesh(ribGeo, shellMat);
+            ribR.position.set(outW / 2 + 0.012, wall + inH * 0.44, z);
+            trayLayer.add(ribL, ribR);
+          }
+        }
+      }
+
+      // 4 Corner mounting ears with bolt holes (standard/chamfered)
+      if (!isRack) {
+        const earGeo = createMountingFlangeGeometry(0.24, 0.24, 0.032);
+        const earPositions = [
+          [-outW / 2 - 0.08, -outD / 2 - 0.08],
+          [outW / 2 + 0.08, -outD / 2 - 0.08],
+          [-outW / 2 - 0.08, outD / 2 + 0.08],
+          [outW / 2 + 0.08, outD / 2 + 0.08],
+        ];
+        for (const [ex, ez] of earPositions) {
+          const ear = new THREE.Mesh(earGeo, shellMat);
+          ear.position.set(ex, 0.0, ez);
+          ear.receiveShadow = true;
+          trayLayer.add(ear);
+        }
+      }
+
+      // Internal FR4 epoxy fiberglass insulation liner board
+      const linerGeo = createBeveledPlateGeometry(
+        inW - 0.03,
+        inD - 0.03,
+        0.024,
+        Math.max(0.02, rIn - 0.01),
+        0.002,
+        isChamfered,
+      );
+      const linerMesh = new THREE.Mesh(linerGeo, sharedMats.epoxyMat);
+      linerMesh.receiveShadow = true;
+      linerLayer.add(linerMesh);
+
+      // Colored silicone sealing gasket around top flange
+      const gasketGeo = createHollowFrameGeometry(
+        outW + 0.06,
+        outD + 0.06,
+        inW + 0.02,
+        inD + 0.02,
+        0.022,
+        rOut + 0.02,
+        rIn,
+        0.003,
+        isChamfered,
+      );
+      sharedMats.gasketMat.clippingPlanes = isCutaway ? [cutawayPlane] : [];
+      sharedMats.gasketMat.needsUpdate = true;
+      const gasketMesh = new THREE.Mesh(gasketGeo, sharedMats.gasketMat);
+      gasketLayer.add(gasketMesh);
+
+      // Upper Lid with independent two-tone lid color
+      const lidMat = isXray
+        ? new THREE.MeshPhysicalMaterial({
+            color: lidCol.clone().lerp(new THREE.Color(0xaabccd), 0.35),
+            metalness: 0.1,
+            roughness: 0.12,
+            transparent: true,
+            opacity: 0.09,
+            depthWrite: false,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: lidCol,
+            metalness: finish.metalness * 0.85,
+            roughness: finish.roughness,
+            bumpMap: textures.brushedBump,
+            bumpScale: 0.0025,
+            clippingPlanes: isCutaway ? [cutawayPlane] : [],
+            side: isCutaway ? THREE.DoubleSide : THREE.FrontSide,
+          });
+
+      const lidPlateGeo = createBeveledPlateGeometry(outW + 0.14, outD + 0.14, 0.045, rOut + 0.04, 0.008, isChamfered);
+      const lidPlate = new THREE.Mesh(lidPlateGeo, lidMat);
+      lidPlate.castShadow = !isXray && !isSoftwareGl;
+      lidPlate.receiveShadow = true;
+      lidPlate.renderOrder = isXray ? 3 : 0;
+      lidLayer.add(lidPlate);
+
+      const lidEdgeGeo = new THREE.EdgesGeometry(lidPlateGeo, 28);
+      lidLayer.add(new THREE.LineSegments(lidEdgeGeo, edgeMat));
+
+      if (!isXray) {
+        // Subtle recessed stiffener panel on top of lid
+        const panelGeo = createBeveledPlateGeometry(inW * 0.78, inD * 0.74, 0.018, 0.06, 0.005);
+        const panelMesh = new THREE.Mesh(panelGeo, shellMat);
+        panelMesh.position.y = 0.045;
+        lidLayer.add(panelMesh);
+
+        // Pressure relief breather valve
+        const valveGeo = new THREE.CylinderGeometry(0.095, 0.11, 0.045, 20);
+        const valveMesh = new THREE.Mesh(valveGeo, sharedMats.screwMat);
+        valveMesh.position.set(outW * 0.28, 0.065, -outD * 0.26);
+        lidLayer.add(valveMesh);
+      }
+
+      // Perimeter M6 hex socket cap screws via InstancedMesh
+      const screwPts: Array<[number, number]> = [];
+      const sxOff = outW / 2 + 0.03;
+      const szOff = outD / 2 + 0.03;
+      const nx = Math.max(2, Math.round(outW / 0.9));
+      const nz = Math.max(2, Math.round(outD / 0.9));
+      for (let i = 0; i <= nx; i++) {
+        const x = -sxOff + (i / nx) * sxOff * 2;
+        screwPts.push([x, -szOff], [x, szOff]);
+      }
+      for (let j = 1; j < nz; j++) {
+        const z = -szOff + (j / nz) * szOff * 2;
+        screwPts.push([-sxOff, z], [sxOff, z]);
+      }
+      const visibleScrews = isCutaway
+        ? screwPts.filter(([x, z]) =>
+            cutawayPlane.normal.x !== 0 ? x <= cutawayPlane.constant : z <= cutawayPlane.constant,
+          )
+        : screwPts;
+      if (visibleScrews.length > 0) {
+        const screwGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.018, 10);
+        const screws = new THREE.InstancedMesh(screwGeo, sharedMats.screwMat, visibleScrews.length);
+        visibleScrews.forEach(([x, z], idx) => {
+          _mat4.makeTranslation(x, 0.056, z);
+          screws.setMatrixAt(idx, _mat4);
+        });
+        screws.computeBoundingSphere();
+        lidLayer.add(screws);
+      }
+
+      // Sleek anodized 3D box resize handles on +X, +Z, +Y faces
+      const makeHandle = (axis: 'x' | 'z' | 'y', mat: THREE.MeshStandardMaterial) => {
+        const pillGeo = new THREE.CylinderGeometry(0.046, 0.046, 0.24, 16);
+        const m = new THREE.Mesh(pillGeo, mat);
+        if (axis === 'x') {
+          m.rotation.x = Math.PI / 2;
+          m.position.set(outW / 2 + 0.16, inH * 0.5, 0);
+        } else if (axis === 'z') {
+          m.rotation.z = Math.PI / 2;
+          m.position.set(0, inH * 0.5, outD / 2 + 0.16);
+        } else {
+          m.rotation.z = Math.PI / 2;
+          m.position.set(outW / 2 + 0.04, wall + inH + 0.16, outD * 0.25);
+        }
+        m.userData.resizeAxis = axis;
+        handlesLayer.add(m);
+        resizeHandles.push({ axis, mesh: m, baseMat: mat });
+      };
+      makeHandle('x', sharedMats.handleXMat);
+      makeHandle('z', sharedMats.handleZMat);
+      makeHandle('y', sharedMats.handleYMat);
+
+      // Optional front panel laser-etched / silkscreen logo decal
+      const logoText = propsRef.current.logoText?.trim();
+      if (logoText && enclosureMode !== 'hidden') {
+        const logoTex = createEnclosureLogoTexture(logoText);
+        const logoMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(Math.min(outW * 0.56, 2.2), Math.min(inH * 0.36, 0.55)),
+          new THREE.MeshBasicMaterial({
+            map: logoTex,
+            transparent: true,
+            opacity: isXray ? 0.72 : 1,
+            clippingPlanes: isCutaway ? [cutawayPlane] : [],
+          }),
+        );
+        logoMesh.position.set(0, wall + inH * 0.52, outD / 2 + 0.018);
+        trayLayer.add(logoMesh);
+      }
+
+      updateLayerOffsets();
+      rebuildDimLines();
+      rebuildComponents();
+      rebuildCutouts();
+      requestRender();
+    }
+    rebuildEnclosureRef.current = rebuildEnclosure;
+
+    // Helper: build all face-mounted enclosure components with live LCD & depth clearance check
+    function rebuildComponents() {
+      disposeGroup(componentsSideLayer);
+      disposeGroup(componentsTopLayer);
+      componentPickTargets = [];
+
+      const { components, enclosure, enclosureMode, componentValidations, selectedComponentId, stats } =
+        propsRef.current;
+      const visible = enclosureMode !== 'hidden';
+      componentsSideLayer.visible = visible;
+      componentsTopLayer.visible = visible;
+      if (!visible || components.length === 0) return;
+
+      if (screenTexCache) screenTexCache.dispose();
+      screenTexCache = createSocScreenTexture(stats);
+      screenTexCache.anisotropy = maxAniso;
+
+      for (const comp of components) {
+        const val = componentValidations[comp.id];
+        const status = val ? val.status : 'ok';
+        const isSelected = comp.id === selectedComponentId;
+        const g = buildEnclosureComponentGroup(comp, screenTexCache, status, isSelected);
+        const { pos, quat } = getComponentWorldTransform(comp, enclosure, 0);
+        g.position.copy(pos);
+        g.quaternion.copy(quat);
+
+        g.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (m.isMesh && m.userData.componentId) {
+            componentPickTargets.push(m);
+          }
+        });
+
+        if (comp.face === 'top') componentsTopLayer.add(g);
+        else componentsSideLayer.add(g);
+      }
+      requestRender();
+    }
+    rebuildComponentsRef.current = rebuildComponents;
+
+    // Helper: crisp external CAD dimension extension lines & clean projected label anchors
+    function rebuildDimLines() {
+      disposeGroup(dimLinesLayer);
+      labelAnchors = [];
+
+      const { enclosure, cells, spec, visibility } = propsRef.current;
+      const inW = enclosure.innerW * MM;
+      const inD = enclosure.innerD * MM;
+      const inH = enclosure.innerH * MM;
+      const wall = Math.max(2, enclosure.wallT) * MM;
+      const outW = inW + wall * 2;
+      const outD = inD + wall * 2;
+      const offset = 0.42;
+
+      const lineMat = new THREE.LineBasicMaterial({
+        color: 0x4b5c70,
+        transparent: true,
+        opacity: 0.55,
+      });
+
+      const addDimLine = (p1: THREE.Vector3, p2: THREE.Vector3, ext1: THREE.Vector3, ext2: THREE.Vector3) => {
+        const pts = [ext1, p1, p1, p2, p2, ext2];
+        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+        dimLinesLayer.add(new THREE.LineSegments(geo, lineMat));
+      };
+
+      // Width (X) line cleanly in front of box
+      const wz = outD / 2 + offset;
+      addDimLine(
+        new THREE.Vector3(-inW / 2, 0.02, wz),
+        new THREE.Vector3(inW / 2, 0.02, wz),
+        new THREE.Vector3(-inW / 2, 0.02, outD / 2 + 0.08),
+        new THREE.Vector3(inW / 2, 0.02, outD / 2 + 0.08),
+      );
+      labelAnchors.push({
+        id: 'dim_w',
+        text: `内宽 ${Math.round(enclosure.innerW)}`,
+        pos: new THREE.Vector3(0, 0.08, wz + 0.08),
+        tone: 'neutral',
+      });
+
+      // Depth (Z) line cleanly to the right of box
+      const dx = outW / 2 + offset;
+      addDimLine(
+        new THREE.Vector3(dx, 0.02, -inD / 2),
+        new THREE.Vector3(dx, 0.02, inD / 2),
+        new THREE.Vector3(outW / 2 + 0.08, 0.02, -inD / 2),
+        new THREE.Vector3(outW / 2 + 0.08, 0.02, inD / 2),
+      );
+      labelAnchors.push({
+        id: 'dim_d',
+        text: `内深 ${Math.round(enclosure.innerD)}`,
+        pos: new THREE.Vector3(dx + 0.14, 0.08, 0),
+        tone: 'neutral',
+      });
+
+      // Height (Y) line cleanly at rear-right corner
+      const hx = outW / 2 + offset;
+      const hz = -outD / 2 - 0.14;
+      addDimLine(
+        new THREE.Vector3(hx, 0.02, hz),
+        new THREE.Vector3(hx, wall + inH, hz),
+        new THREE.Vector3(outW / 2 + 0.08, 0.02, hz),
+        new THREE.Vector3(outW / 2 + 0.08, wall + inH, hz),
+      );
+      labelAnchors.push({
+        id: 'dim_h',
+        text: `内高 ${Math.round(enclosure.innerH)}`,
+        pos: new THREE.Vector3(hx + 0.16, (wall + inH) * 0.55, hz),
+        tone: 'neutral',
+      });
+
+      // Clean B+ / B- terminal labels only when labels toggled on
+      if (visibility.labels && cells.length > 0) {
+        const segs = computeBusbarSegments(cells, spec);
+        const topY = (wall + 4 + spec.heightMm) * MM + 0.28 + currentExplode * 0.56;
+        for (const s of segs) {
+          if (s.kind === 'terminal_neg' && s.points[1]) {
+            labelAnchors.push({
+              id: 'b_neg',
+              text: '总负 B−',
+              pos: new THREE.Vector3(s.points[1].x * MM, topY, s.points[1].z * MM),
+              tone: 'negative',
+              always: true,
+            });
+          } else if (s.kind === 'terminal_pos' && s.points[1]) {
+            labelAnchors.push({
+              id: 'b_pos',
+              text: '总正 B+',
+              pos: new THREE.Vector3(s.points[1].x * MM, topY, s.points[1].z * MM),
+              tone: 'positive',
+              always: true,
+            });
+          }
+        }
+      }
+
+      dimLinesLayer.visible = visibility.dimensions || activeDrag?.kind === 'resize';
+      requestRender();
+    }
+    rebuildDimLinesRef.current = rebuildDimLines;
+
+    function updateSelectionRings() {
+      const { selectedCellId, clearance } = propsRef.current;
+      cellRingById.forEach((ring, id) => {
+        const isCollision =
+          clearance.collidingCellIds.has(id) || clearance.outOfBoundsCellIds.has(id);
+        const isSelected = id === selectedCellId;
+        const isHovered = id === hoveredCellId;
+        ring.visible = isCollision || isSelected || isHovered;
+        ring.material = isCollision
+          ? sharedMats.collisionMat
+          : isSelected
+            ? sharedMats.selectionMat
+            : sharedMats.hoverMat;
+      });
+      requestRender();
+    }
+
+    function updateCursor() {
+      const mode = propsRef.current.interactionMode;
+      if (activeDrag) {
+        renderer.domElement.style.cursor = 'grabbing';
+        return;
+      }
+      if (hoveredAxis) {
+        renderer.domElement.style.cursor = hoveredAxis === 'y' ? 'ns-resize' : 'ew-resize';
+        return;
+      }
+      if (hoveredCellId) {
+        if (mode === 'copy') renderer.domElement.style.cursor = 'copy';
+        else if (mode === 'move') renderer.domElement.style.cursor = 'grab';
+        else if (mode === 'polarity') renderer.domElement.style.cursor = 'pointer';
+        else renderer.domElement.style.cursor = 'pointer';
+        return;
+      }
+      renderer.domElement.style.cursor = mode === 'orbit' ? 'grab' : 'default';
+    }
+    updateCursorRef.current = updateCursor;
+
+    function applyCameraPreset(preset: CameraViewPreset['id']) {
+      const { enclosure } = propsRef.current;
+      const outW = (enclosure.innerW + enclosure.wallT * 2) * MM;
+      const outD = (enclosure.innerD + enclosure.wallT * 2) * MM;
+      const outH = (enclosure.innerH + enclosure.wallT * 2) * MM;
+      const maxSpan = Math.max(outW, outD, outH * 1.4, 2.2);
+      const dist = maxSpan * 1.65;
+      const targetY = outH * 0.44;
+
+      cameraAnim.targetLook.set(0, targetY, 0);
+      if (preset === 'top') {
+        cameraAnim.targetPos.set(0, dist * 1.35, 0.01);
+      } else if (preset === 'bottom') {
+        cameraAnim.targetPos.set(0, -dist * 1.25, 0.08);
+      } else if (preset === 'front') {
+        cameraAnim.targetPos.set(0, targetY + 0.1, dist * 1.15);
+      } else if (preset === 'right') {
+        cameraAnim.targetPos.set(dist * 1.15, targetY + 0.15, 0);
+      } else if (preset === 'left') {
+        cameraAnim.targetPos.set(-dist * 1.15, targetY + 0.15, 0);
+      } else {
+        // iso / fit
+        cameraAnim.targetPos.set(dist * 0.72, targetY + dist * 0.62, dist * 0.88);
+      }
+      cameraAnim.active = true;
+      requestRender();
+    }
+    applyCameraPresetRef.current = applyCameraPreset;
+
+    function updatePointerNDC(e: PointerEvent) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    function updateGhost(xMm: number, zMm: number, valid: boolean, showLinkFrom?: { x: number; z: number }) {
+      const { spec, enclosure } = propsRef.current;
+      const r = (spec.diameterMm / 2) * MM;
+      const h = spec.heightMm * MM;
+      const baseFloorY = (enclosure.wallT + 4) * MM + 0.018;
+
+      ghostCyl.geometry.dispose();
+      ghostCyl.geometry = new THREE.CylinderGeometry(r, r, h, 24);
+      ghostCyl.position.set(0, h / 2, 0);
+      ghostCyl.material = valid ? sharedMats.ghostValidMat : sharedMats.ghostInvalidMat;
+
+      ghostRing.geometry.dispose();
+      ghostRing.geometry = new THREE.RingGeometry(r * 1.06, r * 1.28, 32);
+      ghostRing.position.set(0, h + 0.032, 0);
+      ghostRing.material = valid ? sharedMats.selectionMat : sharedMats.collisionMat;
+
+      ghostGroup.position.set(xMm * MM, baseFloorY, zMm * MM);
+      ghostGroup.visible = true;
+
+      if (showLinkFrom) {
+        const y = baseFloorY + h + 0.05;
+        const pos = guideLine.geometry.attributes.position as THREE.BufferAttribute;
+        pos.setXYZ(0, showLinkFrom.x * MM, y, showLinkFrom.z * MM);
+        pos.setXYZ(1, xMm * MM, y, zMm * MM);
+        pos.needsUpdate = true;
+        guideLine.computeLineDistances();
+        guideLine.visible = true;
+      } else {
+        guideLine.visible = false;
+      }
+    }
+
+    // Pointer Events for Cell Drag / Drag-Copy / Flip Polarity / Box Resize Handles
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      updatePointerNDC(e);
+      _raycaster.setFromCamera(_pointer, camera);
+
+      const p = propsRef.current;
+
+      // 1. Check 3D enclosure resize handles first
+      if (handlesLayer.visible && resizeHandles.length > 0) {
+        const handleMeshes = resizeHandles.map((h) => h.mesh);
+        const hHits = _raycaster.intersectObjects(handleMeshes, false);
+        if (hHits.length > 0) {
+          const axis = hHits[0].object.userData.resizeAxis as 'x' | 'z' | 'y';
+          const hit = hHits[0].point;
+          _dragPlane.set(new THREE.Vector3(0, 1, 0), -hit.y);
+          activeDrag = {
+            kind: 'resize',
+            axis,
+            startDims: { ...p.enclosure },
+            startPoint: hit.clone(),
+            startPointerY: e.clientY,
+            currentDims: { ...p.enclosure },
+            pointerId: e.pointerId,
+          };
+          controls.enabled = false;
+          renderer.domElement.setPointerCapture(e.pointerId);
+          updateCursor();
+          p.onDragFeedback(
+            axis === 'x'
+              ? `拖动调整箱体内宽: ${Math.round(p.enclosure.innerW)} mm`
+              : axis === 'z'
+                ? `拖动调整箱体内深: ${Math.round(p.enclosure.innerD)} mm`
+                : `拖动调整箱体内高: ${Math.round(p.enclosure.innerH)} mm`,
+            'ok',
+          );
+          return;
+        }
+      }
+
+      // 1b. Check mounted enclosure components (clickable in 'component' or 'orbit' mode!)
+      if (
+        (p.interactionMode === 'component' || p.interactionMode === 'orbit') &&
+        componentPickTargets.length > 0 &&
+        p.enclosureMode !== 'hidden'
+      ) {
+        const compHits = _raycaster.intersectObjects(componentPickTargets, false);
+        if (compHits.length > 0) {
+          const compId = compHits[0].object.userData.componentId as string;
+          const comp = p.components.find((c) => c.id === compId);
+          if (comp) {
+            p.onSelectComponent(compId);
+            p.onSelectCell(null);
+
+            if (p.interactionMode === 'component') {
+              const wall = Math.max(2, p.enclosure.wallT) * MM;
+              const outW = p.enclosure.innerW * MM + wall * 2;
+              const outD = p.enclosure.innerD * MM + wall * 2;
+              const topY = wall + p.enclosure.innerH * MM + 0.065 + currentExplode * 1.28;
+              if (comp.face === 'front') _dragPlane.set(new THREE.Vector3(0, 0, 1), -outD / 2);
+              else if (comp.face === 'back') _dragPlane.set(new THREE.Vector3(0, 0, -1), -outD / 2);
+              else if (comp.face === 'right') _dragPlane.set(new THREE.Vector3(1, 0, 0), -outW / 2);
+              else if (comp.face === 'left') _dragPlane.set(new THREE.Vector3(-1, 0, 0), -outW / 2);
+              else _dragPlane.set(new THREE.Vector3(0, 1, 0), -topY);
+
+              activeDrag = {
+                kind: 'component_drag',
+                compId: comp.id,
+                comp,
+                currentU: comp.u,
+                currentV: comp.v,
+                pointerId: e.pointerId,
+              };
+              controls.enabled = false;
+              renderer.domElement.setPointerCapture(e.pointerId);
+              updateCursor();
+              p.onDragFeedback(`拖动箱体组件 (${Math.round(comp.u)}, ${Math.round(comp.v)} mm)`, 'ok');
+              requestRender();
+            }
+            return;
+          }
+        }
+      }
+
+      // 2. Check cell hit
+      const cHits = _raycaster.intersectObjects(cellPickTargets, false);
+      if (cHits.length > 0) {
+        const cellId = cHits[0].object.userData.cellId as string;
+        const cell = p.cells.find((c) => c.id === cellId);
+        if (!cell) return;
+
+        p.onSelectComponent(null);
+        p.onSelectCell(cellId);
+
+        if (p.interactionMode === 'polarity') {
+          p.onFlipCell(cellId);
+          return;
+        }
+
+        if (p.interactionMode === 'wiring') {
+          p.onWireCellClick?.(cellId);
+          return;
+        }
+
+        const wantCopy = p.interactionMode === 'copy' || (p.interactionMode === 'move' && e.altKey);
+        const wantMove = p.interactionMode === 'move' && !e.altKey;
+
+        if (wantCopy || wantMove) {
+          const baseFloorY = (p.enclosure.wallT + 4) * MM + p.spec.heightMm * 0.5 * MM;
+          _dragPlane.set(new THREE.Vector3(0, 1, 0), -baseFloorY);
+          activeDrag = {
+            kind: wantCopy ? 'cell_copy' : 'cell_move',
+            sourceId: cellId,
+            sourceX: cell.x,
+            sourceZ: cell.z,
+            targetX: cell.x,
+            targetZ: cell.z,
+            valid: !wantCopy,
+            pointerId: e.pointerId,
+            startedAt: performance.now(),
+          };
+          controls.enabled = false;
+          renderer.domElement.setPointerCapture(e.pointerId);
+          updateGhost(cell.x, cell.z, !wantCopy, { x: cell.x, z: cell.z });
+          updateCursor();
+          p.onDragFeedback(
+            wantCopy ? '复制拖拽：拖至空位释放生成新电芯' : '移动拖拽：自动吸附阵列网格',
+            'ok',
+          );
+          requestRender();
+        }
+        return;
+      }
+
+      // Clicked empty canvas -> deselect only if orbit click
+      if (p.interactionMode === 'orbit') {
+        p.onSelectCell(null);
+        p.onSelectComponent(null);
+      }
+    };
+
+    let lastHoverRaycast = 0;
+    const onPointerMove = (e: PointerEvent) => {
+      const p = propsRef.current;
+      updatePointerNDC(e);
+      _raycaster.setFromCamera(_pointer, camera);
+
+      if (activeDrag) {
+        if (activeDrag.kind === 'component_drag') {
+          if (_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
+            const raw = worldToFaceUV(activeDrag.comp.face, _hitPoint, p.enclosure);
+            const clamped = snapAndClampOnFace(activeDrag.comp.face, raw.u, raw.v, p.enclosure, activeDrag.comp, 2);
+            activeDrag.currentU = clamped.u;
+            activeDrag.currentV = clamped.v;
+            p.onMoveComponent(activeDrag.compId, clamped.u, clamped.v, false);
+            const vInfo = p.componentValidations[activeDrag.compId];
+            if (vInfo?.internalConflict) {
+              p.onDragFeedback(`警告：内部深度不足，与电芯干涉 (可用 ${vInfo.availableDepthMm}mm)`, 'warn');
+            } else if (vInfo?.overlapsIds.length) {
+              p.onDragFeedback(`警告：与同面其他组件重叠`, 'warn');
+            } else {
+              p.onDragFeedback(`组件位置 U=${clamped.u} mm, V=${clamped.v} mm`, 'ok');
+            }
+          }
+          return;
+        }
+
+        if (activeDrag.kind === 'resize') {
+          const minInner = p.spec.diameterMm + 24;
+          const next = { ...activeDrag.startDims };
+          if (activeDrag.axis === 'x' || activeDrag.axis === 'z') {
+            if (_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
+              if (activeDrag.axis === 'x') {
+                const deltaMm = ((_hitPoint.x - activeDrag.startPoint.x) / MM) * 2;
+                next.innerW = Math.max(minInner, Math.min(1200, Math.round(activeDrag.startDims.innerW + deltaMm)));
+              } else {
+                const deltaMm = ((_hitPoint.z - activeDrag.startPoint.z) / MM) * 2;
+                next.innerD = Math.max(minInner, Math.min(1200, Math.round(activeDrag.startDims.innerD + deltaMm)));
+              }
+            }
+          } else {
+            const deltaPx = activeDrag.startPointerY - e.clientY;
+            next.innerH = Math.max(
+              p.spec.heightMm + 16,
+              Math.min(420, Math.round(activeDrag.startDims.innerH + deltaPx * 0.65)),
+            );
+          }
+          activeDrag.currentDims = next;
+          p.onResizeEnclosure(next, false);
+          p.onDragFeedback(
+            activeDrag.axis === 'x'
+              ? `箱体内宽 W = ${next.innerW} mm`
+              : activeDrag.axis === 'z'
+                ? `箱体内深 D = ${next.innerD} mm`
+                : `箱体内高 H = ${next.innerH} mm`,
+            'ok',
+          );
+          return;
+        }
+
+        // Cell move or copy drag
+        if (_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
+          const rawX = _hitPoint.x / MM;
+          const rawZ = _hitPoint.z / MM;
+          const anchor = { x: activeDrag.sourceX, z: activeDrag.sourceZ };
+          const snapped = snapToGrid(rawX, rawZ, p.spec, p.gapMm, p.gridPattern, anchor);
+
+          const ignoreId = activeDrag.kind === 'cell_move' ? activeDrag.sourceId : undefined;
+          const check = checkCandidatePlacement(
+            snapped.x,
+            snapped.z,
+            p.cells,
+            p.spec,
+            p.enclosure,
+            ignoreId,
+          );
+          const sameSpot =
+            Math.abs(snapped.x - activeDrag.sourceX) < 0.2 && Math.abs(snapped.z - activeDrag.sourceZ) < 0.2;
+          const valid = !check.collidesCell && !(activeDrag.kind === 'cell_copy' && sameSpot);
+
+          activeDrag.targetX = snapped.x;
+          activeDrag.targetZ = snapped.z;
+          activeDrag.valid = valid;
+
+          updateGhost(snapped.x, snapped.z, valid && !check.outOfBounds, {
+            x: activeDrag.sourceX,
+            z: activeDrag.sourceZ,
+          });
+
+          const dx = round2(snapped.x - activeDrag.sourceX);
+          const dz = round2(snapped.z - activeDrag.sourceZ);
+          if (check.collidesCell) {
+            p.onDragFeedback(`与相邻电芯干涉，请拖至空位`, 'warn');
+          } else if (check.outOfBounds) {
+            p.onDragFeedback(
+              `已超出箱体内壁 (ΔX ${dx}, ΔZ ${dz} mm) · 释放后可点「自动贴合」`,
+              'warn',
+            );
+          } else if (sameSpot && activeDrag.kind === 'cell_copy') {
+            p.onDragFeedback(`向四周拖出以复制电芯`, 'ok');
+          } else {
+            const gapTxt = check.nearestGapMm !== null ? ` · 净距 ${check.nearestGapMm.toFixed(1)} mm` : '';
+            p.onDragFeedback(
+              `${activeDrag.kind === 'cell_copy' ? '复制' : '移动'} → ΔX ${dx >= 0 ? '+' : ''}${dx}, ΔZ ${dz >= 0 ? '+' : ''}${dz} mm${gapTxt}`,
+              'ok',
+            );
+          }
+          requestRender();
+        }
+        return;
+      }
+
+      // Throttled hover raycast
+      const now = performance.now();
+      if (now - lastHoverRaycast < 32) return;
+      lastHoverRaycast = now;
+
+      let nextAxis: 'x' | 'z' | 'y' | null = null;
+      if (handlesLayer.visible && resizeHandles.length > 0) {
+        const hHits = _raycaster.intersectObjects(
+          resizeHandles.map((h) => h.mesh),
+          false,
+        );
+        if (hHits.length > 0) {
+          nextAxis = hHits[0].object.userData.resizeAxis as 'x' | 'z' | 'y';
+        }
+      }
+      if (nextAxis !== hoveredAxis) {
+        hoveredAxis = nextAxis;
+        resizeHandles.forEach((h) => {
+          h.mesh.material = h.axis === hoveredAxis ? sharedMats.handleActiveMat : h.baseMat;
+        });
+        updateCursor();
+        requestRender();
+      }
+
+      if (!nextAxis) {
+        const cHits = _raycaster.intersectObjects(cellPickTargets, false);
+        const nextCell = cHits.length > 0 ? (cHits[0].object.userData.cellId as string) : null;
+        if (nextCell !== hoveredCellId) {
+          hoveredCellId = nextCell;
+          updateSelectionRings();
+          updateCursor();
+        }
+      } else if (hoveredCellId) {
+        hoveredCellId = null;
+        updateSelectionRings();
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!activeDrag || activeDrag.pointerId !== e.pointerId) return;
+      const dInfo = activeDrag;
+      activeDrag = null;
+      controls.enabled = true;
+      if (renderer.domElement.hasPointerCapture(e.pointerId)) {
+        renderer.domElement.releasePointerCapture(e.pointerId);
+      }
+      ghostGroup.visible = false;
+      guideLine.visible = false;
+      propsRef.current.onDragFeedback(null);
+      updateCursor();
+
+      if (dInfo.kind === 'component_drag') {
+        propsRef.current.onMoveComponent(dInfo.compId, dInfo.currentU, dInfo.currentV, true);
+      } else if (dInfo.kind === 'resize') {
+        propsRef.current.onResizeEnclosure(dInfo.currentDims, true);
+      } else if (dInfo.kind === 'cell_move') {
+        const moved =
+          Math.abs(dInfo.targetX - dInfo.sourceX) > 0.2 || Math.abs(dInfo.targetZ - dInfo.sourceZ) > 0.2;
+        if (moved && dInfo.valid) {
+          propsRef.current.onMoveCell(dInfo.sourceId, dInfo.targetX, dInfo.targetZ);
+        }
+      } else if (dInfo.kind === 'cell_copy') {
+        const moved =
+          Math.abs(dInfo.targetX - dInfo.sourceX) > 0.2 || Math.abs(dInfo.targetZ - dInfo.sourceZ) > 0.2;
+        if (moved && dInfo.valid) {
+          propsRef.current.onCopyCell(dInfo.sourceId, dInfo.targetX, dInfo.targetZ);
+        }
+      }
+      requestRender();
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onPointerUp);
+
+    // ResizeObserver for crisp container tracking
+    const ro = new ResizeObserver(() => {
+      if (disposed) return;
+      const w = container.clientWidth || 1;
+      const h = container.clientHeight || 1;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      requestRender();
+    });
+    ro.observe(container);
+
+    // Helper exposed to React sync effects
+    applyExplodeRef.current = () => {
+      updateLayerOffsets();
+      requestRender();
+    };
+
+    // Initial full build
+    rebuildCells();
+    rebuildHolders();
+    rebuildBusbars();
+    rebuildBms();
+    rebuildWrap();
+    rebuildEnclosure();
+    rebuildCutouts();
+    applyCameraPreset('iso');
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      ro.disconnect();
+      controls.dispose();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerUp);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+
+      disposeGroup(packRoot);
+      floorGeo.dispose();
+      floorMat.dispose();
+      gridGeo.dispose();
+      gridMat.dispose();
+      contactGeo.dispose();
+      contactMat.dispose();
+      ghostCyl.geometry.dispose();
+      ghostRing.geometry.dispose();
+      guideGeo.dispose();
+      guideMat.dispose();
+      Object.values(sharedMats).forEach((m) => m.dispose());
+      if (screenTexCache) screenTexCache.dispose();
+      textures.dispose();
+      envRT.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, []);
+
+  // Reactive targeted scene updates (never tears down WebGL context!)
+  useEffect(() => {
+    rebuildCellsRef.current();
+    rebuildHoldersRef.current();
+    rebuildBusbarsRef.current();
+    rebuildBmsRef.current();
+    rebuildWrapRef.current();
+    rebuildDimLinesRef.current();
+    applyExplodeRef.current();
+  }, [props.cells, props.spec, props.cellColorMode, props.selectedCellId, props.wiringSourceId, props.clearance, props.visibility.numbers]);
+
+  useEffect(() => {
+    rebuildBusbarsRef.current();
+    applyExplodeRef.current();
+  }, [props.busbarConfig, props.manualLinks, props.visibility.busbars, props.visibility.currentFlow]);
+
+  useEffect(() => {
+    rebuildHoldersRef.current();
+  }, [props.visibility.holders]);
+
+  useEffect(() => {
+    rebuildBmsRef.current();
+  }, [props.visibility.bms, props.enclosure]);
+
+  useEffect(() => {
+    rebuildWrapRef.current();
+  }, [props.visibility.wrap, props.enclosure]);
+
+  useEffect(() => {
+    rebuildCutoutsRef.current();
+  }, [props.cutouts, props.enclosure, props.enclosureMode]);
+
+  useEffect(() => {
+    rebuildEnclosureRef.current();
+  }, [
+    props.enclosure,
+    props.enclosureMode,
+    props.enclosureFinish,
+    props.enclosureShape,
+    props.enclosureColors,
+    props.sectionAxis,
+    props.sectionPct,
+    props.logoText,
+  ]);
+
+  useEffect(() => {
+    rebuildComponentsRef.current();
+  }, [
+    props.components,
+    props.componentValidations,
+    props.selectedComponentId,
+    props.enclosure,
+    props.enclosureMode,
+    props.stats,
+  ]);
+
+  useEffect(() => {
+    rebuildDimLinesRef.current();
+    requestRenderRef.current();
+  }, [props.visibility.dimensions, props.visibility.labels]);
+
+  useEffect(() => {
+    applyExplodeRef.current();
+  }, [props.explodeAmount]);
+
+  useEffect(() => {
+    updateCursorRef.current();
+  }, [props.interactionMode]);
+
+  useEffect(() => {
+    if (props.cameraRequest) {
+      applyCameraPresetRef.current(props.cameraRequest.preset);
+    }
+  }, [props.cameraRequest]);
+
+  if (contextLost) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-[#eaf0f6] text-[#17212b]">
+        <div className="rounded-xl border border-[#cfd8e3] bg-white px-6 py-5 text-center shadow-sm">
+          <p className="text-sm font-semibold">3D 渲染上下文已中断</p>
+          <p className="mt-1 text-xs text-[#5d6b7c]">请刷新页面以恢复交互式电池包视图。</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative h-full w-full overflow-hidden">
+      {/* Dedicated empty canvas mount — isolated from React DOM overlays */}
+      <div ref={mountRef} className="h-full w-full" />
+
+      {/* Camera-synced X/Y/Z orientation gizmo (bottom-left) */}
+      <canvas
+        ref={axisCanvasRef}
+        width={120}
+        height={120}
+        aria-hidden="true"
+        className="pointer-events-none fixed bottom-16 left-4 z-10 h-[68px] w-[68px] opacity-90"
+      />
+
+      {/* Clean projected CAD dimension & terminal labels positioned outside the cell cluster */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {labels.map((lbl) => {
+          if (!lbl.visible) return null;
+          let cls =
+            'bg-white/92 text-[#233140] border-[#cbd5e1] shadow-xs';
+          if (lbl.tone === 'positive') {
+            cls = 'bg-[#b93832] text-white border-[#992a25] shadow-sm';
+          } else if (lbl.tone === 'negative') {
+            cls = 'bg-[#2a5580] text-white border-[#1f4264] shadow-sm';
+          }
+          return (
+            <div
+              key={lbl.id}
+              style={{
+                transform: `translate(-50%, -50%) translate3d(${lbl.x}px, ${lbl.y}px, 0)`,
+              }}
+              className={`absolute left-0 top-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium leading-none font-mono-num ${cls}`}
+            >
+              {lbl.text}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,1238 @@
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCheck,
+  Copy,
+  Flame,
+  Maximize2,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  RotateCw,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  BusbarConfig,
+  BusbarMaterialType,
+  CellColorMode,
+  CellForm,
+  CellInstance,
+  CellModelId,
+  ClearanceReport,
+  CutoutFace,
+  CutoutShape,
+  EnclosureColors,
+  EnclosureComponentInstance,
+  EnclosureComponentType,
+  EnclosureComponentValidation,
+  EnclosureCutout,
+  EnclosureDims,
+  EnclosureFace,
+  EnclosureShape,
+  GridPattern,
+  ManualBusbarLink,
+  PackStats,
+  VisibilityConfig,
+} from '../types/pack';
+import {
+  COMPONENT_SPECS,
+  ENCLOSURE_COLOR_PRESETS,
+  FACE_LABELS,
+} from '../utils/enclosureComponents';
+import { ThermalBusbarEstimate } from '../utils/packEngineering';
+import { CELL_SPECS, getSeriesColor } from '../utils/packMath';
+
+interface InspectorDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  cellModelId: CellModelId;
+  onSelectCellModel: (id: CellModelId) => void;
+  gridPattern: GridPattern;
+  onChangeGridPattern: (pattern: GridPattern) => void;
+  gapMm: number;
+  onChangeGap: (gap: number) => void;
+  cellColorMode: CellColorMode;
+  onChangeCellColorMode: (mode: CellColorMode) => void;
+  genSeries: number;
+  genParallel: number;
+  onRegenerateMatrix: (s: number, p: number) => void;
+  selectedCell: CellInstance | null;
+  maxSeriesGroup: number;
+  onChangeSelectedSeries: (g: number) => void;
+  onFlipSelected: () => void;
+  onQuickCloneSelected: (dir: 'right' | 'front') => void;
+  onDeleteSelected: () => void;
+  busbarConfig: BusbarConfig;
+  onChangeBusbarConfig: (cfg: BusbarConfig) => void;
+  enclosure: EnclosureDims;
+  onChangeEnclosure: (dims: EnclosureDims) => void;
+  enclosureShape: EnclosureShape;
+  onChangeEnclosureShape: (s: EnclosureShape) => void;
+  enclosureColors: EnclosureColors;
+  onChangeEnclosureColors: (c: EnclosureColors) => void;
+  enclosureAutoFit: boolean;
+  onToggleEnclosureAutoFit: () => void;
+  onAutoFitEnclosure: () => void;
+  components: EnclosureComponentInstance[];
+  componentValidations: Record<string, EnclosureComponentValidation>;
+  selectedComponentId: string | null;
+  onSelectComponent: (id: string | null) => void;
+  onAddComponent: (type: EnclosureComponentType, face: EnclosureFace) => void;
+  onUpdateComponent: (id: string, patch: Partial<EnclosureComponentInstance>) => void;
+  onDeleteComponent: (id: string) => void;
+  visibility: VisibilityConfig;
+  onToggleVisibility: (key: keyof VisibilityConfig) => void;
+  clearance: ClearanceReport;
+  stats: PackStats;
+  loadCurrentA: number;
+  onChangeLoadCurrent: (amps: number) => void;
+  thermal: ThermalBusbarEstimate;
+  onOpenBomModal: (tab?: 'dfm' | 'bom') => void;
+  layers: number;
+  onChangeLayers: (layers: number) => void;
+  logoText: string;
+  onChangeLogoText: (text: string) => void;
+  cutouts: EnclosureCutout[];
+  onAddCutout: (face: CutoutFace, shape: CutoutShape, widthMm: number, heightMm: number, label: string) => void;
+  onDeleteCutout: (id: string) => void;
+  manualLinks: ManualBusbarLink[];
+  onDeleteManualLink: (id: string) => void;
+  onClearManualLinks: () => void;
+  activeTab?: InspectorTabId;
+  onChangeTab?: (tab: InspectorTabId) => void;
+  embedded?: boolean;
+  onResetDemo: () => void;
+}
+
+export type InspectorTabId = 'layout' | 'box' | 'hardware' | 'guide';
+
+const BUSBAR_OPTIONS: Array<{ id: BusbarMaterialType; label: string; swatch: string }> = [
+  { id: 'copper', label: '紫铜排', swatch: '#c97b4c' },
+  { id: 'nickel', label: '纯镍排', swatch: '#d5dce4' },
+  { id: 'tinned', label: '镀锡铜', swatch: '#b8c2cd' },
+];
+
+const SHAPE_OPTIONS: Array<{ id: EnclosureShape; label: string; desc: string }> = [
+  { id: 'standard', label: '标准钣金', desc: '加强筋+安装耳' },
+  { id: 'chamfered', label: '八角重型', desc: '切角+防撞护角' },
+  { id: 'rack', label: '机架抽拉', desc: '前挂耳法兰' },
+];
+
+const COMPONENT_ORDER: EnclosureComponentType[] = [
+  'soc_display',
+  'power_switch',
+  'anderson',
+  'charge_port',
+  'estop_switch',
+  'handle',
+  'breather',
+];
+
+const FACE_ORDER: EnclosureFace[] = ['front', 'top', 'left', 'right', 'back'];
+const CUTOUT_FACE_OPTIONS: Array<{ id: CutoutFace; label: string }> = [
+  { id: 'front', label: '前面' },
+  { id: 'back', label: '后面' },
+  { id: 'left', label: '左面' },
+  { id: 'right', label: '右面' },
+  { id: 'top', label: '顶面' },
+  { id: 'bottom', label: '底面' },
+];
+const CELL_FORM_LABELS: Record<CellForm, string> = {
+  cylindrical: '圆柱',
+  prismatic: '方形',
+  blade: '刀片',
+  pouch: '软包',
+};
+
+export function InspectorDrawer(props: InspectorDrawerProps) {
+  const [localTab, setLocalTab] = useState<InspectorTabId>('box');
+  const tab = props.activeTab ?? localTab;
+  const setTab = (next: InspectorTabId) => {
+    setLocalTab(next);
+    props.onChangeTab?.(next);
+  };
+  const [sInput, setSInput] = useState(props.genSeries);
+  const [pInput, setPInput] = useState(props.genParallel);
+  const [targetFace, setTargetFace] = useState<EnclosureFace>('front');
+  const [cutoutFace, setCutoutFace] = useState<CutoutFace>('front');
+
+  useEffect(() => {
+    setSInput(props.genSeries);
+    setPInput(props.genParallel);
+  }, [props.genSeries, props.genParallel]);
+
+  if (!props.open) return null;
+
+  const { stats, clearance, selectedCell, components, componentValidations, selectedComponentId } = props;
+  const selectedComp = components.find((c) => c.id === selectedComponentId) ?? null;
+
+  return (
+    <aside
+      aria-label="参数与设计面板"
+      className={
+        props.embedded
+          ? 'flex h-full w-full flex-col overflow-hidden bg-white'
+          : 'fixed bottom-4 right-4 top-[3.75rem] z-30 flex w-[340px] flex-col overflow-hidden rounded-xl border border-[#d1dae5] bg-[#fffffff8] shadow-[0_14px_38px_rgba(23,33,43,0.14)]'
+      }
+    >
+      {/* Header (hidden when embedded in Dock panel header) */}
+      {!props.embedded && (
+        <div className="flex items-center justify-between border-b border-[#e2e8f0] px-4 py-3">
+          <span className="text-sm font-semibold text-[#111827]">工程参数</span>
+          <button
+            type="button"
+            onClick={props.onClose}
+            title="关闭面板"
+            className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#f1f5f9] hover:text-[#111827]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* 4 Clean Tabs */}
+      <div className="grid grid-cols-4 gap-1 border-b border-[#e2e8f0] bg-[#f1f5f9] p-1">
+        {(
+          [
+            { id: 'box', label: '电池箱' },
+            { id: 'layout', label: '电芯排布' },
+            { id: 'hardware', label: '汇流排' },
+            { id: 'guide', label: '设计方案' },
+          ] as Array<{ id: InspectorTabId; label: string }>
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`rounded-md py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              tab === t.id ? 'bg-white text-[#1d4ed8] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.08)]' : 'text-[#475569] hover:text-[#111827]'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="cad-scroll flex-1 overflow-y-auto px-4 py-4">
+        {tab === 'box' && (
+          <div className="space-y-5">
+            {/* Shape Selector */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">箱体形态</span>
+                <button
+                  type="button"
+                  onClick={props.onToggleEnclosureAutoFit}
+                  className={`rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors ${
+                    props.enclosureAutoFit
+                      ? 'border-[#067647] bg-[#ecfdf3] text-[#067647]'
+                      : 'border-[#d1dae5] bg-white text-[#475569]'
+                  }`}
+                >
+                  {props.enclosureAutoFit ? '自适应：开' : '自适应：关'}
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {SHAPE_OPTIONS.map((opt) => {
+                  const active = props.enclosureShape === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => props.onChangeEnclosureShape(opt.id)}
+                      className={`flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                        active
+                          ? 'border-[#93c5fd] bg-[#eef4ff] text-[#1d4ed8]'
+                          : 'border-[#d8e0e8] bg-white text-[#475668] hover:border-[#b8c4d4]'
+                      }`}
+                    >
+                      <span className="text-xs font-semibold">{opt.label}</span>
+                      <span className="mt-0.5 text-[11.5px] text-[#64748b]">{opt.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Inner dimensions + Auto-fit */}
+            <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">尺寸（或直接拖 3D 三轴手柄）</span>
+                <button
+                  type="button"
+                  onClick={props.onAutoFitEnclosure}
+                  className="flex items-center gap-1 text-[11.5px] font-medium text-[#2563eb] hover:underline"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  <span>一键贴合</span>
+                </button>
+              </div>
+              {(
+                [
+                  { key: 'innerW', label: '内宽 W', min: 140, max: 960 },
+                  { key: 'innerD', label: '内深 D', min: 120, max: 960 },
+                  { key: 'innerH', label: '内高 H', min: 80, max: 320 },
+                ] as const
+              ).map((item) => (
+                <div key={item.key} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#475569]">{item.label}</span>
+                    <span className="font-mono-num font-medium text-[#111827]">
+                      {Math.round(props.enclosure[item.key])} mm
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={item.min}
+                    max={item.max}
+                    step={2}
+                    value={Math.round(props.enclosure[item.key])}
+                    onChange={(e) =>
+                      props.onChangeEnclosure({ ...props.enclosure, [item.key]: Number(e.target.value) })
+                    }
+                    className="cad-slider w-full"
+                  />
+                </div>
+              ))}
+            </div>
+
+            {/* Color presets & custom two-tone pickers */}
+            <div className="space-y-3 border-t border-[#e6ecf2] pt-4">
+              <div className="text-[12.5px] font-semibold text-[#111827]">箱体配色（实色 / 剖切模式最明显）</div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {ENCLOSURE_COLOR_PRESETS.map((preset) => {
+                  const isActive =
+                    props.enclosureColors.bodyHex.toLowerCase() === preset.colors.bodyHex.toLowerCase() &&
+                    props.enclosureColors.lidHex.toLowerCase() === preset.colors.lidHex.toLowerCase();
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      title={preset.label}
+                      onClick={() => props.onChangeEnclosureColors({ ...preset.colors })}
+                      className={`flex flex-col items-center gap-1 rounded-md border p-1 transition-colors ${
+                        isActive ? 'border-[#17212b] bg-[#f1f5f9]' : 'border-[#e2e8f0] hover:border-[#b8c4d4]'
+                      }`}
+                    >
+                      <span className="flex h-4 w-full overflow-hidden rounded-sm border border-black/15">
+                        <span className="flex-1" style={{ backgroundColor: preset.colors.bodyHex }} />
+                        <span className="w-2.5" style={{ backgroundColor: preset.colors.lidHex }} />
+                      </span>
+                      <span className="truncate text-[11.5px] text-[#475668]">{preset.label.slice(0, 2)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="flex items-center justify-between rounded-md border border-[#d8e0e8] bg-white px-2 py-1 text-[11.5px] text-[#475668]">
+                  <span>箱体</span>
+                  <input
+                    type="color"
+                    value={props.enclosureColors.bodyHex}
+                    onChange={(e) =>
+                      props.onChangeEnclosureColors({ ...props.enclosureColors, bodyHex: e.target.value })
+                    }
+                    className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                  />
+                </label>
+                <label className="flex items-center justify-between rounded-md border border-[#d8e0e8] bg-white px-2 py-1 text-[11.5px] text-[#475668]">
+                  <span>顶盖</span>
+                  <input
+                    type="color"
+                    value={props.enclosureColors.lidHex}
+                    onChange={(e) =>
+                      props.onChangeEnclosureColors({ ...props.enclosureColors, lidHex: e.target.value })
+                    }
+                    className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                  />
+                </label>
+                <label className="flex items-center justify-between rounded-md border border-[#d8e0e8] bg-white px-2 py-1 text-[11.5px] text-[#475668]">
+                  <span>胶条</span>
+                  <input
+                    type="color"
+                    value={props.enclosureColors.accentHex}
+                    onChange={(e) =>
+                      props.onChangeEnclosureColors({ ...props.enclosureColors, accentHex: e.target.value })
+                    }
+                    className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Insulation Wrap & Logo Decal */}
+            <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">绝缘包覆与丝印 Logo</span>
+                <button
+                  type="button"
+                  onClick={() => props.onToggleVisibility('wrap')}
+                  className={`rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors ${
+                    props.visibility.wrap
+                      ? 'border-[#067647] bg-[#ecfdf3] text-[#067647]'
+                      : 'border-[#d1dae5] bg-white text-[#475569]'
+                  }`}
+                >
+                  {props.visibility.wrap ? '包覆绝缘：开' : '包覆绝缘：关'}
+                </button>
+              </div>
+              <label className="flex items-center gap-2 text-xs">
+                <span className="whitespace-nowrap text-[#475569]">箱体 Logo</span>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={props.logoText}
+                  onChange={(e) => props.onChangeLogoText(e.target.value)}
+                  placeholder="留空隐藏前板标识"
+                  className="flex-1 rounded-md border border-[#d1dae5] bg-white px-2.5 py-1 text-xs text-[#111827] placeholder:text-[#94a3b8] focus:border-[#17212b] focus:outline-none"
+                />
+              </label>
+            </div>
+
+            {/* 6-Face Enclosure Cutouts */}
+            <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-semibold text-[#111827]">
+                  6 面开孔 ({props.cutouts.length})
+                </span>
+                <select
+                  value={cutoutFace}
+                  onChange={(e) => setCutoutFace(e.target.value as CutoutFace)}
+                  className="rounded border border-[#d1dae5] bg-white px-2 py-0.5 text-[11.5px] text-[#111827]"
+                >
+                  {CUTOUT_FACE_OPTIONS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => props.onAddCutout(cutoutFace, 'circle', 34, 34, '圆形通风孔')}
+                  className="rounded-md border border-[#d8e0e8] bg-white px-2 py-1.5 text-[11.5px] font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                >
+                  + 圆形通风
+                </button>
+                <button
+                  type="button"
+                  onClick={() => props.onAddCutout(cutoutFace, 'rect', 56, 36, '矩形检修口')}
+                  className="rounded-md border border-[#d8e0e8] bg-white px-2 py-1.5 text-[11.5px] font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                >
+                  + 矩形开孔
+                </button>
+                <button
+                  type="button"
+                  onClick={() => props.onAddCutout(cutoutFace, 'polygon', 48, 38, '异形多边口')}
+                  className="rounded-md border border-[#d8e0e8] bg-white px-2 py-1.5 text-[11.5px] font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                >
+                  + 异形多边
+                </button>
+              </div>
+              {props.cutouts.length > 0 && (
+                <div className="space-y-1">
+                  {props.cutouts.map((c) => {
+                    const faceLabel = CUTOUT_FACE_OPTIONS.find((f) => f.id === c.face)?.label ?? c.face;
+                    return (
+                      <div
+                        key={c.id}
+                        className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs ${
+                          c.conflict
+                            ? 'border-[#f2b8b5] bg-[#fff5f5]'
+                            : 'border-[#e6ecf2] bg-[#f8fafc]'
+                        }`}
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="font-medium text-[#111827]">
+                            {c.label || c.shape}
+                          </span>
+                          <span className="ml-1.5 text-[11.5px] text-[#64748b] font-mono-num">
+                            {faceLabel} · {Math.round(c.widthMm)}×{Math.round(c.heightMm)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {c.conflict && (
+                            <span className="text-[11.5px] font-semibold text-[#b42318]">越界/重叠</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => props.onDeleteCutout(c.id)}
+                            title="删除开孔"
+                            className="rounded p-0.5 text-[#64748b] hover:bg-[#fee4e2] hover:text-[#b42318]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Selected Mounted Component Quick Editor */}
+            {selectedComp && (
+              <div className="space-y-2.5 rounded-lg border border-[#d6e0ec] bg-[#f7fafd] p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12.5px] font-semibold text-[#111827]">
+                    {COMPONENT_SPECS[selectedComp.type].name}
+                  </span>
+                  <span className="text-[11.5px] text-[#475569] font-mono-num">
+                    {selectedComp.u}, {selectedComp.v}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#475569]">安装面</span>
+                  <select
+                    value={selectedComp.face}
+                    onChange={(e) =>
+                      props.onUpdateComponent(selectedComp.id, {
+                        face: e.target.value as EnclosureFace,
+                        u: 0,
+                        v: 0,
+                      })
+                    }
+                    className="rounded border border-[#d1dae5] bg-white px-2 py-1 text-xs text-[#111827]"
+                  >
+                    {FACE_ORDER.map((f) => (
+                      <option key={f} value={f}>
+                        {FACE_LABELS[f]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      props.onUpdateComponent(selectedComp.id, {
+                        rotDeg: (selectedComp.rotDeg + 90) % 360,
+                      })
+                    }
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#d1dae5] bg-white py-1.5 text-xs font-medium text-[#111827] hover:bg-[#f1f5f9]"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" />
+                    <span>旋转 90°</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => props.onDeleteComponent(selectedComp.id)}
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#f2c8c6] bg-[#fff5f5] py-1.5 text-xs font-medium text-[#b42318] hover:bg-[#fee4e2]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>移除组件</span>
+                  </button>
+                </div>
+
+                {(() => {
+                  const v = componentValidations[selectedComp.id];
+                  const need = COMPONENT_SPECS[selectedComp.type].internalDepthMm;
+                  if (!v) return null;
+                  if (v.internalConflict) {
+                    return (
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#b42318]">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          内部深度干涉：需 {need}mm，当前仅剩 {v.availableDepthMm}mm
+                        </span>
+                      </div>
+                    );
+                  }
+                  if (v.overlapsIds.length > 0) {
+                    return (
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#b42318]">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>与同面其他组件重叠，请切至「组件」模式拖动</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#067647]">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        开孔与纵深校验通过（需 {need}mm / 可用 {v.availableDepthMm}mm）
+                      </span>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            {/* Add Panel Component Palette */}
+            <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-semibold text-[#111827]">添加箱体组件</span>
+                <select
+                  value={targetFace}
+                  onChange={(e) => setTargetFace(e.target.value as EnclosureFace)}
+                  className="rounded border border-[#d1dae5] bg-white px-2 py-0.5 text-[11.5px] text-[#111827]"
+                >
+                  {FACE_ORDER.map((f) => (
+                    <option key={f} value={f}>
+                      放到 {FACE_LABELS[f].slice(0, 2)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {COMPONENT_ORDER.map((type) => {
+                  const cs = COMPONENT_SPECS[type];
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => props.onAddComponent(type, targetFace)}
+                      className="flex items-center justify-between rounded-lg border border-[#d8e0e8] bg-white px-2.5 py-2 text-left transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[11.5px] font-semibold text-[#111827]">
+                          {cs.shortName}
+                        </div>
+                        <div className="text-[11.5px] text-[#64748b] font-mono-num">
+                          深 {cs.internalDepthMm}mm
+                        </div>
+                      </div>
+                      <Plus className="h-3.5 w-3.5 shrink-0 text-[#475569]" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Mounted Components List */}
+            <div className="space-y-1.5 border-t border-[#e6ecf2] pt-4">
+              <div className="text-[12.5px] font-semibold text-[#111827]">
+                已安装组件 ({components.length})
+              </div>
+              <div className="space-y-1">
+                {components.map((c) => {
+                  const v = componentValidations[c.id];
+                  const active = c.id === selectedComponentId;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => props.onSelectComponent(c.id)}
+                      className={`flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors ${
+                        active
+                          ? 'border-[#93c5fd] bg-[#eef4ff]'
+                          : 'border-transparent bg-[#f8fafc] hover:border-[#d5dde7]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="truncate font-medium text-[#111827]">
+                          {COMPONENT_SPECS[c.type].shortName}
+                        </span>
+                        <span className="text-[11.5px] text-[#64748b]">
+                          {FACE_LABELS[c.face].slice(0, 2)}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[11.5px] font-medium ${
+                          v?.status === 'conflict'
+                            ? 'text-[#b42318]'
+                            : v?.status === 'edge'
+                              ? 'text-[#b54708]'
+                              : 'text-[#067647]'
+                        }`}
+                      >
+                        {v?.status === 'conflict'
+                          ? '干涉'
+                          : v?.status === 'edge'
+                            ? '偏边'
+                            : '正常'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'layout' && (
+          <div className="space-y-5">
+            {selectedCell ? (
+              <div className="space-y-3 rounded-lg border border-[#d6e0ec] bg-[#f7fafd] p-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="h-2.5 w-2.5 rounded-sm"
+                      style={{ backgroundColor: getSeriesColor(selectedCell.seriesGroup) }}
+                    />
+                    <span className="text-[12.5px] font-semibold text-[#111827]">
+                      已选电芯 · 第 {selectedCell.seriesGroup} 串
+                    </span>
+                  </div>
+                  <span className="text-[11.5px] text-[#475569] font-mono-num">
+                    {selectedCell.x.toFixed(1)}, {selectedCell.z.toFixed(1)}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#475569]">所属串组</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => props.onChangeSelectedSeries(Math.max(1, selectedCell.seriesGroup - 1))}
+                      className="h-6 w-6 rounded border border-[#d1dae5] bg-white text-xs font-semibold hover:bg-[#f1f5f9]"
+                    >
+                      −
+                    </button>
+                    <span className="w-8 text-center font-mono-num font-medium">
+                      S{selectedCell.seriesGroup}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        props.onChangeSelectedSeries(
+                          Math.min(props.maxSeriesGroup + 1, selectedCell.seriesGroup + 1),
+                        )
+                      }
+                      className="h-6 w-6 rounded border border-[#d1dae5] bg-white text-xs font-semibold hover:bg-[#f1f5f9]"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={props.onFlipSelected}
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#d1dae5] bg-white py-1.5 text-xs font-medium text-[#111827] hover:bg-[#f1f5f9]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>{selectedCell.polarity === 'pos_up' ? '正朝上 · 翻转' : '负朝上 · 翻转'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={props.onDeleteSelected}
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#f2c8c6] bg-[#fff5f5] py-1.5 text-xs font-medium text-[#b42318] hover:bg-[#fee4e2]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>删除</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => props.onQuickCloneSelected('right')}
+                    className="flex items-center justify-center gap-1 rounded-md bg-[#1d4ed8] py-2 text-[12px] font-semibold text-white hover:bg-[#1e40af]"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>向右复制</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => props.onQuickCloneSelected('front')}
+                    className="flex items-center justify-center gap-1 rounded-md bg-[#1d4ed8] py-2 text-[12px] font-semibold text-white hover:bg-[#1e40af]"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>向前复制</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="border-b border-[#e6ecf2] pb-4 text-xs leading-relaxed text-[#475569]">
+                点击 3D 视口中的任意电芯可编辑串组、极性与位置。开启底部「拖动 / 复制」模式可直接拖拽吸附。
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <div className="text-[12.5px] font-semibold text-[#111827]">电芯型号（支持圆柱/方形/刀片/软包）</div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {(Object.keys(CELL_SPECS) as CellModelId[]).map((id) => {
+                  const s = CELL_SPECS[id];
+                  const form = s.form ?? 'cylindrical';
+                  const active = props.cellModelId === id;
+                  const dimText =
+                    form === 'cylindrical'
+                      ? `Ø${s.diameterMm}×${s.heightMm}`
+                      : `${s.widthMm ?? s.diameterMm}×${s.depthMm ?? s.diameterMm}×${s.heightMm}`;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => props.onSelectCellModel(id)}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
+                        active
+                          ? 'border-[#93c5fd] bg-[#eef4ff] text-[#1d4ed8]'
+                          : 'border-[#d8e0e8] bg-white text-[#475668] hover:border-[#b8c4d4]'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold">{s.name}</span>
+                        <span className="shrink-0 rounded bg-[#eef2f7] px-1 py-0.5 text-[11.5px] font-medium text-[#475668]">
+                          {CELL_FORM_LABELS[form]}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-[11.5px] text-[#64748b] font-mono-num">
+                        {dimText}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">垂直叠层数</span>
+                <div className="grid grid-cols-3 gap-0.5 rounded-md bg-[#eef2f7] p-0.5">
+                  {[1, 2, 3].map((lv) => (
+                    <button
+                      key={lv}
+                      type="button"
+                      onClick={() => props.onChangeLayers(lv)}
+                      className={`rounded px-2.5 py-1 text-[11.5px] font-medium font-mono-num ${
+                        props.layers === lv
+                          ? 'bg-white text-[#111827] shadow-xs'
+                          : 'text-[#5b697a] hover:text-[#111827]'
+                      }`}
+                    >
+                      {lv} 层
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">顶面编号贴纸</span>
+                <button
+                  type="button"
+                  onClick={() => props.onToggleVisibility('numbers')}
+                  className={`rounded-md border px-2.5 py-1 text-[11.5px] font-medium ${
+                    props.visibility.numbers
+                      ? 'border-[#93c5fd] bg-[#eef4ff] text-[#1d4ed8]'
+                      : 'border-[#d8e0e8] bg-white text-[#64748b]'
+                  }`}
+                >
+                  {props.visibility.numbers ? '编号：显示' : '编号：隐藏'}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">快速生成阵列</span>
+                <span className="text-[11.5px] text-[#64748b] font-mono-num">
+                  {sInput}S{pInput}P · {sInput * pInput} 支
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[11.5px] text-[#475569]">串联 S</label>
+                  <div className="flex items-center justify-between rounded-md border border-[#d1dae5] bg-white px-1 py-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSInput((v) => Math.max(2, v - 1))}
+                      className="h-6 w-6 rounded text-xs font-semibold hover:bg-[#f1f5f9]"
+                    >
+                      −
+                    </button>
+                    <span className="text-xs font-semibold font-mono-num">{sInput}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSInput((v) => Math.min(20, v + 1))}
+                      className="h-6 w-6 rounded text-xs font-semibold hover:bg-[#f1f5f9]"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11.5px] text-[#475569]">并联 P</label>
+                  <div className="flex items-center justify-between rounded-md border border-[#d1dae5] bg-white px-1 py-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPInput((v) => Math.max(1, v - 1))}
+                      className="h-6 w-6 rounded text-xs font-semibold hover:bg-[#f1f5f9]"
+                    >
+                      −
+                    </button>
+                    <span className="text-xs font-semibold font-mono-num">{pInput}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPInput((v) => Math.min(12, v + 1))}
+                      className="h-6 w-6 rounded text-xs font-semibold hover:bg-[#f1f5f9]"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => props.onRegenerateMatrix(sInput, pInput)}
+                className="w-full rounded-md bg-[#1d4ed8] py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1e40af]"
+              >
+                重建 {sInput}S{pInput}P 阵列并贴合箱体
+              </button>
+            </div>
+
+            <div className="space-y-3 border-t border-[#e6ecf2] pt-4">
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#eef2f7] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => props.onChangeGridPattern('rect')}
+                  className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
+                    props.gridPattern === 'rect' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#5b697a]'
+                  }`}
+                >
+                  矩形阵列
+                </button>
+                <button
+                  type="button"
+                  onClick={() => props.onChangeGridPattern('hex')}
+                  className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
+                    props.gridPattern === 'hex' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#5b697a]'
+                  }`}
+                >
+                  蜂窝错位
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#475569]">电芯间隙</span>
+                  <span className="font-mono-num font-medium text-[#111827]">{props.gapMm.toFixed(1)} mm</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.8}
+                  max={8.0}
+                  step={0.2}
+                  value={props.gapMm}
+                  onChange={(e) => props.onChangeGap(Number(e.target.value))}
+                  className="cad-slider w-full"
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#475569]">套管着色</span>
+                <div className="flex items-center gap-0.5 rounded-md bg-[#eef2f7] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => props.onChangeCellColorMode('series')}
+                    className={`rounded px-2 py-1 text-[11.5px] font-medium ${
+                      props.cellColorMode === 'series' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#5b697a]'
+                    }`}
+                  >
+                    串组色
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => props.onChangeCellColorMode('oem')}
+                    className={`rounded px-2 py-1 text-[11.5px] font-medium ${
+                      props.cellColorMode === 'oem' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#5b697a]'
+                    }`}
+                  >
+                    电芯本色
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={props.onResetDemo}
+              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#d1dae5] bg-white py-2 text-xs font-medium text-[#475668] hover:bg-[#f4f7fb] hover:text-[#111827]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>恢复默认演示方案</span>
+            </button>
+          </div>
+        )}
+
+        {tab === 'hardware' && (
+          <div className="space-y-5">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">汇流排与极耳</span>
+                <span className="text-[11.5px] text-[#64748b] font-mono-num">
+                  截面积 ≈ {stats.busbarAreaMm2} mm²
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {BUSBAR_OPTIONS.map((opt) => {
+                  const active = props.busbarConfig.material === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => props.onChangeBusbarConfig({ ...props.busbarConfig, material: opt.id })}
+                      className={`flex flex-col items-center gap-1.5 rounded-lg border py-2 text-[11.5px] font-medium transition-colors ${
+                        active
+                          ? 'border-[#93c5fd] bg-[#eef4ff] text-[#1d4ed8]'
+                          : 'border-[#d8e0e8] bg-white text-[#475569] hover:border-[#b8c4d4]'
+                      }`}
+                    >
+                      <span
+                        className="h-3.5 w-7 rounded-sm border border-black/10"
+                        style={{ backgroundColor: opt.swatch }}
+                      />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#475569]">排厚</span>
+                  <span className="font-mono-num font-medium text-[#111827]">
+                    {props.busbarConfig.thicknessMm.toFixed(1)} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={3.0}
+                  step={0.1}
+                  value={props.busbarConfig.thicknessMm}
+                  onChange={(e) =>
+                    props.onChangeBusbarConfig({ ...props.busbarConfig, thicknessMm: Number(e.target.value) })
+                  }
+                  className="cad-slider w-full"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    props.onChangeBusbarConfig({
+                      ...props.busbarConfig,
+                      showWelds: !props.busbarConfig.showWelds,
+                    })
+                  }
+                  className={`rounded-md border py-1.5 text-xs font-medium ${
+                    props.busbarConfig.showWelds
+                      ? 'border-[#93c5fd] bg-[#eef4ff] text-[#1d4ed8]'
+                      : 'border-[#d8e0e8] bg-white text-[#64748b]'
+                  }`}
+                >
+                  {props.busbarConfig.showWelds ? '焊点：显示' : '焊点：隐藏'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => props.onToggleVisibility('holders')}
+                  className={`rounded-md border py-1.5 text-xs font-medium ${
+                    props.visibility.holders
+                      ? 'border-[#93c5fd] bg-[#eef4ff] text-[#1d4ed8]'
+                      : 'border-[#d8e0e8] bg-white text-[#64748b]'
+                  }`}
+                >
+                  {props.visibility.holders ? '支架：显示' : '支架：隐藏'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => props.onToggleVisibility('bms')}
+                className={`w-full rounded-md border py-1.5 text-xs font-medium ${
+                  props.visibility.bms
+                    ? 'border-[#067647] bg-[#ecfdf3] text-[#067647]'
+                    : 'border-[#d8e0e8] bg-white text-[#64748b]'
+                }`}
+              >
+                {props.visibility.bms ? 'BMS 与采样线束：显示' : 'BMS 与采样线束：隐藏'}
+              </button>
+            </div>
+
+            {/* Manual Busbar Wiring Links */}
+            <div className="space-y-2 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">
+                  手工走线连线 ({props.manualLinks.length})
+                </span>
+                {props.manualLinks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={props.onClearManualLinks}
+                    className="text-[11.5px] font-medium text-[#b42318] hover:underline"
+                  >
+                    全部清空
+                  </button>
+                )}
+              </div>
+              {props.manualLinks.length === 0 ? (
+                <p className="text-[11.5px] leading-relaxed text-[#64748b]">
+                  切换至底部「走线 (W)」模式，依次点击两支电芯即可追加镀金跨接汇流排。
+                </p>
+              ) : (
+                <div className="space-y-1">
+                  {props.manualLinks.map((ml, idx) => (
+                    <div
+                      key={ml.id}
+                      className="flex items-center justify-between rounded-md border border-[#e6ecf2] bg-[#f8fafc] px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="truncate font-mono-num text-[#111827]">
+                        跨接 #{idx + 1} · {ml.fromCellId.slice(-4)} → {ml.toCellId.slice(-4)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => props.onDeleteManualLink(ml.id)}
+                        title="删除连线"
+                        className="rounded p-0.5 text-[#64748b] hover:bg-[#fee4e2] hover:text-[#b42318]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Load Current & Busbar Thermal Rise */}
+            <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#111827]">
+                  <Flame className="h-3.5 w-3.5 text-[#d9753b]" />
+                  <span>过流温升估算</span>
+                </span>
+                <span
+                  className={`text-[11.5px] font-semibold font-mono-num ${
+                    props.thermal.status === 'hot'
+                      ? 'text-[#b42318]'
+                      : props.thermal.status === 'warm'
+                        ? 'text-[#b54708]'
+                        : 'text-[#067647]'
+                  }`}
+                >
+                  ΔT +{props.thermal.estTempRiseC}°C
+                </span>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#475569]">目标持续电流</span>
+                  <span className="font-mono-num font-medium text-[#111827]">{props.loadCurrentA} A</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={250}
+                  step={5}
+                  value={props.loadCurrentA}
+                  onChange={(e) => props.onChangeLoadCurrent(Number(e.target.value))}
+                  className="cad-slider w-full"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-[#64748b]">电流密度</span>
+                  <span className="font-mono-num text-[#111827]">{props.thermal.currentDensityAmm2} A/mm²</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#64748b]">焦耳损耗</span>
+                  <span className="font-mono-num text-[#111827]">{props.thermal.totalJouleLossW} W</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => props.onOpenBomModal('dfm')}
+                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#1d4ed8] bg-[#eef4ff] py-2 text-[12px] font-semibold text-[#1d4ed8] transition-colors hover:bg-[#1d4ed8] hover:text-white"
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" />
+                <span>打开完整 DFM 体检与 BOM</span>
+              </button>
+            </div>
+
+            <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">箱体余量校核</span>
+                {clearance.status === 'collision' ? (
+                  <span className="flex items-center gap-1 text-[11.5px] font-semibold text-[#b42318]">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    存在干涉
+                  </span>
+                ) : clearance.status === 'tight' ? (
+                  <span className="flex items-center gap-1 text-[11.5px] font-semibold text-[#b54708]">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    余量偏紧
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-1 text-[11.5px] font-semibold text-[#067647]">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    余量充足
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-[#64748b]">左侧余量</span>
+                  <span className="font-mono-num text-[#111827]">{clearance.left.toFixed(1)} mm</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#64748b]">右侧余量</span>
+                  <span className="font-mono-num text-[#111827]">{clearance.right.toFixed(1)} mm</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#64748b]">前侧余量</span>
+                  <span className="font-mono-num text-[#111827]">{clearance.front.toFixed(1)} mm</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#64748b]">后侧余量</span>
+                  <span className="font-mono-num text-[#111827]">{clearance.back.toFixed(1)} mm</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#64748b]">顶部余量</span>
+                  <span className="font-mono-num text-[#111827]">{clearance.top.toFixed(1)} mm</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#64748b]">预估总重</span>
+                  <span className="font-mono-num text-[#111827]">{stats.totalWeightKg} kg</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'guide' && (
+          <div className="space-y-4 text-xs leading-relaxed text-[#334155]">
+            <p className="text-[#475569]">
+              电池箱与面板组件功能调研结论——建议从以下四个层次建设，避免做成“只能贴皮不能加工”的摆设模型：
+            </p>
+
+            <div className="space-y-1">
+              <div className="font-semibold text-[#111827]">1. 双坐标绑定（组件随箱体自动贴合）</div>
+              <p>
+                所有显示面板、开关、安德森口、提手均以<strong>所属箱面 + 局部 UV 坐标（mm）</strong>存储。箱体自适应放大、缩小或拖拽改尺寸时，组件始终紧贴外壁，绝不悬空或沉陷。
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <div className="font-semibold text-[#111827]">2. 三重实时工程校验（最关键 UX）</div>
+              <p>
+                每个组件定义开孔尺寸与<strong>箱内纵深（如开关 26mm、安德森口 24mm）</strong>，在拖动时同步检测：① 边距是否越界；② 与同面组件是否重叠；③ 后方接线端是否撞到内部电芯。
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <div className="font-semibold text-[#111827]">3. 形态预设 + 双色工业涂装</div>
+              <p>
+                将箱体抽象为可参数化模板（标准钣金、八角防撞、19寸机架耳），并拆分为<strong>箱体主色 / 顶盖配色 / 密封胶条强调色</strong>三组材质槽，既好看也方便对接喷涂色卡。
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <div className="font-semibold text-[#111827]">4. 正式版制造导出路线</div>
+              <p>
+                前端 JSON 保存箱体尺寸、形态与组件 UV 开孔清单；后端可用 CadQuery / OpenSCAD 做布尔开孔（CSG），一键输出激光切割展开图 DXF 与可加工 STEP/STL。
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

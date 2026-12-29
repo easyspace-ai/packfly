@@ -1,0 +1,382 @@
+import { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCheck,
+  Download,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  Lock,
+  LockOpen,
+  Plus,
+  Save,
+  ShieldAlert,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  CellModelId,
+  PackSnapshot,
+  PackStats,
+  VisibilityConfig,
+  EnclosureMode,
+} from '../types/pack';
+import { DfmCheckItem } from '../utils/packEngineering';
+
+export interface SavedPackProject {
+  id: string;
+  name: string;
+  updatedAt: number;
+  snapshot: PackSnapshot;
+  summary: string;
+}
+
+export interface PresetTemplate {
+  id: string;
+  name: string;
+  spec: string;
+  modelId: CellModelId;
+  series: number;
+  parallel: number;
+  layers?: number;
+  gapMm?: number;
+}
+
+export const STUDIO_PRESETS: PresetTemplate[] = [
+  { id: 'demo_12s4p', name: '演示动力包', spec: '12S4P · 32140 LFP', modelId: '32140', series: 12, parallel: 4, layers: 1 },
+  { id: 'forklift_16s13p', name: '叉车动力包', spec: '16S13P · 32140 · 9.98 kWh', modelId: '32140', series: 16, parallel: 13, layers: 1, gapMm: 1.5 },
+  { id: 'ess_4s1p', name: '储能方壳模组', spec: '4S1P · EVE 280Ah', modelId: 'eve280', series: 4, parallel: 1, layers: 1 },
+  { id: 'blade_6s1p', name: '刀片电池包', spec: '6S1P · 600mm 刀片', modelId: 'blade600', series: 6, parallel: 1, layers: 1 },
+  { id: 'pouch_8s2p', name: '软包叠层模组', spec: '8S2P · 50Ah 软包', modelId: 'pouch50', series: 8, parallel: 2, layers: 1 },
+  { id: 'ebike_13s5p', name: '两轮车 48V 包', spec: '13S5P · 21700 NCM', modelId: '21700', series: 13, parallel: 5, layers: 1 },
+];
+
+interface LayersDockPanelProps {
+  visibility: VisibilityConfig;
+  enclosureMode: EnclosureMode;
+  cellsLocked: boolean;
+  onToggleVisibility: (key: keyof VisibilityConfig) => void;
+  onToggleEnclosureVisible: () => void;
+  onToggleCellsLocked: () => void;
+  onFocusTab: (tab: 'layout' | 'box' | 'hardware') => void;
+}
+
+export function LayersDockPanel({
+  visibility,
+  enclosureMode,
+  cellsLocked,
+  onToggleVisibility,
+  onToggleEnclosureVisible,
+  onToggleCellsLocked,
+  onFocusTab,
+}: LayersDockPanelProps) {
+  const boxVisible = enclosureMode !== 'hidden';
+  const rows: Array<{
+    id: string;
+    label: string;
+    visible: boolean;
+    locked?: boolean;
+    onToggle: () => void;
+    onLock?: () => void;
+    tab: 'layout' | 'box' | 'hardware';
+    dot: string;
+  }> = [
+    { id: 'cells', label: '电芯阵列', visible: true, locked: cellsLocked, onToggle: () => {}, onLock: onToggleCellsLocked, tab: 'layout', dot: '#2563eb' },
+    { id: 'holders', label: '定位支架', visible: visibility.holders, onToggle: () => onToggleVisibility('holders'), tab: 'layout', dot: '#64748b' },
+    { id: 'busbars', label: '汇流排 / 焊点', visible: visibility.busbars, onToggle: () => onToggleVisibility('busbars'), tab: 'hardware', dot: '#c97b4c' },
+    { id: 'bms', label: '采样线 / BMS', visible: visibility.bms, onToggle: () => onToggleVisibility('bms'), tab: 'hardware', dot: '#059669' },
+    { id: 'wrap', label: '包覆绝缘层', visible: visibility.wrap, onToggle: () => onToggleVisibility('wrap'), tab: 'box', dot: '#d97706' },
+    { id: 'enclosure', label: '电池箱体 / 开孔', visible: boxVisible, onToggle: onToggleEnclosureVisible, tab: 'box', dot: '#475569' },
+    { id: 'numbers', label: '顶面编号贴纸', visible: visibility.numbers, onToggle: () => onToggleVisibility('numbers'), tab: 'layout', dot: '#111827' },
+    { id: 'dimensions', label: '尺寸标注', visible: visibility.dimensions, onToggle: () => onToggleVisibility('dimensions'), tab: 'box', dot: '#6366f1' },
+    { id: 'currentFlow', label: '电流路径动画', visible: visibility.currentFlow, onToggle: () => onToggleVisibility('currentFlow'), tab: 'hardware', dot: '#0284c7' },
+  ];
+
+  return (
+    <div className="divide-y divide-[#f0f3f7] py-1">
+      {rows.map((row) => (
+        <div
+          key={row.id}
+          onClick={() => onFocusTab(row.tab)}
+          className="group flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-[12.5px] transition-colors hover:bg-[#f4f7fb]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full transition-opacity ${
+                row.visible ? 'opacity-100' : 'opacity-25'
+              }`}
+              style={{ backgroundColor: row.dot }}
+            />
+            <span
+              className={`truncate font-medium transition-colors ${
+                row.visible ? 'text-[#111827]' : 'text-[#94a3b8]'
+              }`}
+            >
+              {row.label}
+            </span>
+          </div>
+          <div className="flex items-center gap-0.5 shrink-0">
+            {row.id !== 'cells' && (
+              <button
+                type="button"
+                title={row.visible ? '隐藏图层' : '显示图层'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  row.onToggle();
+                }}
+                className={`rounded-md p-1 transition-colors hover:bg-[#e5ebf2] ${
+                  row.visible ? 'text-[#475569]' : 'text-[#94a3b8]'
+                }`}
+              >
+                {row.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+              </button>
+            )}
+            {row.onLock && (
+              <button
+                type="button"
+                title={row.locked ? '已锁定：点击解锁电芯编辑' : '锁定电芯防止误拖/误删'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  row.onLock?.();
+                }}
+                className={`rounded-md p-1 transition-colors hover:bg-[#e5ebf2] ${
+                  row.locked ? 'text-[#d97706] bg-[#fffbeb]' : 'text-[#64748b]'
+                }`}
+              >
+                {row.locked ? <Lock className="h-3.5 w-3.5" /> : <LockOpen className="h-3.5 w-3.5" />}
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+interface ProjectsDockPanelProps {
+  projectName: string;
+  onChangeProjectName: (name: string) => void;
+  projects: SavedPackProject[];
+  onSaveProject: () => void;
+  onLoadProject: (proj: SavedPackProject) => void;
+  onDeleteProject: (id: string) => void;
+  onApplyPreset: (preset: PresetTemplate) => void;
+  onExportJson: () => void;
+  onImportJson: (text: string) => void;
+  stats: PackStats;
+}
+
+export function ProjectsDockPanel({
+  projectName,
+  onChangeProjectName,
+  projects,
+  onSaveProject,
+  onLoadProject,
+  onDeleteProject,
+  onApplyPreset,
+  onExportJson,
+  onImportJson,
+  stats,
+}: ProjectsDockPanelProps) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [showPresets, setShowPresets] = useState(false);
+
+  return (
+    <div className="space-y-3 p-3 text-[12.5px]">
+      <div className="flex items-center gap-1.5">
+        <input
+          type="text"
+          value={projectName}
+          onChange={(e) => onChangeProjectName(e.target.value)}
+          placeholder="输入方案名称"
+          className="min-w-0 flex-1 rounded-lg border border-[#d1dae5] bg-[#f8fafc] px-2.5 py-1.5 text-[12.5px] font-medium text-[#111827] transition-colors focus:border-[#1d4ed8] focus:bg-white focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={onSaveProject}
+          className="flex shrink-0 items-center gap-1 rounded-lg bg-[#1d4ed8] px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#1e40af]"
+        >
+          <Save className="h-3.5 w-3.5" />
+          <span>保存</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() => setShowPresets((v) => !v)}
+          className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[12px] font-medium transition-colors ${
+            showPresets
+              ? 'border-[#bfdbfe] bg-[#eef4ff] text-[#1d4ed8]'
+              : 'border-[#d8e0e8] bg-white text-[#111827] hover:bg-[#f4f7fb]'
+          }`}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>方案模板</span>
+        </button>
+        <button
+          type="button"
+          onClick={onExportJson}
+          className="flex items-center justify-center gap-1 rounded-lg border border-[#d8e0e8] bg-white py-1.5 text-[12px] font-medium text-[#111827] transition-colors hover:bg-[#f4f7fb]"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>导出 JSON</span>
+        </button>
+      </div>
+
+      <button
+        type="button"
+        onClick={() => fileRef.current?.click()}
+        className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#cbd5e1] bg-[#f8fafc] py-1.5 text-[12px] font-medium text-[#475569] transition-colors hover:border-[#1d4ed8] hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+      >
+        <Upload className="h-3.5 w-3.5" />
+        <span>导入方案 / 旧版 JSON</span>
+      </button>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === 'string') onImportJson(reader.result);
+          };
+          reader.readAsText(f);
+          e.target.value = '';
+        }}
+      />
+
+      {showPresets && (
+        <div className="space-y-1.5 rounded-lg border border-[#dbe7ff] bg-[#f4f8ff] p-2">
+          <div className="px-1 text-[11px] font-semibold text-[#1d4ed8]">快速切换标准包模板</div>
+          {STUDIO_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => {
+                onApplyPreset(p);
+                setShowPresets(false);
+              }}
+              className="flex w-full flex-col rounded-md border border-transparent bg-white px-2.5 py-1.5 text-left transition-colors hover:border-[#93c5fd] hover:shadow-xs"
+            >
+              <span className="text-[12px] font-semibold text-[#111827]">{p.name}</span>
+              <span className="text-[11px] text-[#64748b] font-mono-num">{p.spec}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="space-y-1.5 border-t border-[#e8edf3] pt-2.5">
+        <div className="flex items-center justify-between text-[11.5px] text-[#64748b]">
+          <span className="flex items-center gap-1.5 font-medium">
+            <FolderOpen className="h-3.5 w-3.5" />
+            本地存档 ({projects.length})
+          </span>
+          <span className="font-mono-num font-semibold text-[#334155]">{stats.energyKwh} kWh</span>
+        </div>
+        {projects.length === 0 ? (
+          <p className="rounded-lg bg-[#f7f9fb] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#64748b]">
+            工程库暂无存档。点击上方「保存」即可存入浏览器本地空间。
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            {projects.map((p) => (
+              <div
+                key={p.id}
+                onClick={() => onLoadProject(p)}
+                className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#e5ebf2] bg-[#f8fafc] px-2.5 py-2 transition-all hover:border-[#93c5fd] hover:bg-white"
+              >
+                <div className="min-w-0">
+                  <div className="truncate text-[12.5px] font-semibold text-[#111827]">{p.name}</div>
+                  <div className="truncate text-[11px] text-[#64748b] font-mono-num">{p.summary}</div>
+                </div>
+                <button
+                  type="button"
+                  title="删除存档"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteProject(p.id);
+                  }}
+                  className="rounded-md p-1 text-[#94a3b8] transition-colors hover:bg-[#fef2f2] hover:text-[#dc2626]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface HealthDockPanelProps {
+  checks: DfmCheckItem[];
+  onOpenModal: (tab: 'dfm' | 'bom') => void;
+}
+
+export function HealthDockPanel({ checks, onOpenModal }: HealthDockPanelProps) {
+  const fails = checks.filter((c) => c.status === 'fail');
+  const warns = checks.filter((c) => c.status === 'warn');
+
+  return (
+    <div className="space-y-2.5 p-3 text-[12px]">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              fails.length > 0 ? 'bg-[#dc2626]' : warns.length > 0 ? 'bg-[#d97706]' : 'bg-[#059669]'
+            }`}
+          />
+          <span className="font-semibold text-[#111827]">
+            {fails.length > 0
+              ? `${fails.length} 项阻断`
+              : warns.length > 0
+                ? `${warns.length} 项警告`
+                : '全部通过'}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => onOpenModal('dfm')}
+          className="flex shrink-0 items-center gap-1 rounded-md border border-[#d8e0e8] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+        >
+          <ClipboardCheck className="h-3.5 w-3.5" />
+          <span>完整报告</span>
+        </button>
+      </div>
+
+      <div className="space-y-1">
+        {checks.map((item) => {
+          const isFail = item.status === 'fail';
+          const isWarn = item.status === 'warn';
+          return (
+            <div
+              key={item.id}
+              onClick={() => onOpenModal('dfm')}
+              className="flex cursor-pointer items-start gap-2 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-[#e2e8f0] hover:bg-[#f7f9fb]"
+            >
+              <div className="mt-0.5 shrink-0">
+                {isFail ? (
+                  <ShieldAlert className="h-3.5 w-3.5 text-[#dc2626]" />
+                ) : isWarn ? (
+                  <AlertTriangle className="h-3.5 w-3.5 text-[#d97706]" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#059669]" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[12px] font-semibold text-[#111827]">{item.title}</div>
+                <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-[#64748b]">{item.detail}</div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

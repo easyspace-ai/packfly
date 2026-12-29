@@ -1,0 +1,401 @@
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  Flame,
+  Image as ImageIcon,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
+import {
+  BomSummary,
+  DfmCheckItem,
+  ThermalBusbarEstimate,
+  exportBomCsv,
+  exportLayoutDxf,
+  exportProjectJson,
+  exportSopSvg,
+} from '../utils/packEngineering';
+import {
+  BusbarConfig,
+  CellInstance,
+  CellSpec,
+  EnclosureDims,
+  PackSnapshot,
+  PackStats,
+} from '../types/pack';
+
+interface BomAuditModalProps {
+  open: boolean;
+  onClose: () => void;
+  initialTab?: 'dfm' | 'bom';
+  dfmChecks: DfmCheckItem[];
+  thermal: ThermalBusbarEstimate;
+  loadCurrentA: number;
+  onChangeLoadCurrent: (amps: number) => void;
+  bom: BomSummary;
+  snapshot: PackSnapshot;
+  cells: CellInstance[];
+  spec: CellSpec;
+  enclosure: EnclosureDims;
+  busbarConfig: BusbarConfig;
+  stats: PackStats;
+  packLabel: string;
+  onNotify: (msg: string) => void;
+}
+
+export function BomAuditModal({
+  open,
+  onClose,
+  initialTab = 'dfm',
+  dfmChecks,
+  thermal,
+  loadCurrentA,
+  onChangeLoadCurrent,
+  bom,
+  snapshot,
+  cells,
+  spec,
+  enclosure,
+  busbarConfig,
+  stats,
+  packLabel,
+  onNotify,
+}: BomAuditModalProps) {
+  const [tab, setTab] = useState<'dfm' | 'bom'>(initialTab);
+
+  useEffect(() => {
+    if (!open) return;
+    setTab(initialTab);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, initialTab, onClose]);
+
+  if (!open) return null;
+
+  const passCount = dfmChecks.filter((c) => c.status === 'pass').length;
+  const warnCount = dfmChecks.filter((c) => c.status === 'warn').length;
+  const failCount = dfmChecks.filter((c) => c.status === 'fail').length;
+  const matName =
+    busbarConfig.material === 'copper' ? '紫铜排' : busbarConfig.material === 'nickel' ? '纯镍排' : '镀锡铜排';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/35 p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="DFM 体检与 BOM 导出"
+        className="flex max-h-[86vh] w-full max-w-[820px] flex-col overflow-hidden rounded-xl border border-[#cfd8e3] bg-white shadow-[0_24px_64px_rgba(15,23,42,0.22)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[#e2e8f0] px-5 py-3.5">
+          <div className="flex items-center gap-3 min-w-0">
+            <h2 className="text-[15px] font-bold text-[#111827] whitespace-nowrap">
+              工程体检与 BOM 报价
+            </h2>
+            <span className="truncate text-xs text-[#64748b] font-mono-num">
+              {packLabel} · {stats.cellCount} 支 {spec.shortName} · {stats.nominalVoltage}V · {stats.energyKwh} kWh
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭窗口"
+            className="rounded-md p-1.5 text-[#64748b] transition-colors hover:bg-[#f1f5f9] hover:text-[#111827]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Tabs + status summary */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e2e8f0] bg-[#f8fafc] px-5 py-2">
+          <div className="flex items-center gap-1 rounded-lg bg-[#e8edf3] p-0.5">
+            <button
+              type="button"
+              onClick={() => setTab('dfm')}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                tab === 'dfm' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#526072] hover:text-[#111827]'
+              }`}
+            >
+              DFM 规则体检
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('bom')}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                tab === 'bom' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#526072] hover:text-[#111827]'
+              }`}
+            >
+              BOM 清单与图纸导出
+            </button>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs font-medium font-mono-num">
+            <span className="flex items-center gap-1 text-[#059669]">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              通过 {passCount}
+            </span>
+            {warnCount > 0 && (
+              <span className="flex items-center gap-1 text-[#d97706]">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                警告 {warnCount}
+              </span>
+            )}
+            {failCount > 0 && (
+              <span className="flex items-center gap-1 text-[#dc2626]">
+                <ShieldAlert className="h-3.5 w-3.5" />
+                阻断 {failCount}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Content */}
+        <div className="cad-scroll flex-1 overflow-y-auto px-5 py-4">
+          {tab === 'dfm' ? (
+            <div className="space-y-5">
+              {/* Busbar Current & Thermal Rise Card */}
+              <div className="rounded-lg border border-[#d8e1ec] bg-[#f8fafd] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                    <Flame className="h-4 w-4 text-[#d9753b]" />
+                    <span>汇流排持续过流与温升估算（{matName} {busbarConfig.thicknessMm.toFixed(1)}mm）</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-[#526072]">目标持续电流</span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={250}
+                      step={5}
+                      value={loadCurrentA}
+                      onChange={(e) => onChangeLoadCurrent(Number(e.target.value))}
+                      className="cad-slider w-28"
+                    />
+                    <span className="w-12 text-right font-mono-num font-semibold text-[#111827]">
+                      {loadCurrentA} A
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-md border border-[#e2e8f0] bg-white px-3 py-2">
+                    <div className="text-[12px] text-[#64748b]">汇流排截面积</div>
+                    <div className="mt-0.5 text-sm font-semibold text-[#111827] font-mono-num">
+                      {thermal.busbarAreaMm2} mm²
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-[#e2e8f0] bg-white px-3 py-2">
+                    <div className="text-[12px] text-[#64748b]">电流密度</div>
+                    <div
+                      className={`mt-0.5 text-sm font-semibold font-mono-num ${
+                        thermal.status === 'hot'
+                          ? 'text-[#dc2626]'
+                          : thermal.status === 'warm'
+                            ? 'text-[#d97706]'
+                            : 'text-[#059669]'
+                      }`}
+                    >
+                      {thermal.currentDensityAmm2} A/mm²
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-[#e2e8f0] bg-white px-3 py-2">
+                    <div className="text-[12px] text-[#64748b]">焦耳热功耗</div>
+                    <div className="mt-0.5 text-sm font-semibold text-[#111827] font-mono-num">
+                      {thermal.totalJouleLossW} W
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-[#e2e8f0] bg-white px-3 py-2">
+                    <div className="text-[12px] text-[#64748b]">预估稳态温升 ΔT</div>
+                    <div
+                      className={`mt-0.5 text-sm font-semibold font-mono-num ${
+                        thermal.status === 'hot'
+                          ? 'text-[#dc2626]'
+                          : thermal.status === 'warm'
+                            ? 'text-[#d97706]'
+                            : 'text-[#059669]'
+                      }`}
+                    >
+                      +{thermal.estTempRiseC} °C
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 6-Item DFM Checklist */}
+              <div className="divide-y divide-[#e8edf3] rounded-lg border border-[#d8e1ec] bg-white">
+                {dfmChecks.map((item) => {
+                  const isFail = item.status === 'fail';
+                  const isWarn = item.status === 'warn';
+                  return (
+                    <div key={item.id} className="flex items-start gap-3 px-4 py-3">
+                      <div className="mt-0.5 shrink-0">
+                        {isFail ? (
+                          <ShieldAlert className="h-4 w-4 text-[#dc2626]" />
+                        ) : isWarn ? (
+                          <AlertTriangle className="h-4 w-4 text-[#d97706]" />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4 text-[#059669]" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-[#111827]">{item.title}</span>
+                            <span className="text-[12px] text-[#64748b]">{item.category}</span>
+                          </div>
+                          <span
+                            className={`text-[12px] font-semibold ${
+                              isFail ? 'text-[#dc2626]' : isWarn ? 'text-[#d97706]' : 'text-[#059669]'
+                            }`}
+                          >
+                            {isFail ? '需整改' : isWarn ? '建议优化' : '通过'}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-[#475668]">{item.detail}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Cost & Weight KPI Strip */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-lg border border-[#d8e1ec] bg-[#f8fafd] px-3.5 py-2.5">
+                  <div className="text-[12px] text-[#64748b]">物料小计</div>
+                  <div className="mt-0.5 text-base font-bold text-[#111827] font-mono-num">
+                    ¥{bom.materialTotalCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#d8e1ec] bg-[#f8fafd] px-3.5 py-2.5">
+                  <div className="text-[12px] text-[#64748b]">点焊组装工费（{bom.weldPointsCount}点）</div>
+                  <div className="mt-0.5 text-base font-bold text-[#111827] font-mono-num">
+                    ¥{bom.laborAndWeldingCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#17212b] bg-[#1d4ed8] px-4 py-3 text-white">
+                  <div className="text-[12px] text-white/75">预估总成本</div>
+                  <div className="mt-0.5 text-base font-bold font-mono-num">
+                    ¥{bom.grandTotalCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#d8e1ec] bg-[#f8fafd] px-3.5 py-2.5">
+                  <div className="text-[12px] text-[#64748b]">单位成本 / 总重</div>
+                  <div className="mt-0.5 text-sm font-bold text-[#111827] font-mono-num">
+                    ¥{bom.costPerWhCny}/Wh · {bom.totalWeightKg}kg
+                  </div>
+                </div>
+              </div>
+
+              {/* Itemized BOM Table */}
+              <div className="overflow-x-auto rounded-lg border border-[#d8e1ec]">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#e2e8f0] bg-[#f6f8fb] text-[12px] font-semibold text-[#526072]">
+                      <th className="px-3 py-2">类别</th>
+                      <th className="px-3 py-2">名称与规格</th>
+                      <th className="px-3 py-2 text-right">数量</th>
+                      <th className="px-3 py-2 text-right">单价</th>
+                      <th className="px-3 py-2 text-right">小计</th>
+                      <th className="px-3 py-2 text-right">重量</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#eef2f6]">
+                    {bom.items.map((row) => (
+                      <tr key={row.id} className="hover:bg-[#f9fbfd]">
+                        <td className="px-3 py-2 text-[#64748b] whitespace-nowrap">{row.category}</td>
+                        <td className="px-3 py-2">
+                          <div className="font-medium text-[#111827]">{row.name}</div>
+                          <div className="text-[12px] text-[#64748b]">{row.spec}</div>
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-num whitespace-nowrap text-[#111827]">
+                          {row.qty} {row.unit}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-num whitespace-nowrap text-[#526072]">
+                          ¥{row.unitPriceCny.toFixed(2)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-num whitespace-nowrap font-semibold text-[#111827]">
+                          ¥{row.subtotalCny.toFixed(2)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-num whitespace-nowrap text-[#526072]">
+                          {row.weightKg.toFixed(2)} kg
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Real Client-Side Engineering Exports */}
+              <div className="space-y-2 border-t border-[#e2e8f0] pt-3">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                  <Download className="h-3.5 w-3.5" />
+                  <span>导出工程与生产交付文件（浏览器本地生成）</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportBomCsv(bom, packLabel);
+                      onNotify(`已导出 BOM 表格：OpenPack_BOM_${packLabel}.csv`);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-[#059669]" />
+                    <span>BOM (.csv)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportLayoutDxf(cells, spec, enclosure, packLabel);
+                      onNotify(`已导出激光排布图：OpenPack_排布图_${packLabel}.dxf`);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 text-[#1d4ed8]" />
+                    <span>排布图 (.dxf)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportSopSvg(cells, spec, enclosure, stats, packLabel);
+                      onNotify(`已导出产线 SOP 极性图：OpenPack_SOP摆芯图_${packLabel}.svg`);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5 text-[#d9753b]" />
+                    <span>SOP 图 (.svg)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportProjectJson(snapshot, stats, bom, packLabel);
+                      onNotify(`已导出方案存档：OpenPack_方案_${packLabel}.json`);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-[#475668]" />
+                    <span>方案 (.json)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

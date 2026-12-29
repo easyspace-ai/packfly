@@ -1,0 +1,563 @@
+import {
+  BusbarConfig,
+  BusbarMaterialType,
+  CellInstance,
+  CellSpec,
+  ClearanceReport,
+  EnclosureComponentInstance,
+  EnclosureComponentValidation,
+  EnclosureDims,
+  PackSnapshot,
+  PackStats,
+} from '../types/pack';
+import { COMPONENT_SPECS } from './enclosureComponents';
+import { computeBusbarSegments, getSeriesColor, round2 } from './packMath';
+
+export interface DfmCheckItem {
+  id: string;
+  category: '电气安全' | '热与过流' | '结构装配' | '箱体与开孔';
+  title: string;
+  detail: string;
+  status: 'pass' | 'warn' | 'fail';
+}
+
+export interface ThermalBusbarEstimate {
+  currentDensityAmm2: number;
+  busbarAreaMm2: number;
+  resistanceMohmPerSeg: number;
+  totalJouleLossW: number;
+  estTempRiseC: number;
+  status: 'ok' | 'warm' | 'hot';
+}
+
+export interface BomLineItem {
+  id: string;
+  category: string;
+  name: string;
+  spec: string;
+  qty: number;
+  unit: string;
+  unitPriceCny: number;
+  subtotalCny: number;
+  weightKg: number;
+}
+
+export interface BomSummary {
+  items: BomLineItem[];
+  materialTotalCny: number;
+  laborAndWeldingCny: number;
+  grandTotalCny: number;
+  costPerWhCny: number;
+  totalWeightKg: number;
+  weldPointsCount: number;
+}
+
+const RESISTIVITY_OHM_MM2_M: Record<BusbarMaterialType, number> = {
+  copper: 0.0172,
+  tinned: 0.0185,
+  nickel: 0.069,
+};
+
+const BUSBAR_PRICE_PER_KG: Record<BusbarMaterialType, number> = {
+  copper: 98,
+  tinned: 108,
+  nickel: 260,
+};
+
+const BUSBAR_DENSITY_G_CM3: Record<BusbarMaterialType, number> = {
+  copper: 8.96,
+  tinned: 8.9,
+  nickel: 8.91,
+};
+
+const CELL_UNIT_PRICE_CNY: Record<string, number> = {
+  '32140': 26,
+  '21700': 14.5,
+  '18650': 11,
+};
+
+export function estimateBusbarThermal(
+  loadCurrentA: number,
+  spec: CellSpec,
+  busbarConfig: BusbarConfig,
+  seriesCount: number,
+): ThermalBusbarEstimate {
+  const widthMm = spec.diameterMm * 0.58;
+  const areaMm2 = Math.max(0.5, widthMm * busbarConfig.thicknessMm);
+  const density = loadCurrentA / areaMm2;
+  const rho = RESISTIVITY_OHM_MM2_M[busbarConfig.material];
+  // Avg inter-series bridge length ~ (diameter + 2mm)
+  const segLenM = (spec.diameterMm + 2.5) / 1000;
+  const rPerSegOhm = (rho * segLenM) / areaMm2;
+  const segCount = Math.max(1, seriesCount - 1);
+  const totalLossW = loadCurrentA * loadCurrentA * rPerSegOhm * segCount;
+  // Simplified natural convection empirical rise for enclosed pack busbar strip
+  const estTempRiseC = Math.min(120, density * density * (busbarConfig.material === 'nickel' ? 1.45 : 0.42));
+
+  let status: 'ok' | 'warm' | 'hot' = 'ok';
+  if (estTempRiseC >= 42 || density >= 8.5) status = 'hot';
+  else if (estTempRiseC >= 22 || density >= 5.0) status = 'warm';
+
+  return {
+    currentDensityAmm2: round2(density),
+    busbarAreaMm2: round2(areaMm2),
+    resistanceMohmPerSeg: round2(rPerSegOhm * 1000),
+    totalJouleLossW: round2(totalLossW),
+    estTempRiseC: round2(estTempRiseC),
+    status,
+  };
+}
+
+export function runDfmAudit(params: {
+  cells: CellInstance[];
+  spec: CellSpec;
+  gapMm: number;
+  enclosure: EnclosureDims;
+  clearance: ClearanceReport;
+  busbarConfig: BusbarConfig;
+  loadCurrentA: number;
+  components: EnclosureComponentInstance[];
+  componentValidations: Record<string, EnclosureComponentValidation>;
+  stats: PackStats;
+}): DfmCheckItem[] {
+  const {
+    cells,
+    spec,
+    gapMm,
+    clearance,
+    busbarConfig,
+    loadCurrentA,
+    components,
+    componentValidations,
+    stats,
+  } = params;
+
+  const items: DfmCheckItem[] = [];
+
+  // 1. Parallel balance across series groups
+  const imbalanced = stats.minParallel !== stats.maxParallel;
+  items.push({
+    id: 'sp_balance',
+    category: '电气安全',
+    title: '串并容量一致性',
+    detail: imbalanced
+      ? `检测到各串并联支数不一致（${stats.minParallel}P ~ ${stats.maxParallel}P），会导致木桶效应过充过放。`
+      : `全部 ${stats.seriesCount} 串均为 ${stats.minParallel}P，支数完全均衡。`,
+    status: imbalanced ? 'fail' : 'pass',
+  });
+
+  // 2. Polarity consistency inside each series group (prevents dead short!)
+  const groups = new Map<number, CellInstance[]>();
+  for (const c of cells) {
+    const arr = groups.get(c.seriesGroup) ?? [];
+    arr.push(c);
+    groups.set(c.seriesGroup, arr);
+  }
+  const mixedGroups: number[] = [];
+  groups.forEach((list, gid) => {
+    const pols = new Set(list.map((c) => c.polarity));
+    if (pols.size > 1) mixedGroups.push(gid);
+  });
+  items.push({
+    id: 'polarity_short',
+    category: '电气安全',
+    title: '同串极性防误短接',
+    detail:
+      mixedGroups.length > 0
+        ? `第 ${mixedGroups.join(', ')} 串内存在正负朝向混装，直接并联汇流排将导致短路！`
+        : '所有串联组内电芯朝向一致，未发现误短接风险。',
+    status: mixedGroups.length > 0 ? 'fail' : 'pass',
+  });
+
+  // 3. Busbar current density & temperature rise
+  const thermal = estimateBusbarThermal(loadCurrentA, spec, busbarConfig, stats.seriesCount);
+  const matLabel =
+    busbarConfig.material === 'copper' ? '紫铜' : busbarConfig.material === 'nickel' ? '纯镍' : '镀锡铜';
+  items.push({
+    id: 'busbar_thermal',
+    category: '热与过流',
+    title: `汇流排过流温升（${loadCurrentA}A 持续）`,
+    detail:
+      thermal.status === 'hot'
+        ? `${matLabel} ${busbarConfig.thicknessMm.toFixed(1)}mm 电流密度达 ${thermal.currentDensityAmm2} A/mm²，预估温升 +${thermal.estTempRiseC}°C，建议换用紫铜或加厚。`
+        : thermal.status === 'warm'
+          ? `电流密度 ${thermal.currentDensityAmm2} A/mm²，预估温升 +${thermal.estTempRiseC}°C，功耗 ${thermal.totalJouleLossW}W。`
+          : `截面积 ${thermal.busbarAreaMm2} mm²，电流密度 ${thermal.currentDensityAmm2} A/mm²，温升 +${thermal.estTempRiseC}°C（充裕）。`,
+    status: thermal.status === 'hot' ? 'fail' : thermal.status === 'warm' ? 'warn' : 'pass',
+  });
+
+  // 4. Cell gap / holder wall thickness
+  items.push({
+    id: 'holder_wall',
+    category: '结构装配',
+    title: '电芯间隙与支架壁厚',
+    detail:
+      gapMm < 1.0
+        ? `当前间隙仅 ${gapMm.toFixed(1)} mm，注塑支架筋壁过薄易断裂，建议 ≥ 1.2 mm。`
+        : gapMm < 1.5
+          ? `间隙 ${gapMm.toFixed(1)} mm，建议优先使用阻燃 PC/ABS 高刚性料或增加散热风道。`
+          : `间隙 ${gapMm.toFixed(1)} mm，兼顾定位强度与模组散热裕度。`,
+    status: gapMm < 1.0 ? 'fail' : gapMm < 1.5 ? 'warn' : 'pass',
+  });
+
+  // 5. Cell-to-cell & cell-to-wall clearance
+  const hasCellCollision = clearance.collidingCellIds.size > 0;
+  const hasOob = clearance.outOfBoundsCellIds.size > 0;
+  items.push({
+    id: 'cell_enclosure_clearance',
+    category: '箱体与开孔',
+    title: '电芯与箱体内壁余量',
+    detail: hasCellCollision
+      ? `发现 ${clearance.collidingCellIds.size} 支电芯存在几何重叠，请拖动分开。`
+      : hasOob
+        ? `${clearance.outOfBoundsCellIds.size} 支电芯超出箱体内壁，请点击「贴合箱体」或扩大尺寸。`
+        : clearance.top < 0
+          ? `箱体内高不足（顶余量 ${clearance.top.toFixed(1)} mm），无法容纳汇流排与绝缘盖。`
+          : `水平最小余量 ${clearance.minHorizontal.toFixed(1)} mm · 顶部 ${clearance.top.toFixed(1)} mm。`,
+    status: hasCellCollision || hasOob || clearance.top < 0 ? 'fail' : clearance.status === 'tight' ? 'warn' : 'pass',
+  });
+
+  // 6. Mounted panel components depth / overlap check
+  const conflictComps = components.filter((c) => componentValidations[c.id]?.status === 'conflict');
+  const edgeComps = components.filter((c) => componentValidations[c.id]?.status === 'edge');
+  items.push({
+    id: 'panel_components',
+    category: '箱体与开孔',
+    title: '箱体面板组件纵深与间距',
+    detail:
+      conflictComps.length > 0
+        ? `${conflictComps.length} 个组件存在内部深度碰撞或重叠（${conflictComps.map((c) => COMPONENT_SPECS[c.type].shortName).join('、')}）。`
+        : edgeComps.length > 0
+          ? `${edgeComps.length} 个组件靠近箱体折弯边缘，建议内移 ≥ 5 mm 避开焊缝/胶条。`
+          : `全部 ${components.length} 个面板组件开孔间距与内部接线深度校验通过。`,
+    status: conflictComps.length > 0 ? 'fail' : edgeComps.length > 0 ? 'warn' : 'pass',
+  });
+
+  return items;
+}
+
+export function computeBom(params: {
+  cells: CellInstance[];
+  spec: CellSpec;
+  enclosure: EnclosureDims;
+  busbarConfig: BusbarConfig;
+  components: EnclosureComponentInstance[];
+  stats: PackStats;
+  loadCurrentA: number;
+}): BomSummary {
+  const { cells, spec, enclosure, busbarConfig, components, stats, loadCurrentA } = params;
+  const items: BomLineItem[] = [];
+
+  // 1. Cells
+  const cellUnitPrice = spec.unitPriceCny ?? CELL_UNIT_PRICE_CNY[spec.id] ?? 20;
+  items.push({
+    id: 'bom_cells',
+    category: '电芯',
+    name: spec.name,
+    spec: `${spec.chemistry} · ${spec.nominalVoltage}V · ${spec.capacityAh}Ah`,
+    qty: cells.length,
+    unit: '支',
+    unitPriceCny: cellUnitPrice,
+    subtotalCny: round2(cells.length * cellUnitPrice),
+    weightKg: round2((cells.length * spec.weightG) / 1000),
+  });
+
+  // 2. Upper & Lower Cell Holders
+  const holderUnit = round2(12 + cells.length * 0.45);
+  items.push({
+    id: 'bom_holders',
+    category: '结构与绝缘',
+    name: '上下定位支架（阻燃 PC/ABS）',
+    spec: `匹配 ${cells.length} 孔阵列 · UL94 V-0`,
+    qty: 2,
+    unit: '片',
+    unitPriceCny: holderUnit,
+    subtotalCny: round2(holderUnit * 2),
+    weightKg: round2(cells.length * 0.008),
+  });
+
+  // 3. FR4 Epoxy Insulation Liner
+  const areaM2 = (enclosure.innerW * enclosure.innerD) / 1_000_000;
+  const fr4Price = round2(18 + areaM2 * 95);
+  items.push({
+    id: 'bom_fr4',
+    category: '结构与绝缘',
+    name: 'FR4 环氧绝缘垫板',
+    spec: `${Math.round(enclosure.innerW)}×${Math.round(enclosure.innerD)}×1.5 mm`,
+    qty: 1,
+    unit: '套',
+    unitPriceCny: fr4Price,
+    subtotalCny: fr4Price,
+    weightKg: round2(areaM2 * 2.8),
+  });
+
+  // 4. Stamped Busbars (Top + Bottom + Bridges)
+  const segments = computeBusbarSegments(cells, spec);
+  const density = BUSBAR_DENSITY_G_CM3[busbarConfig.material];
+  const pricePerKg = BUSBAR_PRICE_PER_KG[busbarConfig.material];
+  let busbarVolCm3 = 0;
+  const barWmm = spec.diameterMm * 0.56;
+  for (const s of segments) {
+    for (let i = 0; i < s.points.length - 1; i++) {
+      const lenMm = Math.hypot(s.points[i + 1].x - s.points[i].x, s.points[i + 1].z - s.points[i].z) + spec.diameterMm * 0.4;
+      busbarVolCm3 += (lenMm * barWmm * busbarConfig.thicknessMm) / 1000;
+    }
+  }
+  const busbarWeightKg = round2(Math.max(0.08, (busbarVolCm3 * density) / 1000));
+  const busbarMatName =
+    busbarConfig.material === 'copper' ? '紫铜' : busbarConfig.material === 'nickel' ? '纯镍' : '镀锡铜';
+  const busbarCost = round2(busbarWeightKg * pricePerKg + 24);
+  items.push({
+    id: 'bom_busbar',
+    category: '汇流系统',
+    name: `${busbarMatName}冲压汇流排`,
+    spec: `排厚 ${busbarConfig.thicknessMm.toFixed(1)}mm · 含 B+/B− 极耳`,
+    qty: 1,
+    unit: '套',
+    unitPriceCny: busbarCost,
+    subtotalCny: busbarCost,
+    weightKg: busbarWeightKg,
+  });
+
+  // 5. Smart BMS Board + Sampling Harness + NTC
+  const bmsTierA = loadCurrentA <= 60 ? 60 : loadCurrentA <= 100 ? 100 : loadCurrentA <= 150 ? 150 : 200;
+  const bmsPrice = round2(115 + stats.seriesCount * 8.5 + bmsTierA * 1.4);
+  items.push({
+    id: 'bom_bms',
+    category: 'BMS 与线束',
+    name: `智能保护板 BMS（${stats.seriesCount}S / ${bmsTierA}A）`,
+    spec: `含铝散热片 · 均衡采样 · 蓝牙/CAN`,
+    qty: 1,
+    unit: '块',
+    unitPriceCny: bmsPrice,
+    subtotalCny: bmsPrice,
+    weightKg: round2(0.32 + bmsTierA * 0.002),
+  });
+
+  const harnessPrice = round2(14 + stats.seriesCount * 1.8);
+  items.push({
+    id: 'bom_harness',
+    category: 'BMS 与线束',
+    name: `B0–B${stats.seriesCount} 采样排线 + NTC 探头`,
+    spec: `${stats.seriesCount + 1} 路硅胶线 + 2 路 10K NTC`,
+    qty: 1,
+    unit: '套',
+    unitPriceCny: harnessPrice,
+    subtotalCny: harnessPrice,
+    weightKg: 0.14,
+  });
+
+  // 6. Enclosure Shell (Aluminum Sheet Metal)
+  const ow = enclosure.innerW + enclosure.wallT * 2;
+  const od = enclosure.innerD + enclosure.wallT * 2;
+  const oh = enclosure.innerH + enclosure.wallT * 2;
+  const shellAreaM2 = (2 * (ow * od + ow * oh + od * oh)) / 1_000_000;
+  const shellKg = round2(shellAreaM2 * (enclosure.wallT / 1000) * 2700);
+  const shellPrice = round2(95 + shellKg * 46);
+  items.push({
+    id: 'bom_shell',
+    category: '箱体与密封',
+    name: '铝合金钣金箱体 + 顶盖 + 胶条',
+    spec: `外尺寸 ${Math.round(ow)}×${Math.round(od)}×${Math.round(oh)} mm · 壁厚 ${enclosure.wallT}mm`,
+    qty: 1,
+    unit: '套',
+    unitPriceCny: shellPrice,
+    subtotalCny: shellPrice,
+    weightKg: shellKg,
+  });
+
+  // 7. Mounted Panel Components aggregated by type
+  const compPrices: Record<string, { price: number; kg: number }> = {
+    soc_display: { price: 48, kg: 0.09 },
+    power_switch: { price: 18, kg: 0.05 },
+    estop_switch: { price: 32, kg: 0.08 },
+    anderson: { price: 28, kg: 0.11 },
+    charge_port: { price: 22, kg: 0.06 },
+    handle: { price: 26, kg: 0.24 },
+    breather: { price: 14, kg: 0.02 },
+  };
+  const compCounts = new Map<string, number>();
+  for (const c of components) {
+    compCounts.set(c.type, (compCounts.get(c.type) ?? 0) + 1);
+  }
+  compCounts.forEach((qty, type) => {
+    const cs = COMPONENT_SPECS[type as keyof typeof COMPONENT_SPECS];
+    const meta = compPrices[type] ?? { price: 20, kg: 0.05 };
+    items.push({
+      id: `bom_comp_${type}`,
+      category: '面板组件',
+      name: cs.name,
+      spec: `开孔 ${cs.widthMm}×${cs.heightMm} mm · 纵深 ${cs.internalDepthMm}mm`,
+      qty,
+      unit: '件',
+      unitPriceCny: meta.price,
+      subtotalCny: round2(qty * meta.price),
+      weightKg: round2(qty * meta.kg),
+    });
+  });
+
+  const materialTotalCny = round2(items.reduce((sum, it) => sum + it.subtotalCny, 0));
+  const totalWeightKg = round2(items.reduce((sum, it) => sum + it.weightKg, 0));
+  const weldPointsCount = cells.length * 4; // 2 welds top + 2 welds bottom per cell
+  const laborAndWeldingCny = round2(120 + weldPointsCount * 0.35 + components.length * 12);
+  const grandTotalCny = round2(materialTotalCny + laborAndWeldingCny);
+  const wh = Math.max(1, stats.energyKwh * 1000);
+
+  return {
+    items,
+    materialTotalCny,
+    laborAndWeldingCny,
+    grandTotalCny,
+    costPerWhCny: round2(grandTotalCny / wh),
+    totalWeightKg,
+    weldPointsCount,
+  };
+}
+
+function triggerDownload(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function exportBomCsv(bom: BomSummary, label: string) {
+  const header = ['类别', '名称', '规格', '数量', '单位', '单价(元)', '小计(元)', '重量(kg)'].join(',');
+  const rows = bom.items.map((it) =>
+    [it.category, it.name, `"${it.spec}"`, it.qty, it.unit, it.unitPriceCny, it.subtotalCny, it.weightKg].join(','),
+  );
+  rows.push(['汇总', '物料小计', '', '', '', '', bom.materialTotalCny, bom.totalWeightKg].join(','));
+  rows.push(['汇总', '点焊/组装/气密工费', `"${bom.weldPointsCount} 个焊点"`, 1, '套', '', bom.laborAndWeldingCny, ''].join(','));
+  rows.push(['汇总', '预估出厂总成本', `"约 ¥${bom.costPerWhCny}/Wh"`, '', '', '', bom.grandTotalCny, bom.totalWeightKg].join(','));
+  // Add UTF-8 BOM so Microsoft Excel opens Chinese cleanly
+  triggerDownload(`OpenPack_BOM_${label}.csv`, `\uFEFF${[header, ...rows].join('\n')}`, 'text/csv;charset=utf-8');
+}
+
+export function exportProjectJson(snapshot: PackSnapshot, stats: PackStats, bom: BomSummary, label: string) {
+  const payload = {
+    schema: 'openpack-3d-v2',
+    exportedAt: new Date().toISOString(),
+    summary: stats,
+    bomTotalCny: bom.grandTotalCny,
+    snapshot,
+  };
+  triggerDownload(
+    `OpenPack_方案_${label}.json`,
+    JSON.stringify(payload, null, 2),
+    'application/json;charset=utf-8',
+  );
+}
+
+/**
+ * Generates a real ASCII AutoCAD R12 DXF drawing containing CELLS, ENCLOSURE,
+ * and BUSBAR layers in true millimeter units for laser-cutting / CAM review.
+ */
+export function exportLayoutDxf(
+  cells: CellInstance[],
+  spec: CellSpec,
+  enclosure: EnclosureDims,
+  label: string,
+) {
+  const lines: string[] = ['0', 'SECTION', '2', 'ENTITIES'];
+  const addRect = (layer: string, x1: number, y1: number, x2: number, y2: number) => {
+    const pts = [
+      [x1, y1, x2, y1],
+      [x2, y1, x2, y2],
+      [x2, y2, x1, y2],
+      [x1, y2, x1, y1],
+    ];
+    for (const [ax, ay, bx, by] of pts) {
+      lines.push('0', 'LINE', '8', layer, '10', ax.toFixed(2), '20', ay.toFixed(2), '11', bx.toFixed(2), '21', by.toFixed(2));
+    }
+  };
+
+  // Outer & Inner enclosure boundaries
+  const hw = enclosure.innerW / 2;
+  const hd = enclosure.innerD / 2;
+  addRect('ENCLOSURE_INNER', -hw, -hd, hw, hd);
+  addRect('ENCLOSURE_OUTER', -(hw + enclosure.wallT), -(hd + enclosure.wallT), hw + enclosure.wallT, hd + enclosure.wallT);
+
+  // Cell circles
+  const r = spec.diameterMm / 2;
+  for (const c of cells) {
+    lines.push('0', 'CIRCLE', '8', 'CELLS', '10', c.x.toFixed(2), '20', (-c.z).toFixed(2), '40', r.toFixed(2));
+    // Polarity cross marker
+    lines.push('0', 'LINE', '8', c.polarity === 'pos_up' ? 'POL_POS' : 'POL_NEG', '10', (c.x - 4).toFixed(2), '20', (-c.z).toFixed(2), '11', (c.x + 4).toFixed(2), '21', (-c.z).toFixed(2));
+    if (c.polarity === 'pos_up') {
+      lines.push('0', 'LINE', '8', 'POL_POS', '10', c.x.toFixed(2), '20', (-c.z - 4).toFixed(2), '11', c.x.toFixed(2), '21', (-c.z + 4).toFixed(2));
+    }
+  }
+
+  // Busbar centerline routing
+  const segs = computeBusbarSegments(cells, spec);
+  for (const s of segs) {
+    const layer = s.layer === 'top' ? 'BUSBAR_TOP' : 'BUSBAR_BOTTOM';
+    for (let i = 0; i < s.points.length - 1; i++) {
+      lines.push(
+        '0', 'LINE', '8', layer,
+        '10', s.points[i].x.toFixed(2), '20', (-s.points[i].z).toFixed(2),
+        '11', s.points[i + 1].x.toFixed(2), '21', (-s.points[i + 1].z).toFixed(2),
+      );
+    }
+  }
+
+  lines.push('0', 'ENDSEC', '0', 'EOF');
+  triggerDownload(`OpenPack_排布图_${label}.dxf`, lines.join('\n'), 'application/dxf');
+}
+
+/**
+ * Generates a crisp printable SOP polarity & welding diagram (SVG) for assembly stations.
+ */
+export function exportSopSvg(
+  cells: CellInstance[],
+  spec: CellSpec,
+  enclosure: EnclosureDims,
+  stats: PackStats,
+  label: string,
+) {
+  const pad = 44;
+  const vbW = enclosure.innerW + pad * 2;
+  const vbH = enclosure.innerD + pad * 2 + 54;
+  const cx0 = vbW / 2;
+  const cy0 = (enclosure.innerD + pad * 2) / 2 + 24;
+  const segs = computeBusbarSegments(cells, spec);
+  const r = spec.diameterMm / 2;
+
+  const topBars = segs
+    .filter((s) => s.layer === 'top' && s.points.length >= 2)
+    .map((s) => {
+      const d = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${(cx0 + p.x).toFixed(1)} ${(cy0 + p.z).toFixed(1)}`).join(' ');
+      return `<path d="${d}" fill="none" stroke="${s.kind === 'terminal_pos' ? '#c93a32' : s.kind === 'terminal_neg' ? '#255a8a' : '#c97b4c'}" stroke-width="${(spec.diameterMm * 0.48).toFixed(1)}" stroke-linecap="round" opacity="0.45"/>`;
+    })
+    .join('\n');
+
+  const cellSvg = cells
+    .map((c, idx) => {
+      const px = cx0 + c.x;
+      const py = cy0 + c.z;
+      const fill = getSeriesColor(c.seriesGroup);
+      const pol = c.polarity === 'pos_up' ? '+' : '−';
+      return `<g>
+        <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r.toFixed(1)}" fill="${fill}" fill-opacity="0.22" stroke="${fill}" stroke-width="1.5"/>
+        <text x="${px.toFixed(1)}" y="${(py - 2).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="bold" fill="${c.polarity === 'pos_up' ? '#b42318' : '#1d4ed8'}">${pol}</text>
+        <text x="${px.toFixed(1)}" y="${(py + 9).toFixed(1)}" text-anchor="middle" font-size="7" fill="#334155">S${c.seriesGroup}-${idx + 1}</text>
+      </g>`;
+    })
+    .join('\n');
+
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${vbW} ${vbH}" width="${Math.max(800, vbW * 1.6)}" height="${Math.max(600, vbH * 1.6)}" style="background:#fff;font-family:sans-serif">
+  <text x="${pad}" y="26" font-size="16" font-weight="bold" fill="#0f172a">OpenPack SOP 摆芯极性与顶面汇流图 — ${label}</text>
+  <text x="${pad}" y="44" font-size="11" fill="#475569">${stats.cellCount} 支 ${spec.name} · ${stats.nominalVoltage}V · ${stats.capacityAh}Ah · 内腔 ${Math.round(enclosure.innerW)}×${Math.round(enclosure.innerD)}×${Math.round(enclosure.innerH)} mm（俯视顶面）</text>
+  <rect x="${cx0 - enclosure.innerW / 2}" y="${cy0 - enclosure.innerD / 2}" width="${enclosure.innerW}" height="${enclosure.innerD}" rx="8" fill="#f8fafc" stroke="#334155" stroke-width="2" stroke-dasharray="6,3"/>
+  ${topBars}
+  ${cellSvg}
+</svg>`;
+
+  triggerDownload(`OpenPack_SOP摆芯图_${label}.svg`, svg, 'image/svg+xml;charset=utf-8');
+}

@@ -1,0 +1,147 @@
+@import "tailwindcss";
+
+:root {
+  --studio-bg: #eaeef3;
+  --studio-surface: #ffffff;
+  --studio-header: #f7f9fb;
+  --studio-border: #d8e0e8;
+  --studio-divider: #e8edf3;
+  --studio-ink: #111827;
+  --studio-ink-2: #475569;
+  --studio-ink-muted: #64748b;
+  --studio-accent: #1d4ed8;
+  --studio-accent-hover: #1e40af;
+  --studio-accent-soft: #eef4ff;
+  --studio-accent-border: #bfdbfe;
+  --studio-pass: #059669;
+  --studio-pass-soft: #ecfdf5;
+  --studio-warn: #d97706;
+  --studio-warn-soft: #fffbeb;
+  --studio-fail: #dc2626;
+  --studio-fail-soft: #fef2f2;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--studio-bg);
+    color: var(--studio-ink);
+    font-family: "Plus Jakarta Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  select,
+  input {
+    font-family: inherit;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--studio-accent-border);
+    outline-offset: 1px;
+  }
+
+  .font-mono-num {
+    font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.studio-panel {
+  background-color: var(--studio-surface);
+  border: 1px solid var(--studio-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+/* Precision CAD range slider */
+input[type="range"].cad-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: #d3dce6;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].cad-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--studio-accent);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
+  cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.14s ease;
+}
+
+input[type="range"].cad-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+  box-shadow: 0 0 0 4px rgba(29, 78, 216, 0.16), 0 1px 4px rgba(15, 23, 42, 0.3);
+}
+
+input[type="range"].cad-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--studio-accent);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
+  cursor: pointer;
+}
+
+/* Slim crisp scrollbars for docked panels */
+.cad-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.cad-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cad-scroll::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.14);
+  border-radius: 999px;
+}
+
+.cad-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.28);
+}
+
+/* Visible subtle dock splitter grip */
+.dock-splitter {
+  position: relative;
+  transition: background-color 0.14s ease;
+}
+
+.dock-splitter::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 36px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  transition: background-color 0.14s ease, height 0.14s ease;
+}
+
+.dock-splitter:hover::after,
+.dock-splitter:active::after {
+  background: var(--studio-accent);
+  height: 56px;
+}

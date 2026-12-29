@@ -1,0 +1,1912 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Box,
+  Cable,
+  CheckCircle2,
+  ClipboardCheck,
+  Copy,
+  Eye,
+  FolderOpen,
+  LayoutGrid,
+  Layers,
+  Maximize2,
+  Move,
+  MousePointer2,
+  Plus,
+  Redo2,
+  RefreshCw,
+  Save,
+  SlidersHorizontal,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { BomAuditModal } from './components/BomAuditModal';
+import { InspectorDrawer, InspectorTabId } from './components/InspectorDrawer';
+import { IntakeDesk, QuoteDesk, WorkshopDesk } from './components/StudioDesks';
+import {
+  HealthDockPanel,
+  LayersDockPanel,
+  PresetTemplate,
+  ProjectsDockPanel,
+  SavedPackProject,
+} from './components/StudioPanels';
+import { WorkflowStrip } from './components/WorkflowStrip';
+import { PackViewport3D } from './three/PackViewport3D';
+import { validateCutouts } from './three/extraMeshes';
+import { adaptBlueflyToSnapshot, BlueflyDesignInput, BlueflyDesignOutput } from './adapters/blueflyAdapter';
+import {
+  BusbarConfig,
+  CameraViewPreset,
+  CellColorMode,
+  CellInstance,
+  CellModelId,
+  CutoutFace,
+  CutoutShape,
+  EnclosureColors,
+  EnclosureComponentInstance,
+  EnclosureComponentType,
+  EnclosureCutout,
+  EnclosureDims,
+  EnclosureFace,
+  EnclosureFinish,
+  EnclosureMode,
+  EnclosureShape,
+  GridPattern,
+  InteractionMode,
+  ManualBusbarLink,
+  PackSnapshot,
+  SectionAxis,
+  VisibilityConfig,
+} from './types/pack';
+import {
+  COMPONENT_SPECS,
+  DEFAULT_ENCLOSURE_COLORS,
+  createDefaultComponents,
+  validateEnclosureComponents,
+} from './utils/enclosureComponents';
+import {
+  CELL_SPECS,
+  checkCandidatePlacement,
+  computeAutoFitEnclosure,
+  computePackStats,
+  createDefaultSnapshot,
+  evaluateClearances,
+  generateMatrixCells,
+  getPitch,
+  loadSnapshotFromStorage,
+  round2,
+  saveSnapshotToStorage,
+} from './utils/packMath';
+import {
+  computeBom,
+  estimateBusbarThermal,
+  exportProjectJson,
+  runDfmAudit,
+} from './utils/packEngineering';
+
+type DeskId = 'design' | 'intake' | 'quote' | 'demo' | 'workshop';
+
+const PROJECTS_KEY = 'openpack_studio_projects_v1';
+const LAYOUT_KEY = 'openpack_studio_layout_v1';
+
+interface DockLayoutState {
+  leftWidth: number;
+  rightWidth: number;
+  showLayers: boolean;
+  showProjects: boolean;
+  showProperties: boolean;
+  showHealth: boolean;
+}
+
+const DEFAULT_LAYOUT: DockLayoutState = {
+  leftWidth: 238,
+  rightWidth: 316,
+  showLayers: true,
+  showProjects: true,
+  showProperties: true,
+  showHealth: true,
+};
+
+function loadLayout(): DockLayoutState {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY);
+    if (!raw) return DEFAULT_LAYOUT;
+    const parsed = JSON.parse(raw) as Partial<DockLayoutState>;
+    return {
+      leftWidth: Math.max(190, Math.min(340, parsed.leftWidth ?? DEFAULT_LAYOUT.leftWidth)),
+      rightWidth: Math.max(260, Math.min(440, parsed.rightWidth ?? DEFAULT_LAYOUT.rightWidth)),
+      showLayers: parsed.showLayers ?? true,
+      showProjects: parsed.showProjects ?? true,
+      showProperties: parsed.showProperties ?? true,
+      showHealth: parsed.showHealth ?? true,
+    };
+  } catch {
+    return DEFAULT_LAYOUT;
+  }
+}
+
+function loadSavedProjects(): SavedPackProject[] {
+  try {
+    const raw = localStorage.getItem(PROJECTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function formatTimeNow() {
+  const d = new Date();
+  return d.toTimeString().slice(0, 8);
+}
+
+const DESK_TABS: Array<{ id: DeskId; label: string }> = [
+  { id: 'design', label: '设计' },
+  { id: 'intake', label: '接单' },
+  { id: 'quote', label: '报价' },
+  { id: 'demo', label: '演示' },
+  { id: 'workshop', label: '车间' },
+];
+
+const RAIL_TOOLS: Array<{ id: InteractionMode; label: string; key: string; icon: typeof MousePointer2 }> = [
+  { id: 'orbit', label: '视角旋转', key: '1', icon: MousePointer2 },
+  { id: 'move', label: '拖动电芯', key: '2', icon: Move },
+  { id: 'copy', label: '拖拽复制', key: '3', icon: Copy },
+  { id: 'polarity', label: '翻转极性', key: '4', icon: RefreshCw },
+  { id: 'component', label: '面板组件', key: '5', icon: Box },
+  { id: 'wiring', label: '手工走线', key: 'W', icon: Cable },
+];
+
+export default function App() {
+  const initialSnapshot = useMemo(() => loadSnapshotFromStorage() ?? createDefaultSnapshot(), []);
+
+  const [snapshot, setSnapshot] = useState<PackSnapshot>(initialSnapshot);
+  const [past, setPast] = useState<PackSnapshot[]>([]);
+  const [future, setFuture] = useState<PackSnapshot[]>([]);
+
+  const [activeDesk, setActiveDesk] = useState<DeskId>('design');
+  const [projectName, setProjectName] = useState('演示动力包');
+  const [savedProjects, setSavedProjects] = useState<SavedPackProject[]>(() => loadSavedProjects());
+  const [savedAt, setSavedAt] = useState(() => formatTimeNow());
+  const [layout, setLayout] = useState<DockLayoutState>(() => loadLayout());
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [cellsLocked, setCellsLocked] = useState(false);
+
+  const [interactionMode, setInteractionMode] = useState<InteractionMode>('copy');
+  const [enclosureMode, setEnclosureMode] = useState<EnclosureMode>('xray');
+  const [enclosureFinish] = useState<EnclosureFinish>('silver');
+  const [cellColorMode, setCellColorMode] = useState<CellColorMode>('series');
+  const [busbarConfig, setBusbarConfig] = useState<BusbarConfig>({
+    material: 'copper',
+    thicknessMm: 1.5,
+    showWelds: true,
+  });
+  const [visibility, setVisibility] = useState<VisibilityConfig>({
+    busbars: true,
+    holders: true,
+    bms: true,
+    wrap: false,
+    dimensions: true,
+    currentFlow: false,
+    labels: true,
+    numbers: true,
+  });
+  const [sectionAxis, setSectionAxis] = useState<SectionAxis>('z');
+  const [sectionPct, setSectionPct] = useState(48);
+  const [wiringSourceId, setWiringSourceId] = useState<string | null>(null);
+  const [loadCurrentA, setLoadCurrentA] = useState(80);
+  const [activeStep, setActiveStep] = useState(2);
+  const [drawerTab, setDrawerTab] = useState<InspectorTabId>('layout');
+  const [bomModalOpen, setBomModalOpen] = useState(false);
+  const [bomInitialTab, setBomInitialTab] = useState<'dfm' | 'bom'>('dfm');
+  const [explodeAmount, setExplodeAmount] = useState(0);
+  const [selectedCellId, setSelectedCellId] = useState<string | null>(null);
+  const [selectedComponentId, setSelectedComponentId] = useState<string | null>(null);
+  const [cameraRequest, setCameraRequest] = useState<{ preset: CameraViewPreset['id']; nonce: number } | null>(
+    null,
+  );
+  const [dragFeedback, setDragFeedback] = useState<{ text: string; status: 'ok' | 'warn' } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const toastTimerRef = useRef<number | null>(null);
+  const resizeStartSnapshotRef = useRef<PackSnapshot | null>(null);
+  const splitDragRef = useRef<{ side: 'left' | 'right'; startX: number; startW: number } | null>(null);
+
+  const spec = CELL_SPECS[snapshot.cellModelId];
+  const layers = snapshot.layers ?? 1;
+  const logoText = snapshot.logoText ?? 'OpenPack Studio';
+  const manualLinks = useMemo<ManualBusbarLink[]>(() => snapshot.manualLinks ?? [], [snapshot.manualLinks]);
+  const enclosureShape: EnclosureShape = snapshot.enclosureShape ?? 'standard';
+  const enclosureColors: EnclosureColors = snapshot.enclosureColors ?? DEFAULT_ENCLOSURE_COLORS;
+  const enclosureAutoFit = snapshot.enclosureAutoFit ?? false;
+  const components = useMemo<EnclosureComponentInstance[]>(
+    () => snapshot.components ?? createDefaultComponents(),
+    [snapshot.components],
+  );
+  const validatedCutouts = useMemo<EnclosureCutout[]>(
+    () => validateCutouts(snapshot.cutouts ?? [], snapshot.enclosure),
+    [snapshot.cutouts, snapshot.enclosure],
+  );
+
+  const clearance = useMemo(
+    () => evaluateClearances(snapshot.cells, spec, snapshot.enclosure),
+    [snapshot.cells, spec, snapshot.enclosure],
+  );
+
+  const stats = useMemo(
+    () => computePackStats(snapshot.cells, spec, snapshot.enclosure, busbarConfig.thicknessMm),
+    [snapshot.cells, spec, snapshot.enclosure, busbarConfig.thicknessMm],
+  );
+
+  const componentValidations = useMemo(
+    () => validateEnclosureComponents(components, snapshot.enclosure, snapshot.cells, spec),
+    [components, snapshot.enclosure, snapshot.cells, spec],
+  );
+
+  const thermal = useMemo(
+    () => estimateBusbarThermal(loadCurrentA, spec, busbarConfig, stats.seriesCount),
+    [loadCurrentA, spec, busbarConfig, stats.seriesCount],
+  );
+
+  const dfmChecks = useMemo(
+    () =>
+      runDfmAudit({
+        cells: snapshot.cells,
+        spec,
+        gapMm: snapshot.gapMm,
+        enclosure: snapshot.enclosure,
+        clearance,
+        busbarConfig,
+        loadCurrentA,
+        components,
+        componentValidations,
+        stats,
+      }),
+    [
+      snapshot.cells,
+      spec,
+      snapshot.gapMm,
+      snapshot.enclosure,
+      clearance,
+      busbarConfig,
+      loadCurrentA,
+      components,
+      componentValidations,
+      stats,
+    ],
+  );
+
+  const bom = useMemo(
+    () =>
+      computeBom({
+        cells: snapshot.cells,
+        spec,
+        enclosure: snapshot.enclosure,
+        busbarConfig,
+        components,
+        stats,
+        loadCurrentA,
+      }),
+    [snapshot.cells, spec, snapshot.enclosure, busbarConfig, components, stats, loadCurrentA],
+  );
+
+  const dfmFailCount = dfmChecks.filter((c) => c.status === 'fail').length;
+  const dfmWarnCount = dfmChecks.filter((c) => c.status === 'warn').length;
+  const dfmIssueCount = dfmFailCount + dfmWarnCount;
+
+  const selectedCell = useMemo(
+    () => snapshot.cells.find((c) => c.id === selectedCellId) ?? null,
+    [snapshot.cells, selectedCellId],
+  );
+
+  const maxSeriesGroup = useMemo(
+    () => snapshot.cells.reduce((acc, c) => Math.max(acc, c.seriesGroup), 1),
+    [snapshot.cells],
+  );
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
+  }, []);
+
+  // Persist snapshot & layout
+  useEffect(() => {
+    saveSnapshotToStorage(snapshot);
+    setSavedAt(formatTimeNow());
+  }, [snapshot]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+    } catch {
+      // ignore storage quota
+    }
+  }, [layout]);
+
+  // Dock column splitter drag handlers
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const drag = splitDragRef.current;
+      if (!drag) return;
+      const dx = e.clientX - drag.startX;
+      if (drag.side === 'left') {
+        const nextW = Math.max(190, Math.min(340, drag.startW + dx));
+        setLayout((prev) => ({ ...prev, leftWidth: nextW }));
+      } else {
+        const nextW = Math.max(260, Math.min(440, drag.startW - dx));
+        setLayout((prev) => ({ ...prev, rightWidth: nextW }));
+      }
+    };
+    const onUp = () => {
+      if (splitDragRef.current) {
+        splitDragRef.current = null;
+        document.body.style.cursor = '';
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, []);
+
+  const startSplitDrag = (side: 'left' | 'right', e: React.PointerEvent) => {
+    e.preventDefault();
+    splitDragRef.current = {
+      side,
+      startX: e.clientX,
+      startW: side === 'left' ? layout.leftWidth : layout.rightWidth,
+    };
+    document.body.style.cursor = 'col-resize';
+  };
+
+  const commitSnapshot = useCallback((next: PackSnapshot, recordUndo = true) => {
+    setSnapshot((prev) => {
+      if (recordUndo) {
+        setPast((p) => [...p.slice(-39), prev]);
+        setFuture([]);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setPast((p) => {
+      if (p.length === 0) return p;
+      const previous = p[p.length - 1];
+      setFuture((f) => [snapshot, ...f.slice(0, 39)]);
+      setSnapshot(previous);
+      showToast('已撤销上一步操作');
+      return p.slice(0, -1);
+    });
+  }, [snapshot, showToast]);
+
+  const handleRedo = useCallback(() => {
+    setFuture((f) => {
+      if (f.length === 0) return f;
+      const next = f[0];
+      setPast((p) => [...p.slice(-39), snapshot]);
+      setSnapshot(next);
+      showToast('已重做操作');
+      return f.slice(1);
+    });
+  }, [snapshot, showToast]);
+
+  const requestCamera = useCallback((preset: CameraViewPreset['id']) => {
+    setCameraRequest({ preset, nonce: Date.now() + Math.random() });
+  }, []);
+
+  const lockGuard = useCallback(() => {
+    if (!cellsLocked) return false;
+    showToast('电芯阵列已锁定，请在左侧「层级」面板解锁后再编辑');
+    return true;
+  }, [cellsLocked, showToast]);
+
+  const handleMoveCell = useCallback(
+    (id: string, x: number, z: number) => {
+      if (lockGuard()) return;
+      const nextCells = snapshot.cells.map((c) => (c.id === id ? { ...c, x, z } : c));
+      const nextEnc = enclosureAutoFit
+        ? computeAutoFitEnclosure(nextCells, spec, 30, 32, snapshot.enclosure.wallT)
+        : snapshot.enclosure;
+      commitSnapshot({ ...snapshot, cells: nextCells, enclosure: nextEnc });
+      showToast(`已移动电芯至 (${x.toFixed(1)}, ${z.toFixed(1)}) mm`);
+    },
+    [lockGuard, snapshot, enclosureAutoFit, spec, commitSnapshot, showToast],
+  );
+
+  const handleCopyCell = useCallback(
+    (sourceId: string, x: number, z: number) => {
+      if (lockGuard()) return;
+      const source = snapshot.cells.find((c) => c.id === sourceId);
+      if (!source) return;
+      const newCell: CellInstance = {
+        id: `cell_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        x,
+        z,
+        layerIndex: source.layerIndex ?? 0,
+        seriesGroup: source.seriesGroup,
+        polarity: source.polarity,
+      };
+      const nextCells = [...snapshot.cells, newCell];
+      const nextEnc = enclosureAutoFit
+        ? computeAutoFitEnclosure(nextCells, spec, 30, 32, snapshot.enclosure.wallT)
+        : snapshot.enclosure;
+      commitSnapshot({ ...snapshot, cells: nextCells, enclosure: nextEnc });
+      setSelectedCellId(newCell.id);
+      showToast(`已复制电芯到第 ${source.seriesGroup} 串`);
+    },
+    [lockGuard, snapshot, enclosureAutoFit, spec, commitSnapshot, showToast],
+  );
+
+  const handleFlipCell = useCallback(
+    (id: string) => {
+      if (lockGuard()) return;
+      const target = snapshot.cells.find((c) => c.id === id);
+      if (!target) return;
+      const nextPol: 'pos_up' | 'neg_up' = target.polarity === 'pos_up' ? 'neg_up' : 'pos_up';
+      const nextCells = snapshot.cells.map((c) => (c.id === id ? { ...c, polarity: nextPol } : c));
+      commitSnapshot({ ...snapshot, cells: nextCells });
+      showToast(nextPol === 'pos_up' ? '已翻转为正极朝上 (+)' : '已翻转为负极朝上 (−)');
+    },
+    [lockGuard, snapshot, commitSnapshot, showToast],
+  );
+
+  const handleResizeEnclosure = useCallback(
+    (dims: EnclosureDims, commit: boolean) => {
+      if (!resizeStartSnapshotRef.current) resizeStartSnapshotRef.current = snapshot;
+      if (commit) {
+        const start = resizeStartSnapshotRef.current;
+        resizeStartSnapshotRef.current = null;
+        if (start) {
+          setPast((p) => [...p.slice(-39), start]);
+          setFuture([]);
+        }
+      }
+      setSnapshot((prev) => ({ ...prev, enclosure: dims }));
+    },
+    [snapshot],
+  );
+
+  const handleAutoFitEnclosure = useCallback(() => {
+    const fitted = computeAutoFitEnclosure(snapshot.cells, spec, 30, 32, snapshot.enclosure.wallT);
+    commitSnapshot({ ...snapshot, enclosure: fitted });
+    showToast(`已自动贴合箱体：${fitted.innerW}×${fitted.innerD}×${fitted.innerH} mm`);
+  }, [snapshot, spec, commitSnapshot, showToast]);
+
+  const handleChangeEnclosureShape = useCallback(
+    (shape: EnclosureShape) => {
+      commitSnapshot({ ...snapshot, enclosureShape: shape });
+      if (enclosureMode === 'hidden' || enclosureMode === 'xray') setEnclosureMode('solid');
+      showToast(
+        shape === 'chamfered' ? '已切换：八角重型防撞箱' : shape === 'rack' ? '已切换：机架抽拉式电池箱' : '已切换：标准钣金箱',
+      );
+    },
+    [snapshot, enclosureMode, commitSnapshot, showToast],
+  );
+
+  const handleChangeEnclosureColors = useCallback(
+    (colors: EnclosureColors) => {
+      commitSnapshot({ ...snapshot, enclosureColors: colors });
+      if (enclosureMode === 'hidden' || enclosureMode === 'xray') setEnclosureMode('solid');
+    },
+    [snapshot, enclosureMode, commitSnapshot],
+  );
+
+  const handleToggleEnclosureAutoFit = useCallback(() => {
+    const nextVal = !enclosureAutoFit;
+    const nextEnc = nextVal
+      ? computeAutoFitEnclosure(snapshot.cells, spec, 30, 32, snapshot.enclosure.wallT)
+      : snapshot.enclosure;
+    commitSnapshot({ ...snapshot, enclosureAutoFit: nextVal, enclosure: nextEnc });
+    showToast(nextVal ? '已开启自适应：拖动电芯时箱体自动缩放' : '已关闭自适应：可自由拖动箱体手柄');
+  }, [enclosureAutoFit, snapshot, spec, commitSnapshot, showToast]);
+
+  const handleAddComponent = useCallback(
+    (type: EnclosureComponentType, face: EnclosureFace) => {
+      const compSpec = COMPONENT_SPECS[type];
+      const existingSame = components.filter((c) => c.face === face);
+      const offsetU = existingSame.length === 0 ? 0 : ((existingSame.length % 3) - 1) * 68;
+      const offsetV = existingSame.length >= 3 ? -32 : 12;
+      const newComp: EnclosureComponentInstance = {
+        id: `comp_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        type,
+        face,
+        u: offsetU,
+        v: offsetV,
+        rotDeg: 0,
+      };
+      commitSnapshot({ ...snapshot, components: [...components, newComp] });
+      setSelectedComponentId(newComp.id);
+      setSelectedCellId(null);
+      setInteractionMode('component');
+      if (enclosureMode === 'hidden') setEnclosureMode('solid');
+      showToast(`已添加「${compSpec.shortName}」`);
+    },
+    [components, snapshot, enclosureMode, commitSnapshot, showToast],
+  );
+
+  const handleMoveComponent = useCallback(
+    (id: string, u: number, v: number, commit: boolean) => {
+      const nextComps = components.map((c) => (c.id === id ? { ...c, u, v } : c));
+      if (commit) commitSnapshot({ ...snapshot, components: nextComps });
+      else setSnapshot((prev) => ({ ...prev, components: nextComps }));
+    },
+    [components, snapshot, commitSnapshot],
+  );
+
+  const handleUpdateComponent = useCallback(
+    (id: string, patch: Partial<EnclosureComponentInstance>) => {
+      const nextComps = components.map((c) => (c.id === id ? { ...c, ...patch } : c));
+      commitSnapshot({ ...snapshot, components: nextComps });
+    },
+    [components, snapshot, commitSnapshot],
+  );
+
+  const handleDeleteComponent = useCallback(
+    (id: string) => {
+      const nextComps = components.filter((c) => c.id !== id);
+      commitSnapshot({ ...snapshot, components: nextComps });
+      if (selectedComponentId === id) setSelectedComponentId(null);
+      showToast('已移除箱体组件');
+    },
+    [components, snapshot, selectedComponentId, commitSnapshot, showToast],
+  );
+
+  const handleRegenerateMatrix = useCallback(
+    (s: number, p: number) => {
+      if (lockGuard()) return;
+      const cells = generateMatrixCells(s, p, spec, snapshot.gapMm, snapshot.gridPattern, layers);
+      const enclosure = computeAutoFitEnclosure(cells, spec, 22, 30, snapshot.enclosure.wallT);
+      commitSnapshot({ ...snapshot, cells, enclosure, manualLinks: [] });
+      setSelectedCellId(null);
+      setWiringSourceId(null);
+      requestCamera('iso');
+      showToast(`已生成 ${s}S${p}P${layers > 1 ? ` · ${layers}层` : ''} (${cells.length} 支)`);
+    },
+    [lockGuard, snapshot, spec, layers, commitSnapshot, requestCamera, showToast],
+  );
+
+  const handleChangeLayers = useCallback(
+    (nextLayers: number) => {
+      if (lockGuard()) return;
+      const clamped = Math.max(1, Math.min(3, Math.round(nextLayers)));
+      const sCount = Math.max(2, stats.seriesCount || 12);
+      const pCount = Math.max(1, Math.round(stats.avgParallel) || 4);
+      const cells = generateMatrixCells(sCount, pCount, spec, snapshot.gapMm, snapshot.gridPattern, clamped);
+      const enclosure = computeAutoFitEnclosure(cells, spec, 22, 30, snapshot.enclosure.wallT);
+      commitSnapshot({ ...snapshot, layers: clamped, cells, enclosure, manualLinks: [] });
+      setSelectedCellId(null);
+      setWiringSourceId(null);
+      showToast(`已切换为 ${clamped} 层垂直堆叠（共 ${cells.length} 支）`);
+    },
+    [lockGuard, stats.seriesCount, stats.avgParallel, spec, snapshot, commitSnapshot, showToast],
+  );
+
+  const handleWireCellClick = useCallback(
+    (cellId: string) => {
+      if (!wiringSourceId) {
+        setWiringSourceId(cellId);
+        showToast('已选起点电芯，请点击终点电芯生成跨接排');
+        return;
+      }
+      if (wiringSourceId === cellId) {
+        setWiringSourceId(null);
+        showToast('已取消走线起点');
+        return;
+      }
+      const exists = manualLinks.some(
+        (m) =>
+          (m.fromCellId === wiringSourceId && m.toCellId === cellId) ||
+          (m.fromCellId === cellId && m.toCellId === wiringSourceId),
+      );
+      if (exists) {
+        setWiringSourceId(null);
+        showToast('两支电芯之间已存在跨接排');
+        return;
+      }
+      const newLink: ManualBusbarLink = {
+        id: `ml_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        fromCellId: wiringSourceId,
+        toCellId: cellId,
+        layer: 'top',
+        thicknessMm: Math.max(1.2, busbarConfig.thicknessMm),
+      };
+      commitSnapshot({ ...snapshot, manualLinks: [...manualLinks, newLink] });
+      setWiringSourceId(null);
+      setVisibility((v) => ({ ...v, busbars: true }));
+      showToast('已添加手工镀金跨接汇流排');
+    },
+    [wiringSourceId, manualLinks, busbarConfig.thicknessMm, snapshot, commitSnapshot, showToast],
+  );
+
+  const handleDeleteManualLink = useCallback(
+    (id: string) => {
+      commitSnapshot({ ...snapshot, manualLinks: manualLinks.filter((m) => m.id !== id) });
+      showToast('已删除该条跨接连线');
+    },
+    [snapshot, manualLinks, commitSnapshot, showToast],
+  );
+
+  const handleClearManualLinks = useCallback(() => {
+    commitSnapshot({ ...snapshot, manualLinks: [] });
+    setWiringSourceId(null);
+    showToast('已清空所有手工跨接连线');
+  }, [snapshot, commitSnapshot, showToast]);
+
+  const handleAddCutout = useCallback(
+    (face: CutoutFace, shape: CutoutShape, widthMm: number, heightMm: number, label: string) => {
+      const existing = snapshot.cutouts ?? [];
+      const sameFace = existing.filter((c) => c.face === face);
+      const offsetU = sameFace.length === 0 ? 0 : ((sameFace.length % 3) - 1) * 68;
+      const newCutout: EnclosureCutout = {
+        id: `cut_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        face,
+        shape,
+        u: offsetU,
+        v: 0,
+        widthMm,
+        heightMm,
+        label,
+      };
+      commitSnapshot({ ...snapshot, cutouts: [...existing, newCutout] });
+      if (enclosureMode === 'hidden') setEnclosureMode('solid');
+      showToast(`已在箱体添加「${label}」`);
+    },
+    [snapshot, enclosureMode, commitSnapshot, showToast],
+  );
+
+  const handleDeleteCutout = useCallback(
+    (id: string) => {
+      const next = (snapshot.cutouts ?? []).filter((c) => c.id !== id);
+      commitSnapshot({ ...snapshot, cutouts: next });
+      showToast('已移除箱体开孔');
+    },
+    [snapshot, commitSnapshot, showToast],
+  );
+
+  const handleChangeLogoText = useCallback((text: string) => {
+    setSnapshot((prev) => ({ ...prev, logoText: text }));
+  }, []);
+
+  const handleSelectCellModel = useCallback(
+    (modelId: CellModelId) => {
+      if (lockGuard()) return;
+      const nextSpec = CELL_SPECS[modelId];
+      const form = nextSpec.form ?? 'cylindrical';
+      const defaultS =
+        modelId === 'eve280' ? 4 : modelId === 'blade600' ? 6 : modelId === 'pouch50' ? 8 : Math.max(2, stats.seriesCount || 12);
+      const defaultP =
+        modelId === 'eve280' ? 1 : modelId === 'blade600' ? 1 : modelId === 'pouch50' ? 2 : Math.max(1, Math.round(stats.avgParallel) || 4);
+      const nextPattern: GridPattern = form === 'cylindrical' ? snapshot.gridPattern : 'rect';
+      const cells = generateMatrixCells(defaultS, defaultP, nextSpec, nextSpec.defaultGapMm, nextPattern, layers);
+      const enclosure = computeAutoFitEnclosure(cells, nextSpec, 22, 30, snapshot.enclosure.wallT);
+      commitSnapshot({
+        ...snapshot,
+        cellModelId: modelId,
+        gridPattern: nextPattern,
+        gapMm: nextSpec.defaultGapMm,
+        cells,
+        enclosure,
+        manualLinks: [],
+      });
+      setSelectedCellId(null);
+      setWiringSourceId(null);
+      requestCamera('iso');
+      showToast(`已切换为 ${nextSpec.name}（${defaultS}S${defaultP}P）`);
+    },
+    [lockGuard, stats.seriesCount, stats.avgParallel, snapshot, layers, commitSnapshot, requestCamera, showToast],
+  );
+
+  const handleChangeGridPattern = useCallback(
+    (pattern: GridPattern) => {
+      if (lockGuard()) return;
+      const sCount = Math.max(2, stats.seriesCount || 12);
+      const pCount = Math.max(1, Math.round(stats.avgParallel) || 4);
+      const cells = generateMatrixCells(sCount, pCount, spec, snapshot.gapMm, pattern, layers);
+      const enclosure = computeAutoFitEnclosure(cells, spec, 20, 28, snapshot.enclosure.wallT);
+      commitSnapshot({ ...snapshot, gridPattern: pattern, cells, enclosure });
+      showToast(pattern === 'hex' ? '已切换为蜂窝错位排布' : '已切换为矩形阵列排布');
+    },
+    [lockGuard, stats.seriesCount, stats.avgParallel, spec, snapshot, layers, commitSnapshot, showToast],
+  );
+
+  const handleChangeGap = useCallback(
+    (gap: number) => {
+      if (lockGuard()) return;
+      const sCount = Math.max(2, stats.seriesCount || 12);
+      const pCount = Math.max(1, Math.round(stats.avgParallel) || 4);
+      const cells = generateMatrixCells(sCount, pCount, spec, gap, snapshot.gridPattern, layers);
+      const enclosure = computeAutoFitEnclosure(cells, spec, 20, 28, snapshot.enclosure.wallT);
+      commitSnapshot({ ...snapshot, gapMm: gap, cells, enclosure }, false);
+    },
+    [lockGuard, stats.seriesCount, stats.avgParallel, spec, snapshot, layers, commitSnapshot],
+  );
+
+  const handleChangeSelectedSeries = useCallback(
+    (nextGroup: number) => {
+      if (lockGuard() || !selectedCellId) return;
+      const nextCells = snapshot.cells.map((c) => (c.id === selectedCellId ? { ...c, seriesGroup: nextGroup } : c));
+      commitSnapshot({ ...snapshot, cells: nextCells });
+    },
+    [lockGuard, selectedCellId, snapshot, commitSnapshot],
+  );
+
+  const handleDeleteSelected = useCallback(() => {
+    if (lockGuard() || !selectedCellId) return;
+    if (snapshot.cells.length <= 2) {
+      showToast('至少保留 2 支电芯');
+      return;
+    }
+    const nextCells = snapshot.cells.filter((c) => c.id !== selectedCellId);
+    const nextEnc = enclosureAutoFit
+      ? computeAutoFitEnclosure(nextCells, spec, 30, 32, snapshot.enclosure.wallT)
+      : snapshot.enclosure;
+    commitSnapshot({ ...snapshot, cells: nextCells, enclosure: nextEnc });
+    setSelectedCellId(null);
+    showToast('已删除选中电芯');
+  }, [lockGuard, selectedCellId, snapshot, enclosureAutoFit, spec, commitSnapshot, showToast]);
+
+  const handleQuickCloneSelected = useCallback(
+    (dir: 'right' | 'front') => {
+      if (lockGuard() || !selectedCell) return;
+      const { pitchX, pitchZ } = getPitch(spec, snapshot.gapMm, snapshot.gridPattern);
+      const stepX = dir === 'right' ? pitchX : 0;
+      const stepZ = dir === 'front' ? pitchZ : 0;
+      let tx = selectedCell.x;
+      let tz = selectedCell.z;
+      for (let i = 1; i <= 12; i++) {
+        const cx = round2(selectedCell.x + stepX * i);
+        const cz = round2(selectedCell.z + stepZ * i);
+        const check = checkCandidatePlacement(cx, cz, snapshot.cells, spec, snapshot.enclosure);
+        if (!check.collidesCell) {
+          tx = cx;
+          tz = cz;
+          break;
+        }
+      }
+      handleCopyCell(selectedCell.id, tx, tz);
+    },
+    [lockGuard, selectedCell, spec, snapshot, handleCopyCell],
+  );
+
+  const handleToggleVisibility = useCallback((key: keyof VisibilityConfig) => {
+    setVisibility((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+
+  const handleResetDemo = useCallback(() => {
+    const fresh = createDefaultSnapshot();
+    commitSnapshot(fresh);
+    setProjectName('演示动力包');
+    setExplodeAmount(0);
+    setEnclosureMode('xray');
+    setSectionAxis('z');
+    setSectionPct(48);
+    setWiringSourceId(null);
+    setSelectedCellId(null);
+    setSelectedComponentId(null);
+    requestCamera('iso');
+    showToast('已恢复默认 12S4P 演示方案');
+  }, [commitSnapshot, requestCamera, showToast]);
+
+  const handleApplyPreset = useCallback(
+    (preset: PresetTemplate) => {
+      const nextSpec = CELL_SPECS[preset.modelId];
+      const nextGap = preset.gapMm ?? nextSpec.defaultGapMm;
+      const nextLayers = preset.layers ?? 1;
+      const cells = generateMatrixCells(preset.series, preset.parallel, nextSpec, nextGap, 'rect', nextLayers);
+      const enclosure = computeAutoFitEnclosure(cells, nextSpec, 22, 30, snapshot.enclosure.wallT);
+      commitSnapshot({
+        ...snapshot,
+        cellModelId: preset.modelId,
+        gridPattern: 'rect',
+        gapMm: nextGap,
+        layers: nextLayers,
+        cells,
+        enclosure,
+        logoText: preset.name,
+        manualLinks: [],
+      });
+      setProjectName(preset.name);
+      setActiveDesk('design');
+      setSelectedCellId(null);
+      setWiringSourceId(null);
+      requestCamera('iso');
+      showToast(`已载入模板：${preset.name}`);
+    },
+    [snapshot, commitSnapshot, requestCamera, showToast],
+  );
+
+  const handleApplyIntake = useCallback(
+    (modelId: CellModelId, series: number, parallel: number, nextLayers: number, name: string) => {
+      const nextSpec = CELL_SPECS[modelId];
+      const cells = generateMatrixCells(series, parallel, nextSpec, nextSpec.defaultGapMm, 'rect', nextLayers);
+      const enclosure = computeAutoFitEnclosure(cells, nextSpec, 24, 32, snapshot.enclosure.wallT);
+      commitSnapshot({
+        ...snapshot,
+        cellModelId: modelId,
+        gridPattern: 'rect',
+        gapMm: nextSpec.defaultGapMm,
+        layers: nextLayers,
+        cells,
+        enclosure,
+        logoText: name || 'OpenPack Studio',
+        manualLinks: [],
+      });
+      setProjectName(name || '客户定制动力包');
+      setActiveDesk('design');
+      requestCamera('iso');
+      showToast(`已按接单需求生成 ${series}S${parallel}P 方案`);
+    },
+    [snapshot, commitSnapshot, requestCamera, showToast],
+  );
+
+  const handleSaveProject = useCallback(() => {
+    const cleanName = projectName.trim() || `方案_${formatTimeNow()}`;
+    const summary = `${stats.seriesCount}S${Math.round(stats.avgParallel)}P · ${stats.cellCount}支 · ${stats.energyKwh}kWh`;
+    const newEntry: SavedPackProject = {
+      id: `proj_${Date.now()}`,
+      name: cleanName,
+      updatedAt: Date.now(),
+      snapshot,
+      summary,
+    };
+    const nextList = [newEntry, ...savedProjects.filter((p) => p.name !== cleanName)].slice(0, 20);
+    setSavedProjects(nextList);
+    try {
+      localStorage.setItem(PROJECTS_KEY, JSON.stringify(nextList));
+    } catch {
+      // ignore
+    }
+    setSavedAt(formatTimeNow());
+    showToast(`已保存至本地工程库：${cleanName}`);
+  }, [projectName, stats, snapshot, savedProjects, showToast]);
+
+  const handleLoadProject = useCallback(
+    (proj: SavedPackProject) => {
+      commitSnapshot(proj.snapshot);
+      setProjectName(proj.name);
+      setActiveDesk('design');
+      setSelectedCellId(null);
+      setWiringSourceId(null);
+      requestCamera('iso');
+      showToast(`已载入工程：${proj.name}`);
+    },
+    [commitSnapshot, requestCamera, showToast],
+  );
+
+  const handleDeleteProject = useCallback(
+    (id: string) => {
+      const nextList = savedProjects.filter((p) => p.id !== id);
+      setSavedProjects(nextList);
+      try {
+        localStorage.setItem(PROJECTS_KEY, JSON.stringify(nextList));
+      } catch {
+        // ignore
+      }
+      showToast('已删除工程存档');
+    },
+    [savedProjects, showToast],
+  );
+
+  const handleImportJson = useCallback(
+    (text: string) => {
+      try {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        if (parsed.snapshot && typeof parsed.snapshot === 'object') {
+          const imported = parsed.snapshot as PackSnapshot;
+          if (Array.isArray(imported.cells) && imported.cells.length > 0) {
+            commitSnapshot(imported);
+            setActiveDesk('design');
+            requestCamera('iso');
+            showToast('已导入 OpenPack Studio 工程 JSON');
+            return;
+          }
+        }
+        if (parsed.input && parsed.output && typeof parsed.input === 'object' && typeof parsed.output === 'object') {
+          const adapted = adaptBlueflyToSnapshot(
+            parsed.input as BlueflyDesignInput,
+            parsed.output as BlueflyDesignOutput,
+            (parsed.logoText as string | undefined) ?? projectName,
+          );
+          commitSnapshot(adapted.snapshot);
+          setActiveDesk('design');
+          requestCamera('iso');
+          showToast('已通过兼容层导入旧版 bluefly 工程');
+          return;
+        }
+        if (Array.isArray(parsed.cells) && parsed.enclosure) {
+          commitSnapshot(parsed as unknown as PackSnapshot);
+          setActiveDesk('design');
+          requestCamera('iso');
+          showToast('已导入电池包方案 JSON');
+          return;
+        }
+        showToast('未识别的 JSON 格式，请检查文件内容');
+      } catch {
+        showToast('JSON 解析失败，请确认文件完整');
+      }
+    },
+    [commitSnapshot, projectName, requestCamera, showToast],
+  );
+
+  const handleOpenBomModal = useCallback((tab: 'dfm' | 'bom' = 'dfm') => {
+    setBomInitialTab(tab);
+    setBomModalOpen(true);
+  }, []);
+
+  const handleSelectWorkflowStep = useCallback(
+    (step: number) => {
+      setActiveStep(step);
+      setLayout((l) => ({ ...l, showProperties: true }));
+      if (step === 1) {
+        setDrawerTab('layout');
+        setExplodeAmount(0);
+        setEnclosureMode('xray');
+        showToast('步骤 1 需求：选择电芯型号与串并叠层');
+      } else if (step === 2) {
+        setDrawerTab('layout');
+        setInteractionMode('copy');
+        setExplodeAmount(0);
+        setEnclosureMode('xray');
+        showToast('步骤 2 电芯：可直接在 3D 中拖动、复制或翻转极性');
+      } else if (step === 3) {
+        setVisibility((v) => ({ ...v, holders: true }));
+        setExplodeAmount(0.42);
+        setEnclosureMode('xray');
+        setDrawerTab('layout');
+        showToast('步骤 3 支架：已展开上下定位支架');
+      } else if (step === 4) {
+        setVisibility((v) => ({ ...v, busbars: true, currentFlow: true }));
+        setExplodeAmount(0.24);
+        setEnclosureMode('xray');
+        setDrawerTab('hardware');
+        showToast('步骤 4 汇流排：已开启电流路径与过流温升计算');
+      } else if (step === 5) {
+        setVisibility((v) => ({ ...v, bms: true, busbars: true }));
+        setExplodeAmount(0.2);
+        setEnclosureMode('xray');
+        setDrawerTab('hardware');
+        showToast('步骤 5 BMS：已高亮保护板、采样线与 NTC');
+      } else if (step === 6) {
+        setExplodeAmount(0);
+        setEnclosureMode('solid');
+        setInteractionMode('component');
+        setDrawerTab('box');
+        showToast('步骤 6 箱体：切换形态配色、开孔或拖面板组件');
+      } else if (step === 7) {
+        setBomInitialTab('dfm');
+        setBomModalOpen(true);
+      }
+    },
+    [showToast],
+  );
+
+  const handleDragFeedback = useCallback((text: string | null, status: 'ok' | 'warn' = 'ok') => {
+    setDragFeedback(text ? { text, status } : null);
+  }, []);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSaveProject();
+        return;
+      }
+      switch (e.key.toLowerCase()) {
+        case '1':
+          setInteractionMode('orbit');
+          break;
+        case '2':
+          setInteractionMode('move');
+          break;
+        case '3':
+          setInteractionMode('copy');
+          break;
+        case '4':
+          setInteractionMode('polarity');
+          break;
+        case '5':
+          setInteractionMode('component');
+          break;
+        case 'w':
+          setInteractionMode('wiring');
+          setWiringSourceId(null);
+          break;
+        case 'f':
+          requestCamera('fit');
+          break;
+        case 'r':
+          if (selectedCellId) handleFlipCell(selectedCellId);
+          else if (selectedComponentId) {
+            const comp = components.find((c) => c.id === selectedComponentId);
+            if (comp) handleUpdateComponent(comp.id, { rotDeg: (comp.rotDeg + 90) % 360 });
+          }
+          break;
+        case 'delete':
+        case 'backspace':
+          if (selectedCellId) {
+            e.preventDefault();
+            handleDeleteSelected();
+          } else if (selectedComponentId) {
+            e.preventDefault();
+            handleDeleteComponent(selectedComponentId);
+          }
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleUndo,
+    handleRedo,
+    handleSaveProject,
+    requestCamera,
+    selectedCellId,
+    selectedComponentId,
+    components,
+    handleFlipCell,
+    handleDeleteSelected,
+    handleUpdateComponent,
+    handleDeleteComponent,
+  ]);
+
+  const parallelLabel =
+    stats.minParallel === stats.maxParallel
+      ? `${stats.seriesCount}S${stats.minParallel}P`
+      : `${stats.seriesCount}S·${stats.minParallel}–${stats.maxParallel}P`;
+
+  const hasLeftDock = layout.showLayers || layout.showProjects;
+  const hasRightDock = layout.showProperties || layout.showHealth;
+  const isDesign = activeDesk === 'design';
+  const isDemo = activeDesk === 'demo';
+
+  const renderViewportCard = () => (
+    <section className="studio-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl">
+      {/* Panel Header Tab */}
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-3.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="text-[13px] font-semibold text-[#111827] whitespace-nowrap">3D 视口</span>
+          <span className="hidden truncate text-[12px] font-mono-num text-[#64748b] sm:inline">
+            {parallelLabel} · {stats.cellCount} 支{stats.layerCount > 1 ? ` · ${stats.layerCount}层` : ''} · {stats.nominalVoltage}V · {stats.capacityAh}Ah
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 text-[12px] shrink-0">
+          <button
+            type="button"
+            onClick={() => requestCamera('fit')}
+            className="rounded-md px-2 py-1 font-medium text-[#475569] transition-colors hover:bg-[#e8edf3] hover:text-[#111827] whitespace-nowrap"
+          >
+            适配视角
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Compact Toolbar + 7-Step Workflow */}
+      {!isDemo && (
+        <div className="flex flex-col gap-1.5 border-b border-[#e5ebf2] bg-white px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Render mode segment */}
+            <div className="flex items-center rounded-lg border border-[#d8e0e8] bg-[#f1f5f9] p-0.5">
+              {(
+                [
+                  { id: 'xray', label: '透视' },
+                  { id: 'solid', label: '实体' },
+                  { id: 'cutaway', label: '剖切' },
+                  { id: 'hidden', label: '无箱' },
+                ] as Array<{ id: EnclosureMode; label: string }>
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setEnclosureMode(m.id)}
+                  className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-all whitespace-nowrap ${
+                    enclosureMode === m.id
+                      ? 'bg-[#1d4ed8] text-white shadow-[0_1px_2px_rgba(29,78,216,0.28)]'
+                      : 'text-[#475569] hover:text-[#111827]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <span className="h-4 w-px bg-[#e2e8f0]" aria-hidden="true" />
+
+            {/* Quick view toggles */}
+            {(
+              [
+                { key: 'dimensions', label: '标注' },
+                { key: 'numbers', label: '编号' },
+                { key: 'wrap', label: '包覆' },
+                { key: 'currentFlow', label: '电流' },
+              ] as Array<{ key: keyof VisibilityConfig; label: string }>
+            ).map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => handleToggleVisibility(t.key)}
+                className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
+                  visibility[t.key]
+                    ? 'border-[#bfdbfe] bg-[#eef4ff] text-[#1d4ed8]'
+                    : 'border-[#d8e0e8] bg-white text-[#475569] hover:bg-[#f4f7fb] hover:text-[#111827]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              onClick={handleAutoFitEnclosure}
+              title="箱体自动贴合当前电芯"
+              className="rounded-md border border-[#d8e0e8] bg-white px-2.5 py-1 text-[12px] font-medium text-[#475569] transition-colors hover:bg-[#f4f7fb] hover:text-[#111827] whitespace-nowrap"
+            >
+              自动贴合
+            </button>
+
+            <span className="h-4 w-px bg-[#e2e8f0]" aria-hidden="true" />
+
+            {/* Compact Explode Slider */}
+            <label className="flex items-center gap-2 text-[12px] font-medium text-[#475569] whitespace-nowrap">
+              <span>展开</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={explodeAmount}
+                onChange={(e) => setExplodeAmount(Number(e.target.value))}
+                className="cad-slider w-20"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <WorkflowStrip
+              activeStep={activeStep}
+              onSelectStep={handleSelectWorkflowStep}
+              issueCount={dfmIssueCount}
+              hasFail={dfmFailCount > 0}
+            />
+
+            {/* Continuous X/Z cutaway slider when active */}
+            {enclosureMode === 'cutaway' && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-[#d8e0e8] bg-[#f7f9fb] px-2.5 py-1 text-[12px]">
+                <button
+                  type="button"
+                  onClick={() => setSectionAxis('z')}
+                  className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                    sectionAxis === 'z' ? 'bg-[#1d4ed8] text-white' : 'text-[#475569] hover:text-[#111827]'
+                  }`}
+                >
+                  沿 Z
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSectionAxis('x')}
+                  className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                    sectionAxis === 'x' ? 'bg-[#1d4ed8] text-white' : 'text-[#475569] hover:text-[#111827]'
+                  }`}
+                >
+                  沿 X
+                </button>
+                <input
+                  type="range"
+                  min={10}
+                  max={90}
+                  value={sectionPct}
+                  onChange={(e) => setSectionPct(Number(e.target.value))}
+                  className="cad-slider w-24"
+                />
+                <span className="w-8 text-right font-mono-num font-semibold text-[#111827]">{sectionPct}%</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3D Canvas Container */}
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-[#f4f6f9]">
+        <PackViewport3D
+          cells={snapshot.cells}
+          spec={spec}
+          gapMm={snapshot.gapMm}
+          gridPattern={snapshot.gridPattern}
+          enclosure={snapshot.enclosure}
+          enclosureMode={enclosureMode}
+          enclosureFinish={enclosureFinish}
+          enclosureShape={enclosureShape}
+          enclosureColors={enclosureColors}
+          logoText={logoText}
+          cutouts={validatedCutouts}
+          manualLinks={manualLinks}
+          sectionAxis={sectionAxis}
+          sectionPct={sectionPct}
+          wiringSourceId={wiringSourceId}
+          components={components}
+          componentValidations={componentValidations}
+          selectedComponentId={selectedComponentId}
+          stats={stats}
+          busbarConfig={busbarConfig}
+          cellColorMode={cellColorMode}
+          visibility={visibility}
+          interactionMode={interactionMode}
+          explodeAmount={explodeAmount}
+          selectedCellId={selectedCellId}
+          clearance={clearance}
+          cameraRequest={cameraRequest}
+          onSelectCell={setSelectedCellId}
+          onMoveCell={handleMoveCell}
+          onCopyCell={handleCopyCell}
+          onFlipCell={handleFlipCell}
+          onWireCellClick={handleWireCellClick}
+          onSelectComponent={setSelectedComponentId}
+          onMoveComponent={handleMoveComponent}
+          onResizeEnclosure={handleResizeEnclosure}
+          onDragFeedback={handleDragFeedback}
+        />
+
+        {/* Floating ViewCube Pad (top-right inside viewport) */}
+        <div
+          aria-label="视角方向预设"
+          className="absolute right-3.5 top-3.5 z-10 grid w-[96px] grid-cols-3 gap-0.5 rounded-xl border border-[#d8e0e8] bg-white p-1.5 text-[11.5px] font-medium text-[#475569] shadow-[0_2px_10px_rgba(15,23,42,0.08)]"
+        >
+          <span />
+          <button type="button" onClick={() => requestCamera('top')} className="rounded-md py-1 transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]">
+            顶
+          </button>
+          <span />
+          <button type="button" onClick={() => requestCamera('left')} className="rounded-md py-1 transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]">
+            左
+          </button>
+          <button type="button" onClick={() => requestCamera('front')} className="rounded-md py-1 transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]">
+            前
+          </button>
+          <button type="button" onClick={() => requestCamera('right')} className="rounded-md py-1 transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]">
+            右
+          </button>
+          <span />
+          <button type="button" onClick={() => requestCamera('bottom')} className="rounded-md py-1 transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]">
+            底
+          </button>
+          <span />
+          <button
+            type="button"
+            onClick={() => requestCamera('iso')}
+            className="col-span-3 mt-1 rounded-md border-t border-[#e8edf3] pt-1 font-semibold text-[#111827] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+          >
+            等轴
+          </button>
+        </div>
+
+        {/* Transient Drag Feedback / Toast inside viewport */}
+        {(dragFeedback || toast) && (
+          <div
+            className={`pointer-events-none absolute left-1/2 top-3.5 z-20 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3.5 py-2 text-[12.5px] font-medium shadow-[0_4px_14px_rgba(15,23,42,0.1)] whitespace-nowrap ${
+              dragFeedback?.status === 'warn'
+                ? 'border-[#fecaca] bg-[#fef2f2] text-[#dc2626]'
+                : 'border-[#cbd5e1] bg-white text-[#111827]'
+            }`}
+          >
+            {dragFeedback?.status === 'warn' && <AlertTriangle className="h-4 w-4 shrink-0" />}
+            <span>{dragFeedback?.text ?? toast}</span>
+          </div>
+        )}
+
+        {/* Compact Bottom Spec HUD inside viewport */}
+        <div className="absolute bottom-3.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-[#d8e0e8] bg-white px-3.5 py-2 text-[12px] text-[#334155] shadow-[0_2px_10px_rgba(15,23,42,0.08)] whitespace-nowrap">
+          <span className="font-mono-num font-semibold text-[#111827]">
+            {Math.round(snapshot.enclosure.innerW)}×{Math.round(snapshot.enclosure.innerD)}×{Math.round(snapshot.enclosure.innerH)} mm
+          </span>
+          <span className="text-[#cbd5e1]">|</span>
+          <span className="font-mono-num font-semibold text-[#1d4ed8]">{parallelLabel}</span>
+          <span className="text-[#cbd5e1]">|</span>
+          <span className="font-medium text-[#475569]">
+            {cellsLocked
+              ? '电芯已锁定'
+              : interactionMode === 'copy'
+                ? '拖拽复制'
+                : interactionMode === 'move'
+                  ? '拖拽移动'
+                  : interactionMode === 'polarity'
+                    ? '点击翻极性'
+                    : interactionMode === 'component'
+                      ? '拖面板组件'
+                      : interactionMode === 'wiring'
+                        ? '点两芯跨接'
+                        : '自由旋转'}
+          </span>
+          <button
+            type="button"
+            onClick={() => requestCamera('fit')}
+            title="适配视图 (F)"
+            className="rounded-md p-1 text-[#475569] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Clean presentation spec overlay when on Demo desk */}
+        {isDemo && (
+          <div className="absolute left-3 top-3 z-10 flex flex-col gap-2 rounded-xl border border-[#d5dde7] bg-white p-3.5 shadow-sm">
+            <div className="text-sm font-bold text-[#17212b]">{projectName}</div>
+            <div className="grid grid-cols-2 gap-x-5 gap-y-1 text-xs font-mono-num">
+              <span className="text-[#64748b]">串联组合</span>
+              <span className="text-right font-semibold text-[#17212b]">{parallelLabel}</span>
+              <span className="text-[#64748b]">标称电压</span>
+              <span className="text-right font-semibold text-[#17212b]">{stats.nominalVoltage} V</span>
+              <span className="text-[#64748b]">总能量</span>
+              <span className="text-right font-semibold text-[#17212b]">{stats.energyKwh} kWh</span>
+              <span className="text-[#64748b]">预估重量</span>
+              <span className="text-right font-semibold text-[#17212b]">{stats.totalWeightKg} kg</span>
+            </div>
+            <div className="mt-1 flex items-center gap-1.5 border-t border-[#eef2f6] pt-2">
+              {(['xray', 'solid', 'cutaway'] as EnclosureMode[]).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setEnclosureMode(m)}
+                  className={`flex-1 rounded-md py-1.5 text-[12px] font-medium transition-colors ${
+                    enclosureMode === m ? 'bg-[#1d4ed8] text-white' : 'bg-[#f1f5f9] text-[#475569] hover:text-[#111827]'
+                  }`}
+                >
+                  {m === 'xray' ? '透视' : m === 'solid' ? '实色' : '剖切'}
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center justify-between gap-2 text-[11px] text-[#526072]">
+              <span>结构展开</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={explodeAmount}
+                onChange={(e) => setExplodeAmount(Number(e.target.value))}
+                className="cad-slider w-24"
+              />
+            </label>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#eaeef3] text-[#111827]">
+      {/* Top Studio Header Bar */}
+      <header className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#d8e0e8] bg-white px-4">
+        {/* Left: Brand + Project pill + New button + 5 Desk tabs */}
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="h-2.5 w-2.5 rounded-xs bg-[#1d4ed8]" aria-hidden="true" />
+            <span className="text-[15px] font-bold tracking-tight text-[#111827] whitespace-nowrap">
+              OpenPack Studio
+            </span>
+          </div>
+
+          <input
+            type="text"
+            aria-label="当前工程名称"
+            value={projectName}
+            onChange={(e) => setProjectName(e.target.value)}
+            className="hidden w-32 rounded-lg border border-[#d1dae5] bg-[#f8fafc] px-2.5 py-1 text-[12.5px] font-medium text-[#111827] transition-colors focus:border-[#1d4ed8] focus:bg-white focus:outline-none sm:block"
+          />
+
+          <button
+            type="button"
+            onClick={handleResetDemo}
+            title="新建默认方案"
+            className="hidden h-7 w-7 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#eef2f7] hover:text-[#111827] sm:flex"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+
+          <span className="hidden h-5 w-px bg-[#e2e8f0] sm:block" aria-hidden="true" />
+
+          <nav aria-label="工作台切换" className="flex items-center gap-1">
+            {DESK_TABS.map((desk) => (
+              <button
+                key={desk.id}
+                type="button"
+                onClick={() => setActiveDesk(desk.id)}
+                className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  activeDesk === desk.id
+                    ? 'bg-[#eef4ff] font-semibold text-[#1d4ed8]'
+                    : 'text-[#475569] hover:bg-[#f4f6f9] hover:text-[#111827]'
+                }`}
+              >
+                {desk.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        {/* Right: View Menu + Undo/Redo + Save */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setViewMenuOpen((v) => !v)}
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#111827] whitespace-nowrap"
+            >
+              <LayoutGrid className="h-4 w-4" />
+              <span className="hidden sm:inline">视图</span>
+            </button>
+            {viewMenuOpen && (
+              <div
+                className="absolute right-0 top-10 z-40 w-48 rounded-xl border border-[#d8e0e8] bg-white p-1.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] text-[12.5px]"
+                onMouseLeave={() => setViewMenuOpen(false)}
+              >
+                {(
+                  [
+                    { key: 'showLayers', label: '层级面板' },
+                    { key: 'showProjects', label: '工程库面板' },
+                    { key: 'showProperties', label: '属性面板' },
+                    { key: 'showHealth', label: '体检面板' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setLayout((prev) => ({ ...prev, [item.key]: !prev[item.key] }))}
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 transition-colors hover:bg-[#f4f7fb]"
+                  >
+                    <span className="font-medium text-[#111827]">{item.label}</span>
+                    <span className={layout[item.key] ? 'font-semibold text-[#059669]' : 'text-[#94a3b8]'}>
+                      {layout[item.key] ? '显示' : '隐藏'}
+                    </span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLayout(DEFAULT_LAYOUT);
+                    setViewMenuOpen(false);
+                  }}
+                  className="mt-1 w-full rounded-lg border-t border-[#e8edf3] px-2.5 py-1.5 text-left font-medium text-[#1d4ed8] transition-colors hover:bg-[#eef4ff]"
+                >
+                  恢复默认布局
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={past.length === 0}
+            onClick={handleUndo}
+            title="撤销 (Ctrl+Z)"
+            className="rounded-lg p-1.5 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#111827] disabled:opacity-35"
+          >
+            <Undo2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={future.length === 0}
+            onClick={handleRedo}
+            title="重做 (Ctrl+Y)"
+            className="rounded-lg p-1.5 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#111827] disabled:opacity-35"
+          >
+            <Redo2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveProject}
+            title="保存到本地工程库 (Ctrl+S)"
+            className="flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-3 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1e40af] whitespace-nowrap"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">保存</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Workspace Area */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left 46px Tool Rail with Cobalt Active Indicator Bar */}
+        {isDesign && (
+          <aside
+            aria-label="快捷工具栏"
+            className="flex w-[46px] shrink-0 flex-col items-center gap-1.5 border-r border-[#d8e0e8] bg-white py-2.5"
+          >
+            {RAIL_TOOLS.map((tool) => {
+              const Icon = tool.icon;
+              const active = interactionMode === tool.id;
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  title={`${tool.label} (${tool.key})`}
+                  onClick={() => {
+                    setInteractionMode(tool.id);
+                    if (tool.id !== 'wiring') setWiringSourceId(null);
+                  }}
+                  className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                    active
+                      ? 'bg-[#eef4ff] text-[#1d4ed8]'
+                      : 'text-[#475569] hover:bg-[#f1f5f9] hover:text-[#111827]'
+                  }`}
+                >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -left-[7px] top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#1d4ed8]"
+                    />
+                  )}
+                  <Icon className="h-[17px] w-[17px]" />
+                </button>
+              );
+            })}
+
+            <span className="my-1.5 h-px w-6 bg-[#e2e8f0]" aria-hidden="true" />
+
+            <button
+              type="button"
+              title="切换层级面板"
+              onClick={() => setLayout((l) => ({ ...l, showLayers: !l.showLayers }))}
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                layout.showLayers ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+              }`}
+            >
+              <Layers className="h-[17px] w-[17px]" />
+            </button>
+            <button
+              type="button"
+              title="切换属性面板"
+              onClick={() => setLayout((l) => ({ ...l, showProperties: !l.showProperties }))}
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                layout.showProperties ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+              }`}
+            >
+              <SlidersHorizontal className="h-[17px] w-[17px]" />
+            </button>
+            <button
+              type="button"
+              title="切换体检面板"
+              onClick={() => setLayout((l) => ({ ...l, showHealth: !l.showHealth }))}
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                layout.showHealth ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+              }`}
+            >
+              <ClipboardCheck className="h-[17px] w-[17px]" />
+            </button>
+            <button
+              type="button"
+              title="切换工程库面板"
+              onClick={() => setLayout((l) => ({ ...l, showProjects: !l.showProjects }))}
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                layout.showProjects ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+              }`}
+            >
+              <FolderOpen className="h-[17px] w-[17px]" />
+            </button>
+          </aside>
+        )}
+
+        {/* Active Desk Content */}
+        {activeDesk === 'design' && (
+          <div className="flex min-w-0 flex-1 gap-2 overflow-hidden p-2">
+            {/* Left Dock Column: Layers + Projects */}
+            {hasLeftDock && (
+              <>
+                <div
+                  style={{ width: layout.leftWidth }}
+                  className="hidden shrink-0 flex-col gap-2 overflow-hidden lg:flex"
+                >
+                  {layout.showLayers && (
+                    <section className="studio-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl">
+                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-3.5">
+                        <span className="text-[13px] font-semibold text-[#111827]">层级</span>
+                        <button
+                          type="button"
+                          onClick={() => setLayout((l) => ({ ...l, showLayers: false }))}
+                          className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#e5ebf2] hover:text-[#111827]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="cad-scroll min-h-0 flex-1 overflow-y-auto">
+                        <LayersDockPanel
+                          visibility={visibility}
+                          enclosureMode={enclosureMode}
+                          cellsLocked={cellsLocked}
+                          onToggleVisibility={handleToggleVisibility}
+                          onToggleEnclosureVisible={() =>
+                            setEnclosureMode((m) => (m === 'hidden' ? 'xray' : 'hidden'))
+                          }
+                          onToggleCellsLocked={() => {
+                            setCellsLocked((v) => !v);
+                            showToast(!cellsLocked ? '已锁定电芯阵列' : '已解锁电芯阵列');
+                          }}
+                          onFocusTab={(t) => {
+                            setDrawerTab(t);
+                            setLayout((l) => ({ ...l, showProperties: true }));
+                          }}
+                        />
+                      </div>
+                    </section>
+                  )}
+
+                  {layout.showProjects && (
+                    <section className="studio-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl">
+                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-3.5">
+                        <span className="text-[13px] font-semibold text-[#111827]">工程库</span>
+                        <button
+                          type="button"
+                          onClick={() => setLayout((l) => ({ ...l, showProjects: false }))}
+                          className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#e5ebf2] hover:text-[#111827]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="cad-scroll min-h-0 flex-1 overflow-y-auto">
+                        <ProjectsDockPanel
+                          projectName={projectName}
+                          onChangeProjectName={setProjectName}
+                          projects={savedProjects}
+                          onSaveProject={handleSaveProject}
+                          onLoadProject={handleLoadProject}
+                          onDeleteProject={handleDeleteProject}
+                          onApplyPreset={handleApplyPreset}
+                          onExportJson={() => {
+                            exportProjectJson(snapshot, stats, bom, parallelLabel);
+                            showToast(`已导出工程存档：OpenPack_方案_${parallelLabel}.json`);
+                          }}
+                          onImportJson={handleImportJson}
+                          stats={stats}
+                        />
+                      </div>
+                    </section>
+                  )}
+                </div>
+
+                {/* Draggable Left Splitter */}
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  onPointerDown={(e) => startSplitDrag('left', e)}
+                  className="dock-splitter hidden w-1.5 shrink-0 cursor-col-resize rounded lg:block"
+                />
+              </>
+            )}
+
+            {/* Center 3D Viewport Card */}
+            {renderViewportCard()}
+
+            {/* Right Dock Column: Embedded Properties + Health */}
+            {hasRightDock && (
+              <>
+                {/* Draggable Right Splitter */}
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  onPointerDown={(e) => startSplitDrag('right', e)}
+                  className="dock-splitter hidden w-1.5 shrink-0 cursor-col-resize rounded md:block"
+                />
+
+                <div
+                  style={{ width: layout.rightWidth }}
+                  className="hidden shrink-0 flex-col gap-2 overflow-hidden md:flex"
+                >
+                  {layout.showProperties && (
+                    <section className="studio-panel flex min-h-0 flex-[1.6] flex-col overflow-hidden rounded-xl">
+                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-3.5">
+                        <span className="text-[13px] font-semibold text-[#111827]">属性</span>
+                        <button
+                          type="button"
+                          onClick={() => setLayout((l) => ({ ...l, showProperties: false }))}
+                          className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#e5ebf2] hover:text-[#111827]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="min-h-0 flex-1 overflow-hidden">
+                        <InspectorDrawer
+                          open
+                          embedded
+                          onClose={() => setLayout((l) => ({ ...l, showProperties: false }))}
+                          cellModelId={snapshot.cellModelId}
+                          onSelectCellModel={handleSelectCellModel}
+                          gridPattern={snapshot.gridPattern}
+                          onChangeGridPattern={handleChangeGridPattern}
+                          gapMm={snapshot.gapMm}
+                          onChangeGap={handleChangeGap}
+                          cellColorMode={cellColorMode}
+                          onChangeCellColorMode={setCellColorMode}
+                          genSeries={stats.seriesCount || 12}
+                          genParallel={Math.max(1, Math.round(stats.avgParallel) || 4)}
+                          onRegenerateMatrix={handleRegenerateMatrix}
+                          selectedCell={selectedCell}
+                          maxSeriesGroup={maxSeriesGroup}
+                          onChangeSelectedSeries={handleChangeSelectedSeries}
+                          onFlipSelected={() => selectedCellId && handleFlipCell(selectedCellId)}
+                          onQuickCloneSelected={handleQuickCloneSelected}
+                          onDeleteSelected={handleDeleteSelected}
+                          busbarConfig={busbarConfig}
+                          onChangeBusbarConfig={setBusbarConfig}
+                          enclosure={snapshot.enclosure}
+                          onChangeEnclosure={(dims) => setSnapshot((prev) => ({ ...prev, enclosure: dims }))}
+                          enclosureShape={enclosureShape}
+                          onChangeEnclosureShape={handleChangeEnclosureShape}
+                          enclosureColors={enclosureColors}
+                          onChangeEnclosureColors={handleChangeEnclosureColors}
+                          enclosureAutoFit={enclosureAutoFit}
+                          onToggleEnclosureAutoFit={handleToggleEnclosureAutoFit}
+                          onAutoFitEnclosure={handleAutoFitEnclosure}
+                          components={components}
+                          componentValidations={componentValidations}
+                          selectedComponentId={selectedComponentId}
+                          onSelectComponent={setSelectedComponentId}
+                          onAddComponent={handleAddComponent}
+                          onUpdateComponent={handleUpdateComponent}
+                          onDeleteComponent={handleDeleteComponent}
+                          visibility={visibility}
+                          onToggleVisibility={handleToggleVisibility}
+                          clearance={clearance}
+                          stats={stats}
+                          loadCurrentA={loadCurrentA}
+                          onChangeLoadCurrent={setLoadCurrentA}
+                          thermal={thermal}
+                          onOpenBomModal={handleOpenBomModal}
+                          layers={layers}
+                          onChangeLayers={handleChangeLayers}
+                          logoText={logoText}
+                          onChangeLogoText={handleChangeLogoText}
+                          cutouts={validatedCutouts}
+                          onAddCutout={handleAddCutout}
+                          onDeleteCutout={handleDeleteCutout}
+                          manualLinks={manualLinks}
+                          onDeleteManualLink={handleDeleteManualLink}
+                          onClearManualLinks={handleClearManualLinks}
+                          activeTab={drawerTab}
+                          onChangeTab={setDrawerTab}
+                          onResetDemo={handleResetDemo}
+                        />
+                      </div>
+                    </section>
+                  )}
+
+                  {layout.showHealth && (
+                    <section className="studio-panel flex max-h-[260px] min-h-[150px] flex-1 flex-col overflow-hidden rounded-xl">
+                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-3.5">
+                        <span className="text-[13px] font-semibold text-[#111827]">体检</span>
+                        <button
+                          type="button"
+                          onClick={() => setLayout((l) => ({ ...l, showHealth: false }))}
+                          className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#e5ebf2] hover:text-[#111827]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="cad-scroll min-h-0 flex-1 overflow-y-auto">
+                        <HealthDockPanel checks={dfmChecks} onOpenModal={handleOpenBomModal} />
+                      </div>
+                    </section>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {activeDesk === 'demo' && <div className="flex flex-1 p-1.5">{renderViewportCard()}</div>}
+
+        {activeDesk === 'intake' && (
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <IntakeDesk onApplyRecommendation={handleApplyIntake} />
+          </div>
+        )}
+
+        {activeDesk === 'quote' && (
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <QuoteDesk
+              bom={bom}
+              stats={stats}
+              packLabel={parallelLabel}
+              projectName={projectName}
+              onNotify={showToast}
+            />
+          </div>
+        )}
+
+        {activeDesk === 'workshop' && (
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <WorkshopDesk
+              dfmChecks={dfmChecks}
+              thermal={thermal}
+              bom={bom}
+              snapshot={snapshot}
+              cells={snapshot.cells}
+              spec={spec}
+              enclosure={snapshot.enclosure}
+              busbarConfig={busbarConfig}
+              stats={stats}
+              cutouts={validatedCutouts}
+              packLabel={parallelLabel}
+              onNotify={showToast}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Bottom 28px Status Bar */}
+      <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[#d8e0e8] bg-white px-4 text-[12px] text-[#475569]">
+        <div className="flex items-center gap-3.5 min-w-0 truncate">
+          <button
+            type="button"
+            onClick={() => handleOpenBomModal('dfm')}
+            className={`flex items-center gap-1.5 font-semibold whitespace-nowrap ${
+              dfmFailCount > 0
+                ? 'text-[#dc2626]'
+                : dfmWarnCount > 0
+                  ? 'text-[#d97706]'
+                  : 'text-[#059669]'
+            }`}
+          >
+            {dfmIssueCount > 0 ? (
+              <AlertTriangle className="h-3.5 w-3.5" />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {dfmFailCount > 0
+                ? `体检阻断 · ${dfmFailCount} 项`
+                : dfmWarnCount > 0
+                  ? `体检通过 · ${dfmWarnCount} 项警告`
+                  : '体检通过'}
+            </span>
+          </button>
+
+          <span className="hidden truncate font-mono-num text-[#64748b] sm:inline">
+            {stats.cellCount} 支 · {Math.round(snapshot.enclosure.innerW)}×{Math.round(snapshot.enclosure.innerD)}×{Math.round(snapshot.enclosure.innerH)} mm · {stats.energyKwh} kWh
+          </span>
+        </div>
+
+        <div className="flex items-center gap-4 font-mono-num text-[#64748b] whitespace-nowrap shrink-0">
+          <span className="hidden items-center gap-1.5 sm:flex">
+            <Eye className="h-3.5 w-3.5" />
+            <span>{enclosureMode === 'xray' ? '透视' : enclosureMode === 'solid' ? '实色' : enclosureMode === 'cutaway' ? '剖切' : '无箱'}</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+            <span>已保存 {savedAt}</span>
+          </span>
+        </div>
+      </footer>
+
+      <BomAuditModal
+        open={bomModalOpen}
+        onClose={() => setBomModalOpen(false)}
+        initialTab={bomInitialTab}
+        dfmChecks={dfmChecks}
+        thermal={thermal}
+        loadCurrentA={loadCurrentA}
+        onChangeLoadCurrent={setLoadCurrentA}
+        bom={bom}
+        snapshot={snapshot}
+        cells={snapshot.cells}
+        spec={spec}
+        enclosure={snapshot.enclosure}
+        busbarConfig={busbarConfig}
+        stats={stats}
+        packLabel={parallelLabel}
+        onNotify={showToast}
+      />
+    </div>
+  );
+}

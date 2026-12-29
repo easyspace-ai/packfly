@@ -1,0 +1,544 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Download,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  Image as ImageIcon,
+  ShieldAlert,
+  Wrench,
+} from 'lucide-react';
+import {
+  BusbarConfig,
+  CellInstance,
+  CellModelId,
+  CellSpec,
+  EnclosureCutout,
+  EnclosureDims,
+  PackSnapshot,
+  PackStats,
+} from '../types/pack';
+import {
+  BomSummary,
+  DfmCheckItem,
+  ThermalBusbarEstimate,
+  exportBomCsv,
+  exportLayoutDxf,
+  exportProjectJson,
+  exportSopSvg,
+} from '../utils/packEngineering';
+import { CELL_SPECS, getCellFootprintMm } from '../utils/packMath';
+
+/* ---------- 1. Intake Desk (Reverse-engineer Pack from Requirements) ---------- */
+interface IntakeDeskProps {
+  onApplyRecommendation: (modelId: CellModelId, series: number, parallel: number, layers: number, name: string) => void;
+}
+
+export function IntakeDesk({ onApplyRecommendation }: IntakeDeskProps) {
+  const [targetVoltage, setTargetVoltage] = useState(48);
+  const [targetAh, setTargetAh] = useState(60);
+  const [maxW, setMaxW] = useState(520);
+  const [maxD, setMaxD] = useState(420);
+  const [maxH, setMaxH] = useState(260);
+  const [orderName, setOrderName] = useState('客户定制动力包');
+
+  const candidates = useMemo(() => {
+    return (Object.keys(CELL_SPECS) as CellModelId[]).map((id) => {
+      const s = CELL_SPECS[id];
+      const series = Math.max(2, Math.round(targetVoltage / s.nominalVoltage));
+      const parallel = Math.max(1, Math.ceil(targetAh / s.capacityAh));
+      const totalCells = series * parallel;
+      const fp = getCellFootprintMm(s);
+      const pitchW = fp.w + s.defaultGapMm;
+      const pitchD = fp.d + s.defaultGapMm;
+      const estW = Math.round(series * pitchW + 60);
+      const estD = Math.round(parallel * pitchD + 60);
+      const layers = estD > maxD && s.heightMm * 2 + 65 <= maxH ? 2 : 1;
+      const effD = layers === 2 ? Math.round(Math.ceil(parallel / 2) * pitchD + 60) : estD;
+      const estH = Math.round(layers * (s.heightMm + 16) + 42);
+      const fitsBox = estW <= maxW && effD <= maxD && estH <= maxH;
+      const actualV = Number((series * s.nominalVoltage).toFixed(1));
+      const actualAh = Number((parallel * s.capacityAh).toFixed(1));
+      const energyKwh = Number(((actualV * actualAh) / 1000).toFixed(2));
+      const weightKg = Number(((totalCells * s.weightG) / 1000 * 1.18).toFixed(1));
+      const estPrice = Math.round(totalCells * (s.unitPriceCny ?? 16) * 1.28);
+      return {
+        id,
+        spec: s,
+        series,
+        parallel,
+        layers,
+        totalCells,
+        estW,
+        estD: effD,
+        estH,
+        fitsBox,
+        actualV,
+        actualAh,
+        energyKwh,
+        weightKg,
+        estPrice,
+      };
+    });
+  }, [targetVoltage, targetAh, maxW, maxD, maxH]);
+
+  return (
+    <div className="cad-scroll h-full overflow-y-auto bg-[#eaeef3] p-6">
+      <div className="mx-auto max-w-5xl space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-[20px] font-bold tracking-tight text-[#111827]">接单反推 · 需求快速选型</h1>
+            <p className="mt-1 text-[13px] text-[#475569]">
+              输入目标电压、容量与最大安装空间，实时比对 6 款主流电芯并一键生成 3D 方案。
+            </p>
+          </div>
+          <input
+            type="text"
+            value={orderName}
+            onChange={(e) => setOrderName(e.target.value)}
+            placeholder="项目 / 客户名称"
+            className="rounded-lg border border-[#d1dae5] bg-white px-3.5 py-2 text-[13px] font-medium text-[#111827] shadow-xs focus:border-[#1d4ed8] focus:outline-none"
+          />
+        </div>
+
+        <div className="studio-panel grid grid-cols-2 gap-3.5 rounded-xl p-5 sm:grid-cols-5">
+          {[
+            { label: '目标电压 (V)', value: targetVoltage, set: setTargetVoltage, min: 12, max: 120, step: 1 },
+            { label: '目标容量 (Ah)', value: targetAh, set: setTargetAh, min: 5, max: 400, step: 5 },
+            { label: '最大内宽 W (mm)', value: maxW, set: setMaxW, min: 180, max: 1200, step: 10 },
+            { label: '最大内深 D (mm)', value: maxD, set: setMaxD, min: 140, max: 1200, step: 10 },
+            { label: '最大内高 H (mm)', value: maxH, set: setMaxH, min: 100, max: 500, step: 10 },
+          ].map((f) => (
+            <label key={f.label} className="space-y-1.5">
+              <span className="text-[12px] font-medium text-[#475569]">{f.label}</span>
+              <input
+                type="number"
+                value={f.value}
+                min={f.min}
+                max={f.max}
+                step={f.step}
+                onChange={(e) => f.set(Number(e.target.value) || f.min)}
+                className="w-full rounded-lg border border-[#d1dae5] bg-[#f8fafc] px-3 py-2 text-[14px] font-semibold font-mono-num text-[#111827] transition-colors focus:border-[#1d4ed8] focus:bg-white focus:outline-none"
+              />
+            </label>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {candidates.map((c) => (
+            <div
+              key={c.id}
+              className="studio-panel flex flex-col justify-between rounded-xl p-5 transition-all hover:border-[#93c5fd] hover:shadow-sm"
+            >
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[14px] font-bold text-[#111827]">{c.spec.name}</div>
+                    <div className="mt-0.5 text-[12px] text-[#64748b] font-mono-num">
+                      {c.spec.chemistry} · {c.series}S{c.parallel}P{c.layers > 1 ? ` · ${c.layers}层` : ''}（{c.totalCells}支）
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                      c.fitsBox ? 'bg-[#ecfdf5] text-[#059669]' : 'bg-[#fef2f2] text-[#dc2626]'
+                    }`}
+                  >
+                    {c.fitsBox ? '空间可装' : '超出边界'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-[#e8edf3] pt-3 text-[12.5px]">
+                  <div className="flex justify-between">
+                    <span className="text-[#64748b]">标称电压</span>
+                    <span className="font-mono-num font-semibold text-[#111827]">{c.actualV} V</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#64748b]">总容量</span>
+                    <span className="font-mono-num font-semibold text-[#111827]">{c.actualAh} Ah</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#64748b]">总能量</span>
+                    <span className="font-mono-num font-semibold text-[#111827]">{c.energyKwh} kWh</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#64748b]">预估重量</span>
+                    <span className="font-mono-num font-semibold text-[#111827]">{c.weightKg} kg</span>
+                  </div>
+                  <div className="col-span-2 flex justify-between pt-0.5">
+                    <span className="text-[#64748b]">估算箱内尺寸</span>
+                    <span className="font-mono-num font-medium text-[#334155]">
+                      {c.estW}×{c.estD}×{c.estH} mm
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between border-t border-[#e8edf3] pt-3.5">
+                <div className="font-mono-num text-[16px] font-bold text-[#111827]">
+                  ¥{c.estPrice.toLocaleString('zh-CN')}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onApplyRecommendation(c.id, c.series, c.parallel, c.layers, orderName)}
+                  className="flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-3.5 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1e40af]"
+                >
+                  <span>导入设计</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- 2. Quote Desk (BOM + Commercial Margin Calculator) ---------- */
+interface QuoteDeskProps {
+  bom: BomSummary;
+  stats: PackStats;
+  packLabel: string;
+  projectName: string;
+  onNotify: (msg: string) => void;
+}
+
+export function QuoteDesk({ bom, stats, packLabel, projectName, onNotify }: QuoteDeskProps) {
+  const [marginPct, setMarginPct] = useState(22);
+  const [qty, setQty] = useState(10);
+  const [extraCny, setExtraCny] = useState(80);
+
+  const unitCost = bom.grandTotalCny + extraCny;
+  const unitQuote = Math.round(unitCost / Math.max(0.1, 1 - marginPct / 100));
+  const profitPerUnit = unitQuote - unitCost;
+  const batchTotal = unitQuote * qty;
+
+  return (
+    <div className="cad-scroll h-full overflow-y-auto bg-[#eaeef3] p-6">
+      <div className="mx-auto max-w-5xl space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-[20px] font-bold tracking-tight text-[#111827]">
+              报价核算 · {projectName}（{packLabel}）
+            </h1>
+            <p className="mt-1 text-[13px] text-[#475569]">
+              实时联动 3D BOM 物料、焊点与箱体尺寸 · {stats.nominalVoltage}V · {stats.capacityAh}Ah · {stats.energyKwh} kWh
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              exportBomCsv(bom, packLabel);
+              onNotify(`已导出报价明细 BOM：OpenPack_BOM_${packLabel}.csv`);
+            }}
+            className="flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-4 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1e40af]"
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            <span>导出 BOM (.csv)</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+          <div className="studio-panel rounded-xl p-4">
+            <div className="text-[12px] text-[#64748b]">单套总成本（含附加）</div>
+            <div className="mt-1.5 text-[22px] font-bold font-mono-num text-[#111827]">
+              ¥{unitCost.toFixed(0)}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#1d4ed8] p-4 text-white shadow-sm">
+            <div className="text-[12px] text-white/80">建议含税单价</div>
+            <div className="mt-1.5 text-[22px] font-bold font-mono-num">
+              ¥{unitQuote.toLocaleString('zh-CN')}
+            </div>
+          </div>
+          <div className="studio-panel rounded-xl p-4">
+            <div className="text-[12px] text-[#64748b]">单套毛利</div>
+            <div className="mt-1.5 text-[22px] font-bold font-mono-num text-[#059669]">
+              ¥{profitPerUnit.toFixed(0)}
+            </div>
+          </div>
+          <div className="studio-panel rounded-xl p-4">
+            <div className="text-[12px] text-[#64748b]">批量总额（{qty} 套）</div>
+            <div className="mt-1.5 text-[22px] font-bold font-mono-num text-[#111827]">
+              ¥{batchTotal.toLocaleString('zh-CN')}
+            </div>
+          </div>
+        </div>
+
+        <div className="studio-panel grid grid-cols-1 gap-5 rounded-xl p-5 sm:grid-cols-3">
+          <label className="space-y-2">
+            <div className="flex justify-between text-[12.5px]">
+              <span className="font-medium text-[#475569]">目标毛利率</span>
+              <span className="font-mono-num font-semibold text-[#111827]">{marginPct}%</span>
+            </div>
+            <input
+              type="range"
+              min={5}
+              max={55}
+              value={marginPct}
+              onChange={(e) => setMarginPct(Number(e.target.value))}
+              className="cad-slider w-full"
+            />
+          </label>
+          <label className="space-y-2">
+            <div className="flex justify-between text-[12.5px]">
+              <span className="font-medium text-[#475569]">报价套数</span>
+              <span className="font-mono-num font-semibold text-[#111827]">{qty} 套</span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={200}
+              value={qty}
+              onChange={(e) => setQty(Number(e.target.value))}
+              className="cad-slider w-full"
+            />
+          </label>
+          <label className="space-y-2">
+            <div className="flex justify-between text-[12.5px]">
+              <span className="font-medium text-[#475569]">老化测试 / 包装费</span>
+              <span className="font-mono-num font-semibold text-[#111827]">¥{extraCny}</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={600}
+              step={10}
+              value={extraCny}
+              onChange={(e) => setExtraCny(Number(e.target.value))}
+              className="cad-slider w-full"
+            />
+          </label>
+        </div>
+
+        <div className="studio-panel overflow-x-auto rounded-xl">
+          <table className="w-full border-collapse text-left text-[12.5px]">
+            <thead>
+              <tr className="border-b border-[#e2e8f0] bg-[#f7f9fb] text-[12px] font-semibold text-[#475569]">
+                <th className="px-4 py-3">类别</th>
+                <th className="px-4 py-3">物料与规格</th>
+                <th className="px-4 py-3 text-right">数量</th>
+                <th className="px-4 py-3 text-right">单价</th>
+                <th className="px-4 py-3 text-right">小计</th>
+                <th className="px-4 py-3 text-right">重量</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#eef2f6]">
+              {bom.items.map((row) => (
+                <tr key={row.id} className="transition-colors hover:bg-[#f8fafc]">
+                  <td className="px-4 py-3 text-[#64748b] whitespace-nowrap">{row.category}</td>
+                  <td className="px-4 py-3">
+                    <div className="font-semibold text-[#111827]">{row.name}</div>
+                    <div className="text-[11.5px] text-[#64748b]">{row.spec}</div>
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono-num whitespace-nowrap">
+                    {row.qty} {row.unit}
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono-num whitespace-nowrap text-[#475569]">
+                    ¥{row.unitPriceCny.toFixed(2)}
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono-num font-semibold whitespace-nowrap text-[#111827]">
+                    ¥{row.subtotalCny.toFixed(2)}
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono-num whitespace-nowrap text-[#475569]">
+                    {row.weightKg.toFixed(2)} kg
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- 3. Workshop Delivery Desk ---------- */
+interface WorkshopDeskProps {
+  dfmChecks: DfmCheckItem[];
+  thermal: ThermalBusbarEstimate;
+  bom: BomSummary;
+  snapshot: PackSnapshot;
+  cells: CellInstance[];
+  spec: CellSpec;
+  enclosure: EnclosureDims;
+  busbarConfig: BusbarConfig;
+  stats: PackStats;
+  cutouts: EnclosureCutout[];
+  packLabel: string;
+  onNotify: (msg: string) => void;
+}
+
+export function WorkshopDesk({
+  dfmChecks,
+  thermal,
+  bom,
+  snapshot,
+  cells,
+  spec,
+  enclosure,
+  busbarConfig,
+  stats,
+  cutouts,
+  packLabel,
+  onNotify,
+}: WorkshopDeskProps) {
+  return (
+    <div className="cad-scroll h-full overflow-y-auto bg-[#eaeef3] p-6">
+      <div className="mx-auto max-w-5xl space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="flex items-center gap-2 text-[20px] font-bold tracking-tight text-[#111827]">
+              <Wrench className="h-5 w-5 text-[#1d4ed8]" />
+              <span>车间交付中心 · {packLabel}</span>
+            </h1>
+            <p className="mt-1 text-[13px] text-[#475569]">
+              浏览器本地生成激光切割排布 DXF、产线摆芯 SOP 图、BOM 表格与 OpenPack 兼容 JSON。
+            </p>
+          </div>
+          <span className="rounded-lg border border-[#d8e0e8] bg-white px-3 py-1.5 text-[12px] font-mono-num font-medium text-[#334155]">
+            汇流排温升 ΔT +{thermal.estTempRiseC}°C · 焊点 {bom.weldPointsCount} 个
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+          {[
+            {
+              icon: FileSpreadsheet,
+              color: 'text-[#059669]',
+              title: 'BOM 物料清单 (.csv)',
+              desc: '含单价、重量与工费',
+              onClick: () => {
+                exportBomCsv(bom, packLabel);
+                onNotify(`已导出 BOM：OpenPack_BOM_${packLabel}.csv`);
+              },
+            },
+            {
+              icon: FileCode2,
+              color: 'text-[#1d4ed8]',
+              title: '电芯排布图 (.dxf)',
+              desc: '直接导入 CAD / 激光机',
+              onClick: () => {
+                exportLayoutDxf(cells, spec, enclosure, packLabel);
+                onNotify(`已导出排布图：OpenPack_排布图_${packLabel}.dxf`);
+              },
+            },
+            {
+              icon: ImageIcon,
+              color: 'text-[#d97706]',
+              title: '产线 SOP 图 (.svg)',
+              desc: '极性 / 串组防错指导',
+              onClick: () => {
+                exportSopSvg(cells, spec, enclosure, stats, packLabel);
+                onNotify(`已导出 SOP 极性图：OpenPack_SOP摆芯图_${packLabel}.svg`);
+              },
+            },
+            {
+              icon: FileText,
+              color: 'text-[#475569]',
+              title: '工程存档 (.json)',
+              desc: '含开孔 / 跨接 / 叠层',
+              onClick: () => {
+                exportProjectJson(snapshot, stats, bom, packLabel);
+                onNotify(`已导出工程方案：OpenPack_方案_${packLabel}.json`);
+              },
+            },
+          ].map((card) => {
+            const Icon = card.icon;
+            return (
+              <button
+                key={card.title}
+                type="button"
+                onClick={card.onClick}
+                className="studio-panel flex flex-col items-start gap-2.5 rounded-xl p-4 text-left transition-all hover:border-[#93c5fd] hover:shadow-sm"
+              >
+                <Icon className={`h-5 w-5 ${card.color}`} />
+                <div>
+                  <div className="text-[13px] font-bold text-[#111827]">{card.title}</div>
+                  <div className="mt-0.5 text-[11.5px] text-[#64748b]">{card.desc}</div>
+                </div>
+                <span className="mt-auto flex items-center gap-1 pt-1 text-[12px] font-semibold text-[#1d4ed8]">
+                  <Download className="h-3.5 w-3.5" /> 下载文件
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="studio-panel rounded-xl p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-[13.5px] font-bold text-[#111827]">出厂 DFM 放行检查</span>
+              <span className="text-[12px] text-[#64748b] font-mono-num">
+                {busbarConfig.material} {busbarConfig.thicknessMm.toFixed(1)}mm
+              </span>
+            </div>
+            <div className="divide-y divide-[#eef2f6]">
+              {dfmChecks.map((item) => (
+                <div key={item.id} className="flex items-start gap-2.5 py-2.5 text-[12.5px]">
+                  {item.status === 'fail' ? (
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#dc2626]" />
+                  ) : item.status === 'warn' ? (
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#d97706]" />
+                  ) : (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-[#111827]">{item.title}</div>
+                    <div className="mt-0.5 text-[11.5px] leading-relaxed text-[#64748b]">{item.detail}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="studio-panel rounded-xl p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-[13.5px] font-bold text-[#111827]">钣金 6 面开孔清单 ({cutouts.length})</span>
+              <span className="text-[12px] text-[#64748b] font-mono-num">
+                {Math.round(enclosure.innerW)}×{Math.round(enclosure.innerD)}×{Math.round(enclosure.innerH)} mm
+              </span>
+            </div>
+            {cutouts.length === 0 ? (
+              <p className="rounded-lg bg-[#f7f9fb] px-4 py-8 text-center text-[12.5px] text-[#64748b]">
+                当前无额外自定义开孔。可在「设计 → 属性 → 电池箱 → 6 面开孔」中添加。
+              </p>
+            ) : (
+              <table className="w-full text-left text-[12.5px]">
+                <thead>
+                  <tr className="border-b border-[#e2e8f0] text-[11.5px] font-semibold text-[#475569]">
+                    <th className="py-2">标签</th>
+                    <th className="py-2">箱面</th>
+                    <th className="py-2">形状</th>
+                    <th className="py-2 text-right">尺寸 (mm)</th>
+                    <th className="py-2 text-right">状态</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#eef2f6]">
+                  {cutouts.map((c) => (
+                    <tr key={c.id}>
+                      <td className="py-2.5 font-semibold text-[#111827]">{c.label || c.id}</td>
+                      <td className="py-2.5 text-[#475569]">{c.face}</td>
+                      <td className="py-2.5 text-[#475569]">{c.shape}</td>
+                      <td className="py-2.5 text-right font-mono-num">
+                        {Math.round(c.widthMm)}×{Math.round(c.heightMm)}
+                      </td>
+                      <td className="py-2.5 text-right">
+                        <span className={c.conflict ? 'font-semibold text-[#dc2626]' : 'font-medium text-[#059669]'}>
+                          {c.conflict ? '干涉' : '正常'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
