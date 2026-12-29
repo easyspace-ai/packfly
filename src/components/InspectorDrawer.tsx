@@ -63,6 +63,7 @@ interface InspectorDrawerProps {
   onChangeSelectedSeries: (g: number) => void;
   onFlipSelected: () => void;
   onQuickCloneSelected: (dir: 'right' | 'front') => void;
+  onBatchCloneSelected?: (axis: 'column' | 'row') => void;
   onDeleteSelected: () => void;
   busbarConfig: BusbarConfig;
   onChangeBusbarConfig: (cfg: BusbarConfig) => void;
@@ -740,6 +741,33 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                     <span>向前复制</span>
                   </button>
                 </div>
+
+                {props.onBatchCloneSelected && (
+                  <div className="space-y-1.5 border-t border-[#e2e8f0] pt-2.5">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-[#475569]">
+                      <span>整体批量复制</span>
+                      <span className="font-normal text-[#64748b]">或 3D 按住 Shift 拖</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => props.onBatchCloneSelected?.('column')}
+                        className="flex items-center justify-center gap-1 rounded-md border border-[#bfdbfe] bg-[#eef4ff] py-1.5 text-[12px] font-semibold text-[#1d4ed8] transition-colors hover:bg-[#1d4ed8] hover:text-white"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>复制整列 (+S)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => props.onBatchCloneSelected?.('row')}
+                        className="flex items-center justify-center gap-1 rounded-md border border-[#bfdbfe] bg-[#eef4ff] py-1.5 text-[12px] font-semibold text-[#1d4ed8] transition-colors hover:bg-[#1d4ed8] hover:text-white"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>复制整行 (+P)</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="border-b border-[#e6ecf2] pb-4 text-xs leading-relaxed text-[#475569]">

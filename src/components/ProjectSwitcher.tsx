@@ -1,0 +1,213 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Copy, FolderOpen, Pencil, Plus, Trash2 } from 'lucide-react';
+import { SavedPackProject } from './StudioPanels';
+
+interface ProjectSwitcherProps {
+  activeProjectId: string;
+  projectName: string;
+  activeSummary: string;
+  activeParallelLabel: string;
+  projects: SavedPackProject[];
+  onRenameActive: (nextName: string) => void;
+  onSwitchProject: (id: string) => void;
+  onDuplicateProject: (id: string) => void;
+  onDeleteProject: (id: string) => void;
+  onOpenNewProject: () => void;
+}
+
+function formatRelativeTime(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 45) return '刚刚';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} 小时前`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay} 天前`;
+}
+
+export function ProjectSwitcher({
+  activeProjectId,
+  projectName,
+  activeSummary,
+  activeParallelLabel,
+  projects,
+  onRenameActive,
+  onSwitchProject,
+  onDuplicateProject,
+  onDeleteProject,
+  onOpenNewProject,
+}: ProjectSwitcherProps) {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setEditing(false);
+      return;
+    }
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (editing) inputRef.current?.select();
+  }, [editing]);
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title="切换或管理多个设计方案"
+        className={`flex max-w-[230px] items-center gap-2 rounded-lg border px-2.5 py-1 text-[12.5px] transition-colors ${
+          open
+            ? 'border-[#93c5fd] bg-[#eef4ff] text-[#1d4ed8]'
+            : 'border-[#d1dae5] bg-[#f8fafc] text-[#111827] hover:border-[#93c5fd] hover:bg-white'
+        }`}
+      >
+        <span className="truncate font-semibold">{projectName || '未命名方案'}</span>
+        <span className="hidden shrink-0 rounded bg-white/90 px-1.5 py-0.5 font-mono-num text-[10.5px] font-semibold text-[#1d4ed8] ring-1 ring-[#dbe7ff] sm:inline">
+          {activeParallelLabel}
+        </span>
+        {projects.length > 1 && (
+          <span className="shrink-0 rounded-full bg-[#e2e8f0] px-1.5 py-0.2 font-mono-num text-[10.5px] font-semibold text-[#475569]">
+            {projects.length}
+          </span>
+        )}
+        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-[#64748b] transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 top-10 z-50 w-[310px] overflow-hidden rounded-xl border border-[#d8e0e8] bg-white shadow-[0_14px_38px_rgba(15,23,42,0.16)]">
+          {/* Active project rename bar */}
+          <div className="border-b border-[#e5ebf2] bg-[#f7f9fb] px-3 py-2.5">
+            <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[#64748b]">
+              <span className="flex items-center gap-1">
+                <FolderOpen className="h-3.5 w-3.5" />
+                当前方案（自动保存）
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditing((v) => !v)}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#1d4ed8] hover:bg-[#eef4ff]"
+              >
+                <Pencil className="h-3 w-3" />
+                <span>{editing ? '完成' : '重命名'}</span>
+              </button>
+            </div>
+            {editing ? (
+              <input
+                ref={inputRef}
+                type="text"
+                value={projectName}
+                onChange={(e) => onRenameActive(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') setEditing(false);
+                }}
+                className="w-full rounded-md border border-[#93c5fd] bg-white px-2.5 py-1 text-[12.5px] font-semibold text-[#111827] focus:outline-none"
+              />
+            ) : (
+              <div className="truncate text-[12.5px] font-semibold text-[#111827]">{projectName}</div>
+            )}
+            <div className="mt-0.5 truncate font-mono-num text-[11px] text-[#64748b]">{activeSummary}</div>
+          </div>
+
+          {/* All projects list */}
+          <div className="cad-scroll max-h-[260px] overflow-y-auto p-1.5">
+            {projects.length === 0 ? (
+              <div className="px-3 py-4 text-center text-[12px] text-[#64748b]">暂无其他方案</div>
+            ) : (
+              <div className="space-y-0.5">
+                {projects.map((p) => {
+                  const active = p.id === activeProjectId;
+                  return (
+                    <div
+                      key={p.id}
+                      onClick={() => {
+                        if (!active) onSwitchProject(p.id);
+                        setOpen(false);
+                      }}
+                      className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 transition-colors ${
+                        active ? 'bg-[#eef4ff]' : 'hover:bg-[#f4f7fb]'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-start gap-2">
+                        <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+                          {active && <Check className="h-3.5 w-3.5 text-[#1d4ed8]" />}
+                        </span>
+                        <div className="min-w-0">
+                          <div className={`truncate text-[12.5px] font-semibold ${active ? 'text-[#1d4ed8]' : 'text-[#111827]'}`}>
+                            {p.name}
+                          </div>
+                          <div className="truncate font-mono-num text-[11px] text-[#64748b]">
+                            {p.summary} · {formatRelativeTime(p.updatedAt)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-80 group-hover:opacity-100">
+                        <button
+                          type="button"
+                          title="创建副本"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDuplicateProject(p.id);
+                          }}
+                          className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-white hover:text-[#1d4ed8]"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                        {projects.length > 1 && (
+                          <button
+                            type="button"
+                            title="删除方案"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteProject(p.id);
+                            }}
+                            className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#fef2f2] hover:text-[#dc2626]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Footer: New project action */}
+          <div className="border-t border-[#e5ebf2] bg-[#f7f9fb] p-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenNewProject();
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#1d4ed8] py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1e40af]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>新建设计方案</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

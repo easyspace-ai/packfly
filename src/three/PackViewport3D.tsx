@@ -29,6 +29,7 @@ import {
 import {
   checkCandidatePlacement,
   computeBusbarSegments,
+  getPitch,
   getSeriesColor,
   round2,
   snapToGrid,
@@ -87,12 +88,16 @@ export interface PackViewportProps {
   visibility: VisibilityConfig;
   interactionMode: InteractionMode;
   explodeAmount: number; // 0..1
+  autoRotate?: boolean;
+  autoRotateSpeed?: number;
   selectedCellId: string | null;
   clearance: ClearanceReport;
   cameraRequest: { preset: CameraViewPreset['id']; nonce: number } | null;
+  onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
   onSelectCell: (id: string | null) => void;
   onMoveCell: (id: string, x: number, z: number) => void;
   onCopyCell: (sourceId: string, x: number, z: number) => void;
+  onBatchCopyCells?: (newCells: CellInstance[], feedbackLabel: string) => void;
   onFlipCell: (id: string) => void;
   onWireCellClick?: (id: string) => void;
   onSelectComponent: (id: string | null) => void;
@@ -191,6 +196,7 @@ export function PackViewport3D(props: PackViewportProps) {
       antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
       alpha: false,
+      preserveDrawingBuffer: true,
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -208,6 +214,7 @@ export function PackViewport3D(props: PackViewportProps) {
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
+    propsRef.current.onCanvasReady?.(renderer.domElement);
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -490,6 +497,10 @@ export function PackViewport3D(props: PackViewportProps) {
     ghostGroup.add(ghostCyl, ghostRing);
     scene.add(ghostGroup);
 
+    const batchGhostGroup = new THREE.Group();
+    batchGhostGroup.visible = false;
+    scene.add(batchGhostGroup);
+
     const guideGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0, 0),
       new THREE.Vector3(0, 0, 0),
@@ -552,6 +563,17 @@ export function PackViewport3D(props: PackViewportProps) {
           valid: boolean;
           pointerId: number;
           startedAt: number;
+        }
+      | {
+          kind: 'cell_batch_copy';
+          sourceId: string;
+          sourceX: number;
+          sourceZ: number;
+          layerIndex: number;
+          candidates: CellInstance[];
+          label: string;
+          valid: boolean;
+          pointerId: number;
         }
       | {
           kind: 'resize';
@@ -813,6 +835,14 @@ export function PackViewport3D(props: PackViewportProps) {
           needsMoreFrames = true;
         } else {
           flowLayer.visible = false;
+        }
+
+        if (propsRef.current.autoRotate && !activeDrag) {
+          controls.autoRotate = true;
+          controls.autoRotateSpeed = propsRef.current.autoRotateSpeed ?? 2.2;
+          needsMoreFrames = true;
+        } else {
+          controls.autoRotate = false;
         }
 
         controls.update();
@@ -1801,7 +1831,7 @@ export function PackViewport3D(props: PackViewportProps) {
         return;
       }
       if (hoveredCellId) {
-        if (mode === 'copy') renderer.domElement.style.cursor = 'copy';
+        if (mode === 'copy' || mode === 'batchCopy') renderer.domElement.style.cursor = 'copy';
         else if (mode === 'move') renderer.domElement.style.cursor = 'grab';
         else if (mode === 'polarity') renderer.domElement.style.cursor = 'pointer';
         else renderer.domElement.style.cursor = 'pointer';
@@ -1876,6 +1906,42 @@ export function PackViewport3D(props: PackViewportProps) {
       } else {
         guideLine.visible = false;
       }
+    }
+
+    function clearBatchGhosts() {
+      while (batchGhostGroup.children.length > 0) {
+        const child = batchGhostGroup.children.pop() as THREE.Mesh;
+        if (child.geometry) child.geometry.dispose();
+      }
+      batchGhostGroup.visible = false;
+    }
+
+    function updateBatchGhosts(candidates: CellInstance[], valid: boolean, layerIndex: number) {
+      clearBatchGhosts();
+      if (candidates.length === 0) return;
+      const { spec, enclosure } = propsRef.current;
+      const r = (spec.diameterMm / 2) * MM;
+      const h = spec.heightMm * MM;
+      const baseFloorY = (enclosure.wallT + 4) * MM + 0.018 + layerIndex * getLayerStepMm(spec) * MM;
+      const mat = valid ? sharedMats.ghostValidMat : sharedMats.ghostInvalidMat;
+      const isCyl = spec.form === 'cylindrical';
+      const w = (spec.widthMm ?? spec.diameterMm) * MM;
+      const d = (spec.depthMm ?? spec.diameterMm) * MM;
+
+      const geo = isCyl
+        ? new THREE.CylinderGeometry(r, r, h, 20)
+        : new THREE.BoxGeometry(w, h, d);
+
+      // Limit visual mesh count for huge drags while keeping all candidates in commit
+      const visibleList = candidates.slice(0, 120);
+      for (let i = 0; i < visibleList.length; i++) {
+        const c = visibleList[i];
+        const m = new THREE.Mesh(geo.clone(), mat);
+        m.position.set(c.x * MM, baseFloorY + h / 2, c.z * MM);
+        batchGhostGroup.add(m);
+      }
+      geo.dispose();
+      batchGhostGroup.visible = true;
     }
 
     // Pointer Events for Cell Drag / Drag-Copy / Flip Polarity / Box Resize Handles
@@ -1982,8 +2048,32 @@ export function PackViewport3D(props: PackViewportProps) {
           return;
         }
 
-        const wantCopy = p.interactionMode === 'copy' || (p.interactionMode === 'move' && e.altKey);
+        const wantBatchCopy =
+          p.interactionMode === 'batchCopy' || (p.interactionMode === 'copy' && e.shiftKey);
+        const wantCopy = !wantBatchCopy && (p.interactionMode === 'copy' || (p.interactionMode === 'move' && e.altKey));
         const wantMove = p.interactionMode === 'move' && !e.altKey;
+
+        if (wantBatchCopy) {
+          const baseFloorY = (p.enclosure.wallT + 4) * MM + p.spec.heightMm * 0.5 * MM;
+          _dragPlane.set(new THREE.Vector3(0, 1, 0), -baseFloorY);
+          activeDrag = {
+            kind: 'cell_batch_copy',
+            sourceId: cellId,
+            sourceX: cell.x,
+            sourceZ: cell.z,
+            layerIndex: cell.layerIndex ?? 0,
+            candidates: [],
+            label: '',
+            valid: false,
+            pointerId: e.pointerId,
+          };
+          controls.enabled = false;
+          renderer.domElement.setPointerCapture(e.pointerId);
+          updateCursor();
+          p.onDragFeedback('整体复制：横向拖出整列(+S) / 纵向拖出整行(+P)', 'ok');
+          requestRender();
+          return;
+        }
 
         if (wantCopy || wantMove) {
           const baseFloorY = (p.enclosure.wallT + 4) * MM + p.spec.heightMm * 0.5 * MM;
@@ -2004,7 +2094,7 @@ export function PackViewport3D(props: PackViewportProps) {
           updateGhost(cell.x, cell.z, !wantCopy, { x: cell.x, z: cell.z });
           updateCursor();
           p.onDragFeedback(
-            wantCopy ? '复制拖拽：拖至空位释放生成新电芯' : '移动拖拽：自动吸附阵列网格',
+            wantCopy ? '复制拖拽：拖至空位释放生成新电芯（按住 Shift 整体复制）' : '移动拖拽：自动吸附阵列网格',
             'ok',
           );
           requestRender();
@@ -2075,6 +2165,93 @@ export function PackViewport3D(props: PackViewportProps) {
                 : `箱体内高 H = ${next.innerH} mm`,
             'ok',
           );
+          return;
+        }
+
+        // Batch row/column copy drag
+        if (activeDrag.kind === 'cell_batch_copy') {
+          if (_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
+            const rawX = _hitPoint.x / MM;
+            const rawZ = _hitPoint.z / MM;
+            const dx = rawX - activeDrag.sourceX;
+            const dz = rawZ - activeDrag.sourceZ;
+            const { pitchX, pitchZ } = getPitch(p.spec, p.gapMm, p.gridPattern);
+            const horiz = Math.abs(dx) >= Math.abs(dz);
+            const stepCount = Math.min(
+              10,
+              Math.round(Math.abs(horiz ? dx : dz) / Math.max(1, horiz ? pitchX : pitchZ)),
+            );
+
+            if (stepCount <= 0) {
+              activeDrag.candidates = [];
+              activeDrag.valid = false;
+              clearBatchGhosts();
+              p.onDragFeedback('继续横向拖出整列(+S) 或纵向拖出整行(+P)', 'ok');
+              requestRender();
+              return;
+            }
+
+            const sign = (horiz ? dx : dz) >= 0 ? 1 : -1;
+            const layerIdx = activeDrag.layerIndex;
+            const srcX = activeDrag.sourceX;
+            const srcZ = activeDrag.sourceZ;
+            const tol = (horiz ? pitchX : pitchZ) * 0.35;
+            const templateCells = p.cells.filter((c) => {
+              if ((c.layerIndex ?? 0) !== layerIdx) return false;
+              return horiz
+                ? Math.abs(c.x - srcX) <= tol
+                : Math.abs(c.z - srcZ) <= tol;
+            });
+
+            const maxS = p.cells.reduce((m, c) => Math.max(m, c.seriesGroup), 1);
+            const stamp = Date.now();
+            const candidates: CellInstance[] = [];
+            let hasCollision = false;
+            let hasOut = false;
+
+            for (let step = 1; step <= stepCount; step++) {
+              templateCells.forEach((src, i) => {
+                const nx = round2(horiz ? src.x + sign * step * pitchX : src.x);
+                const nz = round2(horiz ? src.z : src.z + sign * step * pitchZ);
+                const check = checkCandidatePlacement(nx, nz, p.cells, p.spec, p.enclosure);
+                if (check.collidesCell) hasCollision = true;
+                if (check.outOfBounds) hasOut = true;
+                candidates.push({
+                  id: `bcell_${stamp}_${step}_${i}`,
+                  x: nx,
+                  z: nz,
+                  layerIndex: layerIdx,
+                  seriesGroup: horiz ? maxS + step : src.seriesGroup,
+                  polarity: horiz
+                    ? step % 2 === 1
+                      ? src.polarity === 'pos_up'
+                        ? 'neg_up'
+                        : 'pos_up'
+                      : src.polarity
+                    : src.polarity,
+                });
+              });
+            }
+
+            const valid = candidates.length > 0 && !hasCollision;
+            const axisText = horiz ? '横向整体复制' : '纵向整体复制';
+            const unitText = horiz ? '列' : '行';
+            const electricalText = horiz ? `+${stepCount}S` : `+${stepCount}P`;
+            const label = `${axisText}：+${stepCount} ${unitText}（共 ${candidates.length} 支 · ${electricalText}）`;
+            activeDrag.candidates = candidates;
+            activeDrag.valid = valid;
+            activeDrag.label = label;
+
+            updateBatchGhosts(candidates, valid && !hasOut, layerIdx);
+            if (hasCollision) {
+              p.onDragFeedback(`${label} · 目标位置存在干涉，请拖向空旷侧`, 'warn');
+            } else if (hasOut) {
+              p.onDragFeedback(`${label} · 超出箱体，释放后可点「自动贴合」`, 'warn');
+            } else {
+              p.onDragFeedback(label, 'ok');
+            }
+            requestRender();
+          }
           return;
         }
 
@@ -2177,6 +2354,7 @@ export function PackViewport3D(props: PackViewportProps) {
         renderer.domElement.releasePointerCapture(e.pointerId);
       }
       ghostGroup.visible = false;
+      clearBatchGhosts();
       guideLine.visible = false;
       propsRef.current.onDragFeedback(null);
       updateCursor();
@@ -2196,6 +2374,10 @@ export function PackViewport3D(props: PackViewportProps) {
           Math.abs(dInfo.targetX - dInfo.sourceX) > 0.2 || Math.abs(dInfo.targetZ - dInfo.sourceZ) > 0.2;
         if (moved && dInfo.valid) {
           propsRef.current.onCopyCell(dInfo.sourceId, dInfo.targetX, dInfo.targetZ);
+        }
+      } else if (dInfo.kind === 'cell_batch_copy') {
+        if (dInfo.valid && dInfo.candidates.length > 0) {
+          propsRef.current.onBatchCopyCells?.(dInfo.candidates, dInfo.label);
         }
       }
       requestRender();
@@ -2256,6 +2438,7 @@ export function PackViewport3D(props: PackViewportProps) {
       contactMat.dispose();
       ghostCyl.geometry.dispose();
       ghostRing.geometry.dispose();
+      clearBatchGhosts();
       guideGeo.dispose();
       guideMat.dispose();
       Object.values(sharedMats).forEach((m) => m.dispose());
@@ -2263,6 +2446,7 @@ export function PackViewport3D(props: PackViewportProps) {
       textures.dispose();
       envRT.dispose();
       renderer.dispose();
+      propsRef.current.onCanvasReady?.(null);
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
@@ -2335,6 +2519,10 @@ export function PackViewport3D(props: PackViewportProps) {
   }, [props.explodeAmount]);
 
   useEffect(() => {
+    if (props.autoRotate) requestRenderRef.current();
+  }, [props.autoRotate, props.autoRotateSpeed]);
+
+  useEffect(() => {
     updateCursorRef.current();
   }, [props.interactionMode]);
 
@@ -2360,13 +2548,13 @@ export function PackViewport3D(props: PackViewportProps) {
       {/* Dedicated empty canvas mount — isolated from React DOM overlays */}
       <div ref={mountRef} className="h-full w-full" />
 
-      {/* Camera-synced X/Y/Z orientation gizmo (bottom-left) */}
+      {/* Camera-synced X/Y/Z orientation gizmo (anchored inside 3D viewport bottom-left) */}
       <canvas
         ref={axisCanvasRef}
-        width={120}
-        height={120}
+        width={128}
+        height={128}
         aria-hidden="true"
-        className="pointer-events-none fixed bottom-16 left-4 z-10 h-[68px] w-[68px] opacity-90"
+        className="pointer-events-none absolute bottom-3.5 left-3.5 z-10 h-[66px] w-[66px] opacity-95"
       />
 
       {/* Clean projected CAD dimension & terminal labels positioned outside the cell cluster */}

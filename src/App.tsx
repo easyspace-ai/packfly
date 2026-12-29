@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   Box,
   Cable,
+  Camera,
   CheckCircle2,
   ClipboardCheck,
   Copy,
+  CopyPlus,
   Eye,
   FolderOpen,
   LayoutGrid,
@@ -13,16 +15,32 @@ import {
   Maximize2,
   Move,
   MousePointer2,
+  Pause,
+  Play,
   Plus,
   Redo2,
   RefreshCw,
+  RotateCcw,
   Save,
   SlidersHorizontal,
+  Square,
   Undo2,
-  X,
+  Video,
 } from 'lucide-react';
 import { BomAuditModal } from './components/BomAuditModal';
+import {
+  DOCK_STORAGE_KEY,
+  DockLayoutV2,
+  DockPanelId,
+  DockWorkspace,
+  createBottomDockLayout,
+  createDefaultDockLayout,
+  createFocusDockLayout,
+  loadDockLayout,
+} from './components/DockWorkspace';
 import { InspectorDrawer, InspectorTabId } from './components/InspectorDrawer';
+import { NewProjectModal, NewProjectPayload } from './components/NewProjectModal';
+import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { IntakeDesk, QuoteDesk, WorkshopDesk } from './components/StudioDesks';
 import {
   HealthDockPanel,
@@ -88,43 +106,7 @@ import {
 type DeskId = 'design' | 'intake' | 'quote' | 'demo' | 'workshop';
 
 const PROJECTS_KEY = 'openpack_studio_projects_v1';
-const LAYOUT_KEY = 'openpack_studio_layout_v1';
-
-interface DockLayoutState {
-  leftWidth: number;
-  rightWidth: number;
-  showLayers: boolean;
-  showProjects: boolean;
-  showProperties: boolean;
-  showHealth: boolean;
-}
-
-const DEFAULT_LAYOUT: DockLayoutState = {
-  leftWidth: 238,
-  rightWidth: 316,
-  showLayers: true,
-  showProjects: true,
-  showProperties: true,
-  showHealth: true,
-};
-
-function loadLayout(): DockLayoutState {
-  try {
-    const raw = localStorage.getItem(LAYOUT_KEY);
-    if (!raw) return DEFAULT_LAYOUT;
-    const parsed = JSON.parse(raw) as Partial<DockLayoutState>;
-    return {
-      leftWidth: Math.max(190, Math.min(340, parsed.leftWidth ?? DEFAULT_LAYOUT.leftWidth)),
-      rightWidth: Math.max(260, Math.min(440, parsed.rightWidth ?? DEFAULT_LAYOUT.rightWidth)),
-      showLayers: parsed.showLayers ?? true,
-      showProjects: parsed.showProjects ?? true,
-      showProperties: parsed.showProperties ?? true,
-      showHealth: parsed.showHealth ?? true,
-    };
-  } catch {
-    return DEFAULT_LAYOUT;
-  }
-}
+const ACTIVE_PROJECT_KEY = 'openpack_studio_active_project_v1';
 
 function loadSavedProjects(): SavedPackProject[] {
   try {
@@ -153,25 +135,62 @@ const DESK_TABS: Array<{ id: DeskId; label: string }> = [
 const RAIL_TOOLS: Array<{ id: InteractionMode; label: string; key: string; icon: typeof MousePointer2 }> = [
   { id: 'orbit', label: '视角旋转', key: '1', icon: MousePointer2 },
   { id: 'move', label: '拖动电芯', key: '2', icon: Move },
-  { id: 'copy', label: '拖拽复制', key: '3', icon: Copy },
+  { id: 'copy', label: '单个复制', key: '3', icon: Copy },
+  { id: 'batchCopy', label: '整体复制(横/纵)', key: '6', icon: CopyPlus },
   { id: 'polarity', label: '翻转极性', key: '4', icon: RefreshCw },
   { id: 'component', label: '面板组件', key: '5', icon: Box },
   { id: 'wiring', label: '手工走线', key: 'W', icon: Cable },
 ];
 
 export default function App() {
-  const initialSnapshot = useMemo(() => loadSnapshotFromStorage() ?? createDefaultSnapshot(), []);
+  const initialBootstrap = useMemo(() => {
+    const storedList = loadSavedProjects();
+    let storedActiveId = '';
+    try {
+      storedActiveId = localStorage.getItem(ACTIVE_PROJECT_KEY) ?? '';
+    } catch {
+      // ignore
+    }
+    const matched = storedList.find((p) => p.id === storedActiveId) ?? storedList[0] ?? null;
+    if (matched) {
+      return {
+        snapshot: matched.snapshot,
+        name: matched.name,
+        activeId: matched.id,
+        projects: storedList,
+      };
+    }
+    const fallbackSnap = loadSnapshotFromStorage() ?? createDefaultSnapshot();
+    const defaultId = 'proj_default';
+    const defaultSpec = CELL_SPECS[fallbackSnap.cellModelId];
+    const defaultStats = computePackStats(fallbackSnap.cells, defaultSpec, fallbackSnap.enclosure, 1.5);
+    const seedEntry: SavedPackProject = {
+      id: defaultId,
+      name: '演示动力包',
+      updatedAt: Date.now(),
+      snapshot: fallbackSnap,
+      summary: `${defaultStats.seriesCount}S${Math.round(defaultStats.avgParallel)}P · ${defaultStats.cellCount}支 · ${defaultStats.energyKwh}kWh`,
+    };
+    return {
+      snapshot: fallbackSnap,
+      name: seedEntry.name,
+      activeId: defaultId,
+      projects: [seedEntry],
+    };
+  }, []);
 
-  const [snapshot, setSnapshot] = useState<PackSnapshot>(initialSnapshot);
+  const [snapshot, setSnapshot] = useState<PackSnapshot>(initialBootstrap.snapshot);
   const [past, setPast] = useState<PackSnapshot[]>([]);
   const [future, setFuture] = useState<PackSnapshot[]>([]);
 
   const [activeDesk, setActiveDesk] = useState<DeskId>('design');
-  const [projectName, setProjectName] = useState('演示动力包');
-  const [savedProjects, setSavedProjects] = useState<SavedPackProject[]>(() => loadSavedProjects());
+  const [activeProjectId, setActiveProjectId] = useState<string>(initialBootstrap.activeId);
+  const [projectName, setProjectName] = useState<string>(initialBootstrap.name);
+  const [savedProjects, setSavedProjects] = useState<SavedPackProject[]>(initialBootstrap.projects);
   const [savedAt, setSavedAt] = useState(() => formatTimeNow());
-  const [layout, setLayout] = useState<DockLayoutState>(() => loadLayout());
+  const [dockLayout, setDockLayout] = useState<DockLayoutV2>(() => loadDockLayout());
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [cellsLocked, setCellsLocked] = useState(false);
 
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('copy');
@@ -210,9 +229,20 @@ export default function App() {
   const [dragFeedback, setDragFeedback] = useState<{ text: string; status: 'ok' | 'warn' } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Demo presentation animation & video recording state
+  const [demoScript, setDemoScript] = useState<'story' | 'orbit' | 'explode'>('story');
+  const [demoPlaying, setDemoPlaying] = useState(false);
+  const [demoProgress, setDemoProgress] = useState(0); // 0..1
+  const [demoSpeed, setDemoSpeed] = useState(1);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordElapsedSec, setRecordElapsedSec] = useState(0);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const resizeStartSnapshotRef = useRef<PackSnapshot | null>(null);
-  const splitDragRef = useRef<{ side: 'left' | 'right'; startX: number; startW: number } | null>(null);
 
   const spec = CELL_SPECS[snapshot.cellModelId];
   const layers = snapshot.layers ?? 1;
@@ -320,49 +350,31 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+      localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(dockLayout));
     } catch {
       // ignore storage quota
     }
-  }, [layout]);
+  }, [dockLayout]);
 
-  // Dock column splitter drag handlers
-  useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      const drag = splitDragRef.current;
-      if (!drag) return;
-      const dx = e.clientX - drag.startX;
-      if (drag.side === 'left') {
-        const nextW = Math.max(190, Math.min(340, drag.startW + dx));
-        setLayout((prev) => ({ ...prev, leftWidth: nextW }));
-      } else {
-        const nextW = Math.max(260, Math.min(440, drag.startW - dx));
-        setLayout((prev) => ({ ...prev, rightWidth: nextW }));
-      }
-    };
-    const onUp = () => {
-      if (splitDragRef.current) {
-        splitDragRef.current = null;
-        document.body.style.cursor = '';
-      }
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
+  const setPanelVisible = useCallback((id: DockPanelId, visible: boolean) => {
+    setDockLayout((prev) => ({
+      ...prev,
+      panels: {
+        ...prev.panels,
+        [id]: { ...prev.panels[id], visible },
+      },
+    }));
   }, []);
 
-  const startSplitDrag = (side: 'left' | 'right', e: React.PointerEvent) => {
-    e.preventDefault();
-    splitDragRef.current = {
-      side,
-      startX: e.clientX,
-      startW: side === 'left' ? layout.leftWidth : layout.rightWidth,
-    };
-    document.body.style.cursor = 'col-resize';
-  };
+  const togglePanelVisible = useCallback((id: DockPanelId) => {
+    setDockLayout((prev) => ({
+      ...prev,
+      panels: {
+        ...prev.panels,
+        [id]: { ...prev.panels[id], visible: !prev.panels[id].visible },
+      },
+    }));
+  }, []);
 
   const commitSnapshot = useCallback((next: PackSnapshot, recordUndo = true) => {
     setSnapshot((prev) => {
@@ -774,6 +786,65 @@ export default function App() {
     [lockGuard, selectedCell, spec, snapshot, handleCopyCell],
   );
 
+  const handleBatchCopyCells = useCallback(
+    (newCells: CellInstance[], feedbackLabel: string) => {
+      if (lockGuard() || newCells.length === 0) return;
+      const nextCells = [...snapshot.cells, ...newCells];
+      const nextEnc = enclosureAutoFit
+        ? computeAutoFitEnclosure(nextCells, spec, 30, 32, snapshot.enclosure.wallT)
+        : snapshot.enclosure;
+      commitSnapshot({ ...snapshot, cells: nextCells, enclosure: nextEnc });
+      showToast(feedbackLabel);
+    },
+    [lockGuard, snapshot, enclosureAutoFit, spec, commitSnapshot, showToast],
+  );
+
+  const handleBatchCloneSelected = useCallback(
+    (axis: 'column' | 'row') => {
+      if (lockGuard() || !selectedCell) return;
+      const horiz = axis === 'column';
+      const { pitchX, pitchZ } = getPitch(spec, snapshot.gapMm, snapshot.gridPattern);
+      const layerIdx = selectedCell.layerIndex ?? 0;
+      const tol = (horiz ? pitchX : pitchZ) * 0.35;
+      const templateCells = snapshot.cells.filter((c) => {
+        if ((c.layerIndex ?? 0) !== layerIdx) return false;
+        return horiz
+          ? Math.abs(c.x - selectedCell.x) <= tol
+          : Math.abs(c.z - selectedCell.z) <= tol;
+      });
+      if (templateCells.length === 0) return;
+
+      let chosenStep = 1;
+      for (let step = 1; step <= 16; step++) {
+        const collides = templateCells.some((src) => {
+          const nx = round2(horiz ? src.x + step * pitchX : src.x);
+          const nz = round2(horiz ? src.z : src.z + step * pitchZ);
+          return checkCandidatePlacement(nx, nz, snapshot.cells, spec, snapshot.enclosure).collidesCell;
+        });
+        if (!collides) {
+          chosenStep = step;
+          break;
+        }
+      }
+
+      const maxS = snapshot.cells.reduce((m, c) => Math.max(m, c.seriesGroup), 1);
+      const stamp = Date.now();
+      const added: CellInstance[] = templateCells.map((src, i) => ({
+        id: `bcell_${stamp}_${i}`,
+        x: round2(horiz ? src.x + chosenStep * pitchX : src.x),
+        z: round2(horiz ? src.z : src.z + chosenStep * pitchZ),
+        layerIndex: layerIdx,
+        seriesGroup: horiz ? maxS + 1 : src.seriesGroup,
+        polarity: horiz ? (src.polarity === 'pos_up' ? 'neg_up' : 'pos_up') : src.polarity,
+      }));
+      handleBatchCopyCells(
+        added,
+        horiz ? `已整体复制 1 列（+${added.length} 支 · +1S）` : `已整体复制 1 行（+${added.length} 支 · +1P）`,
+      );
+    },
+    [lockGuard, selectedCell, spec, snapshot, handleBatchCopyCells],
+  );
+
   const handleToggleVisibility = useCallback((key: keyof VisibilityConfig) => {
     setVisibility((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
@@ -866,21 +937,181 @@ export default function App() {
     showToast(`已保存至本地工程库：${cleanName}`);
   }, [projectName, stats, snapshot, savedProjects, showToast]);
 
+  // Auto-sync current edits into the active project entry inside savedProjects & localStorage
+  useEffect(() => {
+    const cleanName = projectName.trim() || '未命名方案';
+    const summary = `${stats.seriesCount}S${Math.round(stats.avgParallel)}P · ${stats.cellCount}支 · ${stats.energyKwh}kWh`;
+    setSavedProjects((prev) => {
+      const idx = prev.findIndex((p) => p.id === activeProjectId);
+      const updatedEntry: SavedPackProject = {
+        id: activeProjectId,
+        name: cleanName,
+        updatedAt: Date.now(),
+        snapshot,
+        summary,
+      };
+      const nextList =
+        idx >= 0
+          ? prev.map((p, i) => (i === idx ? updatedEntry : p))
+          : [updatedEntry, ...prev].slice(0, 24);
+      try {
+        localStorage.setItem(PROJECTS_KEY, JSON.stringify(nextList));
+        localStorage.setItem(ACTIVE_PROJECT_KEY, activeProjectId);
+      } catch {
+        // ignore storage quota
+      }
+      return nextList;
+    });
+  }, [activeProjectId, projectName, snapshot, stats.seriesCount, stats.avgParallel, stats.cellCount, stats.energyKwh]);
+
+  const handleCreateNewProject = useCallback(
+    (payload: NewProjectPayload) => {
+      const curName = projectName.trim() || '未命名方案';
+      const curSummary = `${stats.seriesCount}S${Math.round(stats.avgParallel)}P · ${stats.cellCount}支 · ${stats.energyKwh}kWh`;
+      const baseList = payload.saveCurrentFirst
+        ? (() => {
+            const exists = savedProjects.some((p) => p.id === activeProjectId);
+            const curEntry: SavedPackProject = {
+              id: activeProjectId,
+              name: curName,
+              updatedAt: Date.now(),
+              snapshot,
+              summary: curSummary,
+            };
+            return exists
+              ? savedProjects.map((p) => (p.id === activeProjectId ? curEntry : p))
+              : [curEntry, ...savedProjects];
+          })()
+        : savedProjects;
+
+      const nextSpec = CELL_SPECS[payload.modelId];
+      const nextGap = payload.gapMm ?? nextSpec.defaultGapMm;
+      const cells = generateMatrixCells(
+        payload.series,
+        payload.parallel,
+        nextSpec,
+        nextGap,
+        'rect',
+        payload.layers,
+      );
+      const enclosure = computeAutoFitEnclosure(cells, nextSpec, 22, 30, snapshot.enclosure.wallT);
+      const nextSnapshot: PackSnapshot = {
+        ...createDefaultSnapshot(),
+        cellModelId: payload.modelId,
+        gridPattern: 'rect',
+        gapMm: nextGap,
+        layers: payload.layers,
+        cells,
+        enclosure,
+        logoText: payload.name,
+        manualLinks: [],
+      };
+      const nextStats = computePackStats(nextSnapshot.cells, nextSpec, nextSnapshot.enclosure, busbarConfig.thicknessMm);
+      const newId = `proj_${Date.now()}`;
+      const newEntry: SavedPackProject = {
+        id: newId,
+        name: payload.name,
+        updatedAt: Date.now() + 1,
+        snapshot: nextSnapshot,
+        summary: `${nextStats.seriesCount}S${Math.round(nextStats.avgParallel)}P · ${nextStats.cellCount}支 · ${nextStats.energyKwh}kWh`,
+      };
+      const nextList = [newEntry, ...baseList].slice(0, 24);
+      setSavedProjects(nextList);
+      try {
+        localStorage.setItem(PROJECTS_KEY, JSON.stringify(nextList));
+        localStorage.setItem(ACTIVE_PROJECT_KEY, newId);
+      } catch {
+        // ignore quota
+      }
+
+      setActiveProjectId(newId);
+      setProjectName(payload.name);
+      setSnapshot(nextSnapshot);
+      setPast([]);
+      setFuture([]);
+      setActiveDesk('design');
+      setExplodeAmount(0);
+      setEnclosureMode('xray');
+      setSectionAxis('z');
+      setSectionPct(48);
+      setWiringSourceId(null);
+      setSelectedCellId(null);
+      setSelectedComponentId(null);
+      setNewProjectOpen(false);
+      setSavedAt(formatTimeNow());
+      requestCamera('iso');
+      showToast(`已新建方案：${payload.name}`);
+    },
+    [savedProjects, activeProjectId, projectName, stats, snapshot, busbarConfig.thicknessMm, requestCamera, showToast],
+  );
+
   const handleLoadProject = useCallback(
     (proj: SavedPackProject) => {
-      commitSnapshot(proj.snapshot);
+      setActiveProjectId(proj.id);
       setProjectName(proj.name);
+      setSnapshot(proj.snapshot);
+      setPast([]);
+      setFuture([]);
       setActiveDesk('design');
       setSelectedCellId(null);
+      setSelectedComponentId(null);
       setWiringSourceId(null);
+      try {
+        localStorage.setItem(ACTIVE_PROJECT_KEY, proj.id);
+      } catch {
+        // ignore
+      }
       requestCamera('iso');
-      showToast(`已载入工程：${proj.name}`);
+      showToast(`已切换至方案：${proj.name}`);
     },
-    [commitSnapshot, requestCamera, showToast],
+    [requestCamera, showToast],
+  );
+
+  const handleSwitchProjectById = useCallback(
+    (id: string) => {
+      const target = savedProjects.find((p) => p.id === id);
+      if (target) handleLoadProject(target);
+    },
+    [savedProjects, handleLoadProject],
+  );
+
+  const handleDuplicateProjectById = useCallback(
+    (id: string) => {
+      const target = savedProjects.find((p) => p.id === id);
+      if (!target) return;
+      const newId = `proj_${Date.now()}`;
+      const copyEntry: SavedPackProject = {
+        ...target,
+        id: newId,
+        name: `${target.name} 副本`,
+        updatedAt: Date.now(),
+        snapshot: JSON.parse(JSON.stringify(target.snapshot)) as PackSnapshot,
+      };
+      const nextList = [copyEntry, ...savedProjects].slice(0, 24);
+      setSavedProjects(nextList);
+      try {
+        localStorage.setItem(PROJECTS_KEY, JSON.stringify(nextList));
+        localStorage.setItem(ACTIVE_PROJECT_KEY, newId);
+      } catch {
+        // ignore
+      }
+      setActiveProjectId(newId);
+      setProjectName(copyEntry.name);
+      setSnapshot(copyEntry.snapshot);
+      setPast([]);
+      setFuture([]);
+      requestCamera('iso');
+      showToast(`已创建副本：${copyEntry.name}`);
+    },
+    [savedProjects, requestCamera, showToast],
   );
 
   const handleDeleteProject = useCallback(
     (id: string) => {
+      if (savedProjects.length <= 1) {
+        showToast('至少保留 1 个设计方案');
+        return;
+      }
       const nextList = savedProjects.filter((p) => p.id !== id);
       setSavedProjects(nextList);
       try {
@@ -888,9 +1119,22 @@ export default function App() {
       } catch {
         // ignore
       }
-      showToast('已删除工程存档');
+      if (id === activeProjectId && nextList.length > 0) {
+        const nextActive = nextList[0];
+        setActiveProjectId(nextActive.id);
+        setProjectName(nextActive.name);
+        setSnapshot(nextActive.snapshot);
+        setPast([]);
+        setFuture([]);
+        try {
+          localStorage.setItem(ACTIVE_PROJECT_KEY, nextActive.id);
+        } catch {
+          // ignore
+        }
+      }
+      showToast('已删除方案');
     },
-    [savedProjects, showToast],
+    [savedProjects, activeProjectId, showToast],
   );
 
   const handleImportJson = useCallback(
@@ -942,7 +1186,7 @@ export default function App() {
   const handleSelectWorkflowStep = useCallback(
     (step: number) => {
       setActiveStep(step);
-      setLayout((l) => ({ ...l, showProperties: true }));
+      setPanelVisible('properties', true);
       if (step === 1) {
         setDrawerTab('layout');
         setExplodeAmount(0);
@@ -983,7 +1227,7 @@ export default function App() {
         setBomModalOpen(true);
       }
     },
-    [showToast],
+    [showToast, setPanelVisible],
   );
 
   const handleDragFeedback = useCallback((text: string | null, status: 'ok' | 'warn' = 'ok') => {
@@ -1021,6 +1265,9 @@ export default function App() {
           break;
         case '5':
           setInteractionMode('component');
+          break;
+        case '6':
+          setInteractionMode('batchCopy');
           break;
         case 'w':
           setInteractionMode('wiring');
@@ -1069,10 +1316,200 @@ export default function App() {
       ? `${stats.seriesCount}S${stats.minParallel}P`
       : `${stats.seriesCount}S·${stats.minParallel}–${stats.maxParallel}P`;
 
-  const hasLeftDock = layout.showLayers || layout.showProjects;
-  const hasRightDock = layout.showProperties || layout.showHealth;
+  const demoDurationSec = demoScript === 'story' ? 12 : demoScript === 'explode' ? 8 : 10;
+
+  const stopRecording = useCallback(() => {
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      rec.stop();
+    }
+    mediaRecorderRef.current = null;
+    setIsRecording(false);
+    setDemoPlaying(false);
+  }, []);
+
+  const applyDemoFrame = useCallback(
+    (progress: number, script: 'story' | 'orbit' | 'explode') => {
+      if (script === 'explode') {
+        setEnclosureMode('xray');
+        const wave = Math.sin(progress * Math.PI);
+        setExplodeAmount(Number(wave.toFixed(3)));
+      } else if (script === 'story') {
+        if (progress < 0.25) {
+          setEnclosureMode('xray');
+          setExplodeAmount(0);
+        } else if (progress < 0.58) {
+          setEnclosureMode('xray');
+          const t = (progress - 0.25) / 0.33;
+          setExplodeAmount(Number(Math.sin(t * Math.PI).toFixed(3)));
+        } else if (progress < 0.82) {
+          setExplodeAmount(0);
+          setEnclosureMode('cutaway');
+          setSectionAxis('z');
+          const t = (progress - 0.58) / 0.24;
+          setSectionPct(Math.round(85 - t * 55));
+        } else {
+          setExplodeAmount(0);
+          setEnclosureMode('solid');
+        }
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!demoPlaying) return;
+    let rafId = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      setDemoProgress((prev) => {
+        const next = prev + (dt * demoSpeed) / demoDurationSec;
+        if (next >= 1) {
+          if (isRecording) {
+            window.setTimeout(() => stopRecording(), 80);
+            applyDemoFrame(1, demoScript);
+            return 1;
+          }
+          applyDemoFrame(0, demoScript);
+          return 0;
+        }
+        applyDemoFrame(next, demoScript);
+        return next;
+      });
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [demoPlaying, demoSpeed, demoDurationSec, demoScript, isRecording, applyDemoFrame, stopRecording]);
+
+  useEffect(() => {
+    if (activeDesk !== 'demo') {
+      if (isRecording) stopRecording();
+      if (demoPlaying) setDemoPlaying(false);
+    }
+  }, [activeDesk, isRecording, demoPlaying, stopRecording]);
+
+  const handleToggleDemoPlay = useCallback(() => {
+    setDemoPlaying((v) => {
+      if (!v && demoProgress >= 0.99) {
+        setDemoProgress(0);
+        applyDemoFrame(0, demoScript);
+      }
+      return !v;
+    });
+  }, [demoProgress, demoScript, applyDemoFrame]);
+
+  const handleResetDemoAnim = useCallback(() => {
+    if (isRecording) stopRecording();
+    setDemoPlaying(false);
+    setDemoProgress(0);
+    setExplodeAmount(0);
+    setEnclosureMode('xray');
+    requestCamera('iso');
+  }, [isRecording, stopRecording, requestCamera]);
+
+  const handleExportSnapshotPng = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      showToast('画布尚未就绪，请稍后重试');
+      return;
+    }
+    try {
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `OpenPack_${projectName}_${parallelLabel}.png`;
+      a.click();
+      showToast('已导出当前 3D 截图 (.png)');
+    } catch {
+      showToast('截图导出失败，请重试');
+    }
+  }, [projectName, parallelLabel, showToast]);
+
+  const handleStartRecordVideo = useCallback(() => {
+    if (isRecording) {
+      stopRecording();
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+      showToast('当前浏览器不支持 WebM 视频录制，请尝试导出 PNG 截图');
+      return;
+    }
+
+    try {
+      const stream = canvas.captureStream(30);
+      const mimeTypes = [
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+      ];
+      const mimeType = mimeTypes.find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_500_000 })
+        : new MediaRecorder(stream);
+
+      recordedChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        if (recordedChunksRef.current.length === 0) {
+          showToast('录制未捕获到画面数据');
+          return;
+        }
+        const blob = new Blob(recordedChunksRef.current, { type: mimeType || 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `OpenPack_演示视频_${parallelLabel}.webm`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showToast(`已导出演示视频：OpenPack_演示视频_${parallelLabel}.webm`);
+      };
+
+      mediaRecorderRef.current = recorder;
+      setDemoProgress(0);
+      applyDemoFrame(0, demoScript);
+      requestCamera('iso');
+      setRecordElapsedSec(0);
+      setIsRecording(true);
+      setDemoPlaying(true);
+      recorder.start(200);
+
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordElapsedSec((s) => s + 1);
+      }, 1000);
+      showToast('开始录制 3D 演示视频，播放完成后自动下载');
+    } catch {
+      setIsRecording(false);
+      showToast('视频录制启动失败，请确认浏览器支持 WebM');
+    }
+  }, [isRecording, stopRecording, applyDemoFrame, demoScript, requestCamera, parallelLabel, showToast]);
+
+  const demoPhaseLabel =
+    demoScript === 'orbit'
+      ? '360° 环绕展示'
+      : demoScript === 'explode'
+        ? '结构爆炸拆解'
+        : demoProgress < 0.25
+          ? '透视亮相'
+          : demoProgress < 0.58
+            ? '爆炸拆解'
+            : demoProgress < 0.82
+              ? '剖切扫描'
+              : '复原定格';
+
   const isDesign = activeDesk === 'design';
   const isDemo = activeDesk === 'demo';
+  const defaultNewProjectName = `未命名方案 ${savedProjects.length + 1}`;
 
   const renderViewportCard = () => (
     <section className="studio-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl">
@@ -1246,12 +1683,18 @@ export default function App() {
           visibility={visibility}
           interactionMode={interactionMode}
           explodeAmount={explodeAmount}
+          autoRotate={isDemo && demoPlaying}
+          autoRotateSpeed={demoScript === 'orbit' ? 3.2 * demoSpeed : 2.0 * demoSpeed}
           selectedCellId={selectedCellId}
           clearance={clearance}
           cameraRequest={cameraRequest}
+          onCanvasReady={(c) => {
+            canvasRef.current = c;
+          }}
           onSelectCell={setSelectedCellId}
           onMoveCell={handleMoveCell}
           onCopyCell={handleCopyCell}
+          onBatchCopyCells={handleBatchCopyCells}
           onFlipCell={handleFlipCell}
           onWireCellClick={handleWireCellClick}
           onSelectComponent={setSelectedComponentId}
@@ -1307,80 +1750,215 @@ export default function App() {
           </div>
         )}
 
-        {/* Compact Bottom Spec HUD inside viewport */}
-        <div className="absolute bottom-3.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-[#d8e0e8] bg-white px-3.5 py-2 text-[12px] text-[#334155] shadow-[0_2px_10px_rgba(15,23,42,0.08)] whitespace-nowrap">
-          <span className="font-mono-num font-semibold text-[#111827]">
-            {Math.round(snapshot.enclosure.innerW)}×{Math.round(snapshot.enclosure.innerD)}×{Math.round(snapshot.enclosure.innerH)} mm
-          </span>
-          <span className="text-[#cbd5e1]">|</span>
-          <span className="font-mono-num font-semibold text-[#1d4ed8]">{parallelLabel}</span>
-          <span className="text-[#cbd5e1]">|</span>
-          <span className="font-medium text-[#475569]">
-            {cellsLocked
-              ? '电芯已锁定'
-              : interactionMode === 'copy'
-                ? '拖拽复制'
-                : interactionMode === 'move'
-                  ? '拖拽移动'
-                  : interactionMode === 'polarity'
-                    ? '点击翻极性'
-                    : interactionMode === 'component'
-                      ? '拖面板组件'
-                      : interactionMode === 'wiring'
-                        ? '点两芯跨接'
-                        : '自由旋转'}
-          </span>
-          <button
-            type="button"
-            onClick={() => requestCamera('fit')}
-            title="适配视图 (F)"
-            className="rounded-md p-1 text-[#475569] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {/* Clean presentation spec overlay when on Demo desk */}
-        {isDemo && (
-          <div className="absolute left-3 top-3 z-10 flex flex-col gap-2 rounded-xl border border-[#d5dde7] bg-white p-3.5 shadow-sm">
-            <div className="text-sm font-bold text-[#17212b]">{projectName}</div>
-            <div className="grid grid-cols-2 gap-x-5 gap-y-1 text-xs font-mono-num">
-              <span className="text-[#64748b]">串联组合</span>
-              <span className="text-right font-semibold text-[#17212b]">{parallelLabel}</span>
-              <span className="text-[#64748b]">标称电压</span>
-              <span className="text-right font-semibold text-[#17212b]">{stats.nominalVoltage} V</span>
-              <span className="text-[#64748b]">总能量</span>
-              <span className="text-right font-semibold text-[#17212b]">{stats.energyKwh} kWh</span>
-              <span className="text-[#64748b]">预估重量</span>
-              <span className="text-right font-semibold text-[#17212b]">{stats.totalWeightKg} kg</span>
-            </div>
-            <div className="mt-1 flex items-center gap-1.5 border-t border-[#eef2f6] pt-2">
-              {(['xray', 'solid', 'cutaway'] as EnclosureMode[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setEnclosureMode(m)}
-                  className={`flex-1 rounded-md py-1.5 text-[12px] font-medium transition-colors ${
-                    enclosureMode === m ? 'bg-[#1d4ed8] text-white' : 'bg-[#f1f5f9] text-[#475569] hover:text-[#111827]'
-                  }`}
-                >
-                  {m === 'xray' ? '透视' : m === 'solid' ? '实色' : '剖切'}
-                </button>
-              ))}
-            </div>
-            <label className="flex items-center justify-between gap-2 text-[11px] text-[#526072]">
-              <span>结构展开</span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.02}
-                value={explodeAmount}
-                onChange={(e) => setExplodeAmount(Number(e.target.value))}
-                className="cad-slider w-24"
-              />
-            </label>
+        {/* Compact Bottom Spec HUD inside viewport (Design desk only) */}
+        {!isDemo && (
+          <div className="absolute bottom-3.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-[#d8e0e8] bg-white px-3.5 py-2 text-[12px] text-[#334155] shadow-[0_2px_10px_rgba(15,23,42,0.08)] whitespace-nowrap">
+            <span className="font-mono-num font-semibold text-[#111827]">
+              {Math.round(snapshot.enclosure.innerW)}×{Math.round(snapshot.enclosure.innerD)}×{Math.round(snapshot.enclosure.innerH)} mm
+            </span>
+            <span className="text-[#cbd5e1]">|</span>
+            <span className="font-mono-num font-semibold text-[#1d4ed8]">{parallelLabel}</span>
+            <span className="text-[#cbd5e1]">|</span>
+            <span className="font-medium text-[#475569]">
+              {cellsLocked
+                ? '电芯已锁定'
+                : interactionMode === 'copy'
+                  ? '单个复制(Shift批量)'
+                  : interactionMode === 'batchCopy'
+                    ? '整体复制(横/纵)'
+                    : interactionMode === 'move'
+                      ? '拖拽移动'
+                      : interactionMode === 'polarity'
+                        ? '点击翻极性'
+                        : interactionMode === 'component'
+                          ? '拖面板组件'
+                          : interactionMode === 'wiring'
+                            ? '点两芯跨接'
+                            : '自由旋转'}
+            </span>
+            <button
+              type="button"
+              onClick={() => requestCamera('fit')}
+              title="适配视图 (F)"
+              className="rounded-md p-1 text-[#475569] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
           </div>
+        )}
+
+        {/* Presentation Spec Overlay + Animation Player & Video Exporter (Demo desk) */}
+        {isDemo && (
+          <>
+            <div className="studio-panel absolute left-3.5 top-3.5 z-10 flex w-[224px] flex-col gap-2.5 rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="truncate text-[14px] font-bold text-[#111827]">{projectName}</div>
+                {isRecording && (
+                  <span className="flex shrink-0 items-center gap-1 rounded-md bg-[#fef2f2] px-1.5 py-0.5 text-[11px] font-semibold text-[#dc2626]">
+                    <span className="h-2 w-2 rounded-full bg-[#dc2626]" />
+                    录制中
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px] font-mono-num">
+                <span className="text-[#64748b]">串联组合</span>
+                <span className="text-right font-semibold text-[#111827]">{parallelLabel}</span>
+                <span className="text-[#64748b]">标称电压</span>
+                <span className="text-right font-semibold text-[#111827]">{stats.nominalVoltage} V</span>
+                <span className="text-[#64748b]">总能量</span>
+                <span className="text-right font-semibold text-[#111827]">{stats.energyKwh} kWh</span>
+                <span className="text-[#64748b]">预估重量</span>
+                <span className="text-right font-semibold text-[#111827]">{stats.totalWeightKg} kg</span>
+              </div>
+              <div className="mt-0.5 flex items-center gap-1 border-t border-[#e8edf3] pt-2.5">
+                {(['xray', 'solid', 'cutaway'] as EnclosureMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setEnclosureMode(m)}
+                    className={`flex-1 rounded-md py-1.5 text-[12px] font-medium transition-colors ${
+                      enclosureMode === m ? 'bg-[#1d4ed8] text-white' : 'bg-[#f1f5f9] text-[#475569] hover:text-[#111827]'
+                    }`}
+                  >
+                    {m === 'xray' ? '透视' : m === 'solid' ? '实色' : '剖切'}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-[#475569]">
+                <span>结构展开</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={explodeAmount}
+                  onChange={(e) => {
+                    setDemoPlaying(false);
+                    setExplodeAmount(Number(e.target.value));
+                  }}
+                  className="cad-slider w-24"
+                />
+              </label>
+            </div>
+
+            {/* Bottom Presentation Timeline & Video Export Dock */}
+            <div className="studio-panel absolute bottom-3.5 left-1/2 z-10 flex max-w-[calc(100%-170px)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl px-3.5 py-2.5 shadow-[0_6px_24px_rgba(15,23,42,0.12)]">
+              {/* Script Picker */}
+              <div className="flex items-center rounded-lg border border-[#d8e0e8] bg-[#f1f5f9] p-0.5 text-[12px]">
+                {(
+                  [
+                    { id: 'story', label: '完整汇报' },
+                    { id: 'orbit', label: '360°环绕' },
+                    { id: 'explode', label: '爆炸拆解' },
+                  ] as const
+                ).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setDemoScript(s.id);
+                      setDemoProgress(0);
+                      applyDemoFrame(0, s.id);
+                    }}
+                    className={`rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors ${
+                      demoScript === s.id
+                        ? 'bg-white text-[#1d4ed8] shadow-xs'
+                        : 'text-[#475569] hover:text-[#111827]'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Play / Pause + Reset */}
+              <button
+                type="button"
+                onClick={handleToggleDemoPlay}
+                className="flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#1e40af] whitespace-nowrap"
+              >
+                {demoPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                <span>{demoPlaying ? '暂停' : '播放动画'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetDemoAnim}
+                title="重置到开头"
+                className="rounded-lg border border-[#d8e0e8] bg-white p-1.5 text-[#475569] transition-colors hover:bg-[#f4f7fb] hover:text-[#111827]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+
+              {/* Progress scrubber + phase readout */}
+              <div className="flex items-center gap-2 px-1">
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.005}
+                  value={demoProgress}
+                  onChange={(e) => {
+                    const p = Number(e.target.value);
+                    setDemoProgress(p);
+                    applyDemoFrame(p, demoScript);
+                  }}
+                  className="cad-slider w-24 sm:w-32"
+                />
+                <span className="hidden text-[11.5px] font-medium text-[#475569] md:inline whitespace-nowrap">
+                  {demoPhaseLabel}
+                </span>
+                <span className="font-mono-num text-[11.5px] text-[#64748b] whitespace-nowrap">
+                  {Math.round(demoProgress * demoDurationSec)}s/{demoDurationSec}s
+                </span>
+              </div>
+
+              {/* Speed toggle */}
+              <button
+                type="button"
+                onClick={() => setDemoSpeed((s) => (s === 0.5 ? 1 : s === 1 ? 1.5 : s === 1.5 ? 2 : 0.5))}
+                title="切换播放倍速"
+                className="rounded-md border border-[#d8e0e8] bg-white px-2 py-1 font-mono-num text-[11.5px] font-semibold text-[#334155] hover:bg-[#f4f7fb] whitespace-nowrap"
+              >
+                {demoSpeed}×
+              </button>
+
+              <span className="h-5 w-px bg-[#e2e8f0]" aria-hidden="true" />
+
+              {/* Export PNG snapshot */}
+              <button
+                type="button"
+                onClick={handleExportSnapshotPng}
+                className="flex items-center gap-1 rounded-lg border border-[#d8e0e8] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#111827] transition-colors hover:bg-[#f4f7fb] whitespace-nowrap"
+              >
+                <Camera className="h-3.5 w-3.5 text-[#475569]" />
+                <span>截图</span>
+              </button>
+
+              {/* Record & Export WebM Video */}
+              <button
+                type="button"
+                onClick={handleStartRecordVideo}
+                className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-semibold transition-colors whitespace-nowrap ${
+                  isRecording
+                    ? 'border-[#fecaca] bg-[#dc2626] text-white hover:bg-[#b91c1c]'
+                    : 'border-[#bfdbfe] bg-[#eef4ff] text-[#1d4ed8] hover:bg-[#1d4ed8] hover:text-white'
+                }`}
+              >
+                {isRecording ? (
+                  <>
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>停止并导出 · {recordElapsedSec}s</span>
+                  </>
+                ) : (
+                  <>
+                    <Video className="h-3.5 w-3.5" />
+                    <span>导出视频 (.webm)</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </>
         )}
       </div>
     </section>
@@ -1399,19 +1977,25 @@ export default function App() {
             </span>
           </div>
 
-          <input
-            type="text"
-            aria-label="当前工程名称"
-            value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
-            className="hidden w-32 rounded-lg border border-[#d1dae5] bg-[#f8fafc] px-2.5 py-1 text-[12.5px] font-medium text-[#111827] transition-colors focus:border-[#1d4ed8] focus:bg-white focus:outline-none sm:block"
+          <ProjectSwitcher
+            activeProjectId={activeProjectId}
+            projectName={projectName}
+            activeSummary={`${stats.seriesCount}S${Math.round(stats.avgParallel)}P · ${stats.cellCount}支 · ${stats.energyKwh}kWh`}
+            activeParallelLabel={parallelLabel}
+            projects={savedProjects}
+            onRenameActive={setProjectName}
+            onSwitchProject={handleSwitchProjectById}
+            onDuplicateProject={handleDuplicateProjectById}
+            onDeleteProject={handleDeleteProject}
+            onOpenNewProject={() => setNewProjectOpen(true)}
           />
 
           <button
             type="button"
-            onClick={handleResetDemo}
-            title="新建默认方案"
-            className="hidden h-7 w-7 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#eef2f7] hover:text-[#111827] sm:flex"
+            onClick={() => setNewProjectOpen(true)}
+            title="新建方案"
+            aria-label="新建方案"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-[#475569] transition-colors hover:border-[#bfdbfe] hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
           >
             <Plus className="h-4 w-4" />
           </button>
@@ -1449,38 +2033,76 @@ export default function App() {
             </button>
             {viewMenuOpen && (
               <div
-                className="absolute right-0 top-10 z-40 w-48 rounded-xl border border-[#d8e0e8] bg-white p-1.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] text-[12.5px]"
+                className="absolute right-0 top-10 z-40 w-56 rounded-xl border border-[#d8e0e8] bg-white p-1.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] text-[12.5px]"
                 onMouseLeave={() => setViewMenuOpen(false)}
               >
+                <div className="px-2.5 pb-1 pt-1 text-[11px] font-semibold text-[#94a3b8]">面板显隐（可拖动标题栏停靠）</div>
                 {(
                   [
-                    { key: 'showLayers', label: '层级面板' },
-                    { key: 'showProjects', label: '工程库面板' },
-                    { key: 'showProperties', label: '属性面板' },
-                    { key: 'showHealth', label: '体检面板' },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => setLayout((prev) => ({ ...prev, [item.key]: !prev[item.key] }))}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 transition-colors hover:bg-[#f4f7fb]"
-                  >
-                    <span className="font-medium text-[#111827]">{item.label}</span>
-                    <span className={layout[item.key] ? 'font-semibold text-[#059669]' : 'text-[#94a3b8]'}>
-                      {layout[item.key] ? '显示' : '隐藏'}
-                    </span>
-                  </button>
-                ))}
+                    { id: 'layers', label: '层级面板' },
+                    { id: 'projects', label: '工程库面板' },
+                    { id: 'properties', label: '属性面板' },
+                    { id: 'health', label: '体检面板' },
+                  ] as Array<{ id: DockPanelId; label: string }>
+                ).map((item) => {
+                  const cfg = dockLayout.panels[item.id];
+                  const zoneLabel =
+                    !cfg.visible
+                      ? '隐藏'
+                      : cfg.zone === 'left'
+                        ? '左侧'
+                        : cfg.zone === 'right'
+                          ? '右侧'
+                          : cfg.zone === 'bottom'
+                            ? '底部'
+                            : '浮动';
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => togglePanelVisible(item.id)}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 transition-colors hover:bg-[#f4f7fb]"
+                    >
+                      <span className="font-medium text-[#111827]">{item.label}</span>
+                      <span className={cfg.visible ? 'font-semibold text-[#059669]' : 'text-[#94a3b8]'}>
+                        {zoneLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+                <div className="mt-1 border-t border-[#e8edf3] px-2.5 pb-1 pt-2 text-[11px] font-semibold text-[#94a3b8]">布局预设</div>
                 <button
                   type="button"
                   onClick={() => {
-                    setLayout(DEFAULT_LAYOUT);
+                    setDockLayout(createDefaultDockLayout());
                     setViewMenuOpen(false);
+                    showToast('已恢复标准双栏布局');
                   }}
-                  className="mt-1 w-full rounded-lg border-t border-[#e8edf3] px-2.5 py-1.5 text-left font-medium text-[#1d4ed8] transition-colors hover:bg-[#eef4ff]"
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-[#111827] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
                 >
-                  恢复默认布局
+                  <span>标准双栏</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDockLayout(createBottomDockLayout());
+                    setViewMenuOpen(false);
+                    showToast('已切换为底部停靠布局');
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-[#111827] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+                >
+                  <span>底部停靠</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDockLayout(createFocusDockLayout());
+                    setViewMenuOpen(false);
+                    showToast('已切换为专注视口布局');
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-[#111827] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+                >
+                  <span>专注视口</span>
                 </button>
               </div>
             )}
@@ -1558,9 +2180,9 @@ export default function App() {
             <button
               type="button"
               title="切换层级面板"
-              onClick={() => setLayout((l) => ({ ...l, showLayers: !l.showLayers }))}
+              onClick={() => togglePanelVisible('layers')}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                layout.showLayers ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+                dockLayout.panels.layers.visible ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
               }`}
             >
               <Layers className="h-[17px] w-[17px]" />
@@ -1568,9 +2190,9 @@ export default function App() {
             <button
               type="button"
               title="切换属性面板"
-              onClick={() => setLayout((l) => ({ ...l, showProperties: !l.showProperties }))}
+              onClick={() => togglePanelVisible('properties')}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                layout.showProperties ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+                dockLayout.panels.properties.visible ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
               }`}
             >
               <SlidersHorizontal className="h-[17px] w-[17px]" />
@@ -1578,9 +2200,9 @@ export default function App() {
             <button
               type="button"
               title="切换体检面板"
-              onClick={() => setLayout((l) => ({ ...l, showHealth: !l.showHealth }))}
+              onClick={() => togglePanelVisible('health')}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                layout.showHealth ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+                dockLayout.panels.health.visible ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
               }`}
             >
               <ClipboardCheck className="h-[17px] w-[17px]" />
@@ -1588,9 +2210,9 @@ export default function App() {
             <button
               type="button"
               title="切换工程库面板"
-              onClick={() => setLayout((l) => ({ ...l, showProjects: !l.showProjects }))}
+              onClick={() => togglePanelVisible('projects')}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                layout.showProjects ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+                dockLayout.panels.projects.visible ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
               }`}
             >
               <FolderOpen className="h-[17px] w-[17px]" />
@@ -1600,208 +2222,120 @@ export default function App() {
 
         {/* Active Desk Content */}
         {activeDesk === 'design' && (
-          <div className="flex min-w-0 flex-1 gap-2 overflow-hidden p-2">
-            {/* Left Dock Column: Layers + Projects */}
-            {hasLeftDock && (
-              <>
-                <div
-                  style={{ width: layout.leftWidth }}
-                  className="hidden shrink-0 flex-col gap-2 overflow-hidden lg:flex"
-                >
-                  {layout.showLayers && (
-                    <section className="studio-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl">
-                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-3.5">
-                        <span className="text-[13px] font-semibold text-[#111827]">层级</span>
-                        <button
-                          type="button"
-                          onClick={() => setLayout((l) => ({ ...l, showLayers: false }))}
-                          className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#e5ebf2] hover:text-[#111827]"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <div className="cad-scroll min-h-0 flex-1 overflow-y-auto">
-                        <LayersDockPanel
-                          visibility={visibility}
-                          enclosureMode={enclosureMode}
-                          cellsLocked={cellsLocked}
-                          onToggleVisibility={handleToggleVisibility}
-                          onToggleEnclosureVisible={() =>
-                            setEnclosureMode((m) => (m === 'hidden' ? 'xray' : 'hidden'))
-                          }
-                          onToggleCellsLocked={() => {
-                            setCellsLocked((v) => !v);
-                            showToast(!cellsLocked ? '已锁定电芯阵列' : '已解锁电芯阵列');
-                          }}
-                          onFocusTab={(t) => {
-                            setDrawerTab(t);
-                            setLayout((l) => ({ ...l, showProperties: true }));
-                          }}
-                        />
-                      </div>
-                    </section>
-                  )}
-
-                  {layout.showProjects && (
-                    <section className="studio-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl">
-                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-3.5">
-                        <span className="text-[13px] font-semibold text-[#111827]">工程库</span>
-                        <button
-                          type="button"
-                          onClick={() => setLayout((l) => ({ ...l, showProjects: false }))}
-                          className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#e5ebf2] hover:text-[#111827]"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <div className="cad-scroll min-h-0 flex-1 overflow-y-auto">
-                        <ProjectsDockPanel
-                          projectName={projectName}
-                          onChangeProjectName={setProjectName}
-                          projects={savedProjects}
-                          onSaveProject={handleSaveProject}
-                          onLoadProject={handleLoadProject}
-                          onDeleteProject={handleDeleteProject}
-                          onApplyPreset={handleApplyPreset}
-                          onExportJson={() => {
-                            exportProjectJson(snapshot, stats, bom, parallelLabel);
-                            showToast(`已导出工程存档：OpenPack_方案_${parallelLabel}.json`);
-                          }}
-                          onImportJson={handleImportJson}
-                          stats={stats}
-                        />
-                      </div>
-                    </section>
-                  )}
-                </div>
-
-                {/* Draggable Left Splitter */}
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  onPointerDown={(e) => startSplitDrag('left', e)}
-                  className="dock-splitter hidden w-1.5 shrink-0 cursor-col-resize rounded lg:block"
-                />
-              </>
-            )}
-
-            {/* Center 3D Viewport Card */}
-            {renderViewportCard()}
-
-            {/* Right Dock Column: Embedded Properties + Health */}
-            {hasRightDock && (
-              <>
-                {/* Draggable Right Splitter */}
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  onPointerDown={(e) => startSplitDrag('right', e)}
-                  className="dock-splitter hidden w-1.5 shrink-0 cursor-col-resize rounded md:block"
-                />
-
-                <div
-                  style={{ width: layout.rightWidth }}
-                  className="hidden shrink-0 flex-col gap-2 overflow-hidden md:flex"
-                >
-                  {layout.showProperties && (
-                    <section className="studio-panel flex min-h-0 flex-[1.6] flex-col overflow-hidden rounded-xl">
-                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-3.5">
-                        <span className="text-[13px] font-semibold text-[#111827]">属性</span>
-                        <button
-                          type="button"
-                          onClick={() => setLayout((l) => ({ ...l, showProperties: false }))}
-                          className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#e5ebf2] hover:text-[#111827]"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <div className="min-h-0 flex-1 overflow-hidden">
-                        <InspectorDrawer
-                          open
-                          embedded
-                          onClose={() => setLayout((l) => ({ ...l, showProperties: false }))}
-                          cellModelId={snapshot.cellModelId}
-                          onSelectCellModel={handleSelectCellModel}
-                          gridPattern={snapshot.gridPattern}
-                          onChangeGridPattern={handleChangeGridPattern}
-                          gapMm={snapshot.gapMm}
-                          onChangeGap={handleChangeGap}
-                          cellColorMode={cellColorMode}
-                          onChangeCellColorMode={setCellColorMode}
-                          genSeries={stats.seriesCount || 12}
-                          genParallel={Math.max(1, Math.round(stats.avgParallel) || 4)}
-                          onRegenerateMatrix={handleRegenerateMatrix}
-                          selectedCell={selectedCell}
-                          maxSeriesGroup={maxSeriesGroup}
-                          onChangeSelectedSeries={handleChangeSelectedSeries}
-                          onFlipSelected={() => selectedCellId && handleFlipCell(selectedCellId)}
-                          onQuickCloneSelected={handleQuickCloneSelected}
-                          onDeleteSelected={handleDeleteSelected}
-                          busbarConfig={busbarConfig}
-                          onChangeBusbarConfig={setBusbarConfig}
-                          enclosure={snapshot.enclosure}
-                          onChangeEnclosure={(dims) => setSnapshot((prev) => ({ ...prev, enclosure: dims }))}
-                          enclosureShape={enclosureShape}
-                          onChangeEnclosureShape={handleChangeEnclosureShape}
-                          enclosureColors={enclosureColors}
-                          onChangeEnclosureColors={handleChangeEnclosureColors}
-                          enclosureAutoFit={enclosureAutoFit}
-                          onToggleEnclosureAutoFit={handleToggleEnclosureAutoFit}
-                          onAutoFitEnclosure={handleAutoFitEnclosure}
-                          components={components}
-                          componentValidations={componentValidations}
-                          selectedComponentId={selectedComponentId}
-                          onSelectComponent={setSelectedComponentId}
-                          onAddComponent={handleAddComponent}
-                          onUpdateComponent={handleUpdateComponent}
-                          onDeleteComponent={handleDeleteComponent}
-                          visibility={visibility}
-                          onToggleVisibility={handleToggleVisibility}
-                          clearance={clearance}
-                          stats={stats}
-                          loadCurrentA={loadCurrentA}
-                          onChangeLoadCurrent={setLoadCurrentA}
-                          thermal={thermal}
-                          onOpenBomModal={handleOpenBomModal}
-                          layers={layers}
-                          onChangeLayers={handleChangeLayers}
-                          logoText={logoText}
-                          onChangeLogoText={handleChangeLogoText}
-                          cutouts={validatedCutouts}
-                          onAddCutout={handleAddCutout}
-                          onDeleteCutout={handleDeleteCutout}
-                          manualLinks={manualLinks}
-                          onDeleteManualLink={handleDeleteManualLink}
-                          onClearManualLinks={handleClearManualLinks}
-                          activeTab={drawerTab}
-                          onChangeTab={setDrawerTab}
-                          onResetDemo={handleResetDemo}
-                        />
-                      </div>
-                    </section>
-                  )}
-
-                  {layout.showHealth && (
-                    <section className="studio-panel flex max-h-[260px] min-h-[150px] flex-1 flex-col overflow-hidden rounded-xl">
-                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-3.5">
-                        <span className="text-[13px] font-semibold text-[#111827]">体检</span>
-                        <button
-                          type="button"
-                          onClick={() => setLayout((l) => ({ ...l, showHealth: false }))}
-                          className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#e5ebf2] hover:text-[#111827]"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <div className="cad-scroll min-h-0 flex-1 overflow-y-auto">
-                        <HealthDockPanel checks={dfmChecks} onOpenModal={handleOpenBomModal} />
-                      </div>
-                    </section>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
+          <DockWorkspace
+            layout={dockLayout}
+            onChangeLayout={setDockLayout}
+            renderViewport={renderViewportCard}
+            renderPanelBody={(panelId) => {
+              if (panelId === 'layers') {
+                return (
+                  <LayersDockPanel
+                    visibility={visibility}
+                    enclosureMode={enclosureMode}
+                    cellsLocked={cellsLocked}
+                    onToggleVisibility={handleToggleVisibility}
+                    onToggleEnclosureVisible={() =>
+                      setEnclosureMode((m) => (m === 'hidden' ? 'xray' : 'hidden'))
+                    }
+                    onToggleCellsLocked={() => {
+                      setCellsLocked((v) => !v);
+                      showToast(!cellsLocked ? '已锁定电芯阵列' : '已解锁电芯阵列');
+                    }}
+                    onFocusTab={(t) => {
+                      setDrawerTab(t);
+                      setPanelVisible('properties', true);
+                    }}
+                  />
+                );
+              }
+              if (panelId === 'projects') {
+                return (
+                  <ProjectsDockPanel
+                    projectName={projectName}
+                    onChangeProjectName={setProjectName}
+                    projects={savedProjects}
+                    onSaveProject={handleSaveProject}
+                    onLoadProject={handleLoadProject}
+                    onDeleteProject={handleDeleteProject}
+                    onApplyPreset={handleApplyPreset}
+                    onExportJson={() => {
+                      exportProjectJson(snapshot, stats, bom, parallelLabel);
+                      showToast(`已导出工程存档：OpenPack_方案_${parallelLabel}.json`);
+                    }}
+                    onImportJson={handleImportJson}
+                    stats={stats}
+                  />
+                );
+              }
+              if (panelId === 'properties') {
+                return (
+                  <InspectorDrawer
+                    open
+                    embedded
+                    onClose={() => setPanelVisible('properties', false)}
+                    cellModelId={snapshot.cellModelId}
+                    onSelectCellModel={handleSelectCellModel}
+                    gridPattern={snapshot.gridPattern}
+                    onChangeGridPattern={handleChangeGridPattern}
+                    gapMm={snapshot.gapMm}
+                    onChangeGap={handleChangeGap}
+                    cellColorMode={cellColorMode}
+                    onChangeCellColorMode={setCellColorMode}
+                    genSeries={stats.seriesCount || 12}
+                    genParallel={Math.max(1, Math.round(stats.avgParallel) || 4)}
+                    onRegenerateMatrix={handleRegenerateMatrix}
+                    selectedCell={selectedCell}
+                    maxSeriesGroup={maxSeriesGroup}
+                    onChangeSelectedSeries={handleChangeSelectedSeries}
+                    onFlipSelected={() => selectedCellId && handleFlipCell(selectedCellId)}
+                    onQuickCloneSelected={handleQuickCloneSelected}
+                    onBatchCloneSelected={handleBatchCloneSelected}
+                    onDeleteSelected={handleDeleteSelected}
+                    busbarConfig={busbarConfig}
+                    onChangeBusbarConfig={setBusbarConfig}
+                    enclosure={snapshot.enclosure}
+                    onChangeEnclosure={(dims) => setSnapshot((prev) => ({ ...prev, enclosure: dims }))}
+                    enclosureShape={enclosureShape}
+                    onChangeEnclosureShape={handleChangeEnclosureShape}
+                    enclosureColors={enclosureColors}
+                    onChangeEnclosureColors={handleChangeEnclosureColors}
+                    enclosureAutoFit={enclosureAutoFit}
+                    onToggleEnclosureAutoFit={handleToggleEnclosureAutoFit}
+                    onAutoFitEnclosure={handleAutoFitEnclosure}
+                    components={components}
+                    componentValidations={componentValidations}
+                    selectedComponentId={selectedComponentId}
+                    onSelectComponent={setSelectedComponentId}
+                    onAddComponent={handleAddComponent}
+                    onUpdateComponent={handleUpdateComponent}
+                    onDeleteComponent={handleDeleteComponent}
+                    visibility={visibility}
+                    onToggleVisibility={handleToggleVisibility}
+                    clearance={clearance}
+                    stats={stats}
+                    loadCurrentA={loadCurrentA}
+                    onChangeLoadCurrent={setLoadCurrentA}
+                    thermal={thermal}
+                    onOpenBomModal={handleOpenBomModal}
+                    layers={layers}
+                    onChangeLayers={handleChangeLayers}
+                    logoText={logoText}
+                    onChangeLogoText={handleChangeLogoText}
+                    cutouts={validatedCutouts}
+                    onAddCutout={handleAddCutout}
+                    onDeleteCutout={handleDeleteCutout}
+                    manualLinks={manualLinks}
+                    onDeleteManualLink={handleDeleteManualLink}
+                    onClearManualLinks={handleClearManualLinks}
+                    activeTab={drawerTab}
+                    onChangeTab={setDrawerTab}
+                    onResetDemo={handleResetDemo}
+                  />
+                );
+              }
+              return <HealthDockPanel checks={dfmChecks} onOpenModal={handleOpenBomModal} />;
+            }}
+          />
         )}
 
         {activeDesk === 'demo' && <div className="flex flex-1 p-1.5">{renderViewportCard()}</div>}
@@ -1906,6 +2440,14 @@ export default function App() {
         stats={stats}
         packLabel={parallelLabel}
         onNotify={showToast}
+      />
+
+      <NewProjectModal
+        open={newProjectOpen}
+        defaultName={defaultNewProjectName}
+        currentProjectName={projectName}
+        onClose={() => setNewProjectOpen(false)}
+        onCreate={handleCreateNewProject}
       />
     </div>
   );

@@ -145,3 +145,28 @@ input[type="range"].cad-slider::-moz-range-thumb {
   background: var(--studio-accent);
   height: 56px;
 }
+
+.dock-splitter-h {
+  position: relative;
+  transition: background-color 0.14s ease;
+}
+
+.dock-splitter-h::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 36px;
+  height: 2px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  transition: background-color 0.14s ease, width 0.14s ease;
+}
+
+.dock-splitter-h:hover::after,
+.dock-splitter-h:active::after {
+  background: var(--studio-accent);
+  width: 56px;
+}
+

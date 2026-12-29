@@ -135,7 +135,7 @@ export type BusbarMaterialType = 'nickel' | 'copper' | 'tinned';
 
 export type CellColorMode = 'series' | 'oem';
 
-export type InteractionMode = 'orbit' | 'move' | 'copy' | 'polarity' | 'wiring' | 'component';
+export type InteractionMode = 'orbit' | 'move' | 'copy' | 'batchCopy' | 'polarity' | 'wiring' | 'component';
 
 export interface EnclosureDims {
   /** Inner width along X (mm) */
