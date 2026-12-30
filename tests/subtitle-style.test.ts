@@ -6,12 +6,7 @@ import {
   subtitleLayout,
   subtitlePreviewPx,
 } from '../src/utils/subtitleStyle';
-import {
-  clampDemoZoom,
-  demoAspectDistFactor,
-  demoZoomFromPinch,
-  demoZoomFromWheel,
-} from '../src/utils/demoTimeline';
+import { clampDemoZoom, demoZoomFromPinch, demoZoomFromWheel } from '../src/utils/demoTimeline';
 
 describe('subtitle style', () => {
   test('default is clear caliber: large bold, stroke, translucent bar', () => {
@@ -49,7 +44,9 @@ describe('subtitle style', () => {
     expect(v.barY + v.barH).toBeLessThan(1280);
     expect(v.barY).toBeGreaterThan(1280 / 2);
     const wide = subtitleLayout(DEFAULT_SUBTITLE_STYLE, 1280, 720);
-    expect(wide.titlePx).toBe(Math.round((DEFAULT_SUBTITLE_STYLE.fontSize * 1280) / 720));
+    // 横版按高封顶（720/1000），字幕条不占四分之一画面高
+    expect(wide.titlePx).toBe(Math.round(DEFAULT_SUBTITLE_STYLE.fontSize * 0.72));
+    expect(wide.barH).toBeLessThan(720 * 0.16);
     const top = subtitleLayout({ ...DEFAULT_SUBTITLE_STYLE, position: 'top' }, 720, 1280);
     const mid = subtitleLayout({ ...DEFAULT_SUBTITLE_STYLE, position: 'middle' }, 720, 1280);
     expect(top.barY).toBeLessThan(mid.barY);
@@ -58,11 +55,16 @@ describe('subtitle style', () => {
     expect(top.barY).toBeGreaterThan(1280 * 0.1);
   });
 
-  test('preview px proportional to export size', () => {
+  test('preview px proportional to export size and frame width', () => {
     const a = subtitlePreviewPx(DEFAULT_SUBTITLE_STYLE);
     const b = subtitlePreviewPx({ ...DEFAULT_SUBTITLE_STYLE, fontSize: 64 });
     expect(b.titlePx).toBeGreaterThan(a.titlePx);
     expect(a.titlePx).toBeGreaterThan(20);
+    // 框宽=导出宽 720 时预览字号与导出一致；框越窄字号等比越小
+    expect(subtitlePreviewPx(DEFAULT_SUBTITLE_STYLE, 720).titlePx).toBe(
+      DEFAULT_SUBTITLE_STYLE.fontSize,
+    );
+    expect(subtitlePreviewPx(DEFAULT_SUBTITLE_STYLE, 360).titlePx).toBeLessThan(a.titlePx);
   });
 
   test('hexToRgba', () => {
@@ -74,8 +76,8 @@ describe('subtitle style', () => {
 
 describe('demo zoom', () => {
   test('clamp range and NaN fallback', () => {
-    expect(clampDemoZoom(100)).toBe(2.6);
-    expect(clampDemoZoom(0.01)).toBe(0.45);
+    expect(clampDemoZoom(100)).toBe(3);
+    expect(clampDemoZoom(0.01)).toBe(0.25);
     expect(clampDemoZoom(Number.NaN)).toBe(1);
   });
 
@@ -83,17 +85,12 @@ describe('demo zoom', () => {
     expect(demoZoomFromWheel(1, -120, 0, false)).toBeGreaterThan(1.1);
     expect(demoZoomFromWheel(1, 120, 0, false)).toBeLessThan(0.9);
     expect(demoZoomFromWheel(1, -3, 1, false)).toBeGreaterThan(1.1); // 行模式
-    expect(demoZoomFromWheel(2.6, -500, 0, false)).toBe(2.6); // 钳制
+    expect(demoZoomFromWheel(3, -500, 0, false)).toBe(3); // 钳制
   });
 
   test('pinch distance ratio', () => {
     expect(demoZoomFromPinch(1, 100, 150)).toBeCloseTo(1.5);
     expect(demoZoomFromPinch(1, 0, 150)).toBe(1);
-    expect(demoZoomFromPinch(2, 100, 200)).toBe(2.6);
-  });
-
-  test('vertical aspect pulls script camera back', () => {
-    expect(demoAspectDistFactor('vertical')).toBeGreaterThan(1.2);
-    expect(demoAspectDistFactor('landscape')).toBe(1);
+    expect(demoZoomFromPinch(2, 100, 200)).toBe(3);
   });
 });

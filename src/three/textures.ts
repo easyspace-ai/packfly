@@ -71,7 +71,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   studioGrid.colorSpace = THREE.SRGBColorSpace;
   studioGrid.wrapS = THREE.RepeatWrapping;
   studioGrid.wrapT = THREE.RepeatWrapping;
-  studioGrid.repeat.set(24, 24);
+  studioGrid.repeat.set(40, 40); // 网格平面 40 单位、格距保持 1 单位
   studioGrid.anisotropy = maxAnisotropy;
 
   // 3. Soft radial contact shadow decal directly beneath the battery enclosure

@@ -66,7 +66,7 @@ export const ASSEMBLY_STEPS: AssemblyStep[] = [
     detail: '外形 {dims} mm · 钣金箱体',
     adds: ['enclosure'],
     highlight: 'enclosure',
-    camera: { azimuthDeg: 38, elevationDeg: 26, distScale: 1.05 },
+    camera: { azimuthDeg: 38, elevationDeg: 26, distScale: 1.04 },
     enclosureMode: 'xray',
     explode: 0,
     weight: 1,
@@ -77,7 +77,7 @@ export const ASSEMBLY_STEPS: AssemblyStep[] = [
     detail: '定位支架 + 环氧绝缘衬垫，防震防短路',
     adds: ['holder'],
     highlight: 'holder',
-    camera: { azimuthDeg: 18, elevationDeg: 42, distScale: 0.95 },
+    camera: { azimuthDeg: 18, elevationDeg: 42, distScale: 1.0 },
     enclosureMode: 'xray',
     explode: 0,
     weight: 1,
@@ -88,7 +88,7 @@ export const ASSEMBLY_STEPS: AssemblyStep[] = [
     detail: '{sp} · {voltage}V · {capacity}Ah',
     adds: ['cells'],
     highlight: 'cells',
-    camera: { azimuthDeg: -24, elevationDeg: 48, distScale: 0.9 },
+    camera: { azimuthDeg: -24, elevationDeg: 48, distScale: 1.0 },
     enclosureMode: 'xray',
     explode: 0,
     weight: 1.6,
@@ -99,7 +99,7 @@ export const ASSEMBLY_STEPS: AssemblyStep[] = [
     detail: '串并汇流排焊接，总正总负引出',
     adds: ['busbar'],
     highlight: 'busbar',
-    camera: { azimuthDeg: -52, elevationDeg: 38, distScale: 0.85 },
+    camera: { azimuthDeg: -52, elevationDeg: 38, distScale: 1.0 },
     enclosureMode: 'xray',
     explode: 0,
     weight: 1.1,
@@ -110,7 +110,7 @@ export const ASSEMBLY_STEPS: AssemblyStep[] = [
     detail: '逐串采样 + 保护板，过充过放过流保护',
     adds: ['bms'],
     highlight: 'bms',
-    camera: { azimuthDeg: -86, elevationDeg: 30, distScale: 0.92 },
+    camera: { azimuthDeg: -86, elevationDeg: 30, distScale: 1.02 },
     enclosureMode: 'xray',
     explode: 0.12,
     weight: 1.1,
@@ -121,7 +121,7 @@ export const ASSEMBLY_STEPS: AssemblyStep[] = [
     detail: '绝缘包覆 + 密封条，整包防护',
     adds: ['wrap'],
     highlight: 'wrap',
-    camera: { azimuthDeg: -128, elevationDeg: 28, distScale: 1 },
+    camera: { azimuthDeg: -128, elevationDeg: 28, distScale: 1.03 },
     enclosureMode: 'xray',
     explode: 0,
     weight: 0.9,
@@ -132,7 +132,7 @@ export const ASSEMBLY_STEPS: AssemblyStep[] = [
     detail: '盖板合箱紧固，面板组件就位',
     adds: ['lid', 'components'],
     highlight: 'lid',
-    camera: { azimuthDeg: -168, elevationDeg: 24, distScale: 1.05 },
+    camera: { azimuthDeg: -168, elevationDeg: 24, distScale: 1.04 },
     enclosureMode: 'solid',
     explode: 0,
     weight: 1.1,
@@ -143,7 +143,7 @@ export const ASSEMBLY_STEPS: AssemblyStep[] = [
     detail: '{sp} · {voltage}V · {capacity}Ah · {energy}kWh',
     adds: [],
     highlight: 'components',
-    camera: { azimuthDeg: -168, elevationDeg: 22, distScale: 1.08 },
+    camera: { azimuthDeg: -168, elevationDeg: 22, distScale: 1.02 },
     enclosureMode: 'solid',
     explode: 0,
     weight: 1.7,
@@ -211,7 +211,7 @@ export function demoFrameAt(progress: number, script: DemoScriptId): DemoFrame {
       explode: 0,
       cellReveal: 1,
       settle: 1,
-      camera: { azimuthDeg: 38 - p * 360, elevationDeg: 24, distScale: 1.05 },
+      camera: { azimuthDeg: 38 - p * 360, elevationDeg: 24, distScale: 1.02 },
       axisGuides: false,
     };
   }
@@ -230,7 +230,7 @@ export function demoFrameAt(progress: number, script: DemoScriptId): DemoFrame {
       explode: Number(wave.toFixed(3)),
       cellReveal: 1,
       settle: 1,
-      camera: { azimuthDeg: 38 - p * 140, elevationDeg: 30, distScale: 1.18 },
+      camera: { azimuthDeg: 38 - p * 140, elevationDeg: 30, distScale: 1.04 },
       axisGuides: wave > 0.04,
     };
   }
@@ -312,9 +312,10 @@ export type ExportAspectId = keyof typeof EXPORT_ASPECTS;
 /**
  * 演示缩放：用户缩放作为距离倍率叠加在脚本相机上（zoom>1 更近），
  * 播放/相机接管时不被冲掉；拖动旋转仍让出相机控制（App 侧口径）。
+ * 100% = fit-to-frame 适配构图（见 demoFraming），范围放宽到 25%–300%。
  */
-export const DEMO_ZOOM_MIN = 0.45;
-export const DEMO_ZOOM_MAX = 2.6;
+export const DEMO_ZOOM_MIN = 0.25;
+export const DEMO_ZOOM_MAX = 3;
 
 export function clampDemoZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return 1;
@@ -339,7 +340,3 @@ export function demoZoomFromPinch(current: number, prevDist: number, nextDist: n
   return clampDemoZoom(current * (nextDist / prevDist));
 }
 
-/** 竖版取景时脚本相机距离补偿（窄画幅要退远才装得下整包） */
-export function demoAspectDistFactor(aspect: ExportAspectId): number {
-  return aspect === 'vertical' ? 1.65 : 1;
-}

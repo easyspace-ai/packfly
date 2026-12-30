@@ -125,7 +125,8 @@ export function subtitleLayout(
   canvasW: number,
   canvasH: number,
 ): SubtitleLayout {
-  const scale = canvasW / 720;
+  // 竖版按宽缩放；横版按高封顶，避免字幕条占掉四分之一画面高
+  const scale = Math.min(canvasW / 720, canvasH / 1000);
   const titlePx = Math.round(style.fontSize * scale);
   const detailPx = Math.round(style.fontSize * 0.72 * scale);
   const strokePx = Math.round(style.strokeWidth * scale * 10) / 10;
@@ -150,10 +151,43 @@ export function subtitleLayout(
   };
 }
 
-/** 预览字号：与导出同比例缩小（720 基准 → 视口预览约 0.6 倍） */
-export function subtitlePreviewPx(style: SubtitleStyle): { titlePx: number; detailPx: number } {
+/**
+ * 预览字号：按取景框宽相对导出 720 基准等比缩放（框内所见即导出所得）。
+ * 未知框宽时回落 432px（旧 0.6 倍口径）。
+ */
+export function subtitlePreviewPx(
+  style: SubtitleStyle,
+  frameWidthPx: number = 432,
+): { titlePx: number; detailPx: number } {
+  const scale = Math.max(0.2, frameWidthPx / 720);
   return {
-    titlePx: Math.round(style.fontSize * 0.6),
-    detailPx: Math.round(style.fontSize * 0.72 * 0.6),
+    titlePx: Math.round(style.fontSize * scale),
+    detailPx: Math.round(style.fontSize * 0.72 * scale),
   };
+}
+
+/** 估算文本宽度（em）：CJK/全角按 1，ASCII 按 0.55，空格 0.3 */
+export function estimateTextEm(text: string): number {
+  let em = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (ch === ' ') em += 0.3;
+    else if (code >= 0x1100) em += 1;
+    else em += 0.55;
+  }
+  return em;
+}
+
+/**
+ * 预览字幕防溢出缩放：字号以导出 720 宽为基准，文本估算宽超过
+ * 可用框宽比例时等比缩小（导出侧用 canvas measureText 精确同口径）。
+ */
+export function subtitleFitScale(
+  text: string,
+  fontPxAt720: number,
+  availFrameFraction: number = 0.84,
+): number {
+  const estFraction = (estimateTextEm(text) * fontPxAt720) / 720;
+  if (estFraction <= availFrameFraction) return 1;
+  return Math.max(0.45, availFrameFraction / estFraction);
 }

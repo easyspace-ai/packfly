@@ -177,12 +177,13 @@ import {
   hexToRgba,
   loadSubtitleStyle,
   saveSubtitleStyle,
+  subtitleFitScale,
   subtitleLayout,
-  subtitlePreviewPx,
   type SubtitlePosition,
   type SubtitleStyle,
 } from './utils/subtitleStyle';
 import { ACTIVE_PROJECT_KEY, PROJECTS_KEY, formatTimeNow, loadSavedProjects } from './utils/projectStore';
+import { DEMO_FRAME_BOTTOM_RESERVE, aspectFrameRect } from './utils/demoFraming';
 
 type DeskId = 'design' | 'intake' | 'quote' | 'demo' | 'workshop';
 
@@ -345,6 +346,7 @@ export default function App() {
   const demoCameraActiveRef = useRef(true);
   demoCameraActiveRef.current = demoCameraActive;
   const viewportBoxRef = useRef<HTMLDivElement | null>(null);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const demoSubtitleRef = useRef<{ title: string; detail: string }>({ title: '', detail: '' });
   const [isRecording, setIsRecording] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
@@ -2174,6 +2176,23 @@ export default function App() {
     saveSubtitleStyle(subtitleStyle);
   }, [subtitleStyle]);
 
+  // 视口容器尺寸：取景框矩形/字幕框内定位与导出裁切共用同一计算
+  useEffect(() => {
+    const box = viewportBoxRef.current;
+    if (!box) return;
+    const update = () =>
+      setViewportSize((prev) => {
+        const w = box.clientWidth;
+        const h = box.clientHeight;
+        return prev.w === w && prev.h === h ? prev : { w, h };
+      });
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(box);
+    return () => ro.disconnect();
+    // 容器随工作台挂载/卸载：切台时重新测量（挂载时可能尚不存在）
+  }, [activeDesk]);
+
   /** 缩放按钮：脚本相机接管时改倍率（播放不冲掉）；手动视角时推拉相机 */
   const handleDemoZoomStep = useCallback((factor: number) => {
     if (demoCameraActiveRef.current) {
@@ -2256,29 +2275,25 @@ export default function App() {
     };
   }, [isDemoDesk]);
 
-  /** 合成画布：3D 画面 cover 裁切 + 字幕条 + 参数卡（导出成片口径） */
+  /**
+   * 合成画布：裁切预览取景框同一矩形铺满成片 + 参数卡 + 字幕条。
+   * 取景框即导出范围（所见即所得）；背景为静态浅色渐变兜底，
+   * 不再有 contain 前景 + cover 转动背景的双层合成。
+   */
   const drawCompositeFrame = useCallback(
     (ctx: CanvasRenderingContext2D, W: number, H: number) => {
       const src = canvasRef.current;
-      ctx.fillStyle = '#0f172a';
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, '#f4f8fc');
+      grad.addColorStop(1, '#dde7f1');
+      ctx.fillStyle = grad;
       ctx.fillRect(0, 0, W, H);
-      if (src && src.width > 0) {
-        // 背景：cover 铺满 + 压暗；主体：contain 完整放入，竖版不裁掉箱体两侧
-        // （旧 cover 裁切在竖版只剩中间约三成宽，是「竖版不起作用」的主因）
-        const cover = Math.max(W / src.width, H / src.height);
-        ctx.drawImage(
-          src,
-          (W - src.width * cover) / 2,
-          (H - src.height * cover) / 2,
-          src.width * cover,
-          src.height * cover,
-        );
-        ctx.fillStyle = 'rgba(15,23,42,0.78)';
-        ctx.fillRect(0, 0, W, H);
-        const contain = Math.min(W / src.width, H / src.height);
-        const dw = src.width * contain;
-        const dh = src.height * contain;
-        ctx.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      if (src && src.width > 0 && src.height > 0) {
+        const cssW = src.clientWidth || src.width;
+        const cssH = src.clientHeight || src.height;
+        const rect = aspectFrameRect(cssW, cssH, W, H, 0.94, DEMO_FRAME_BOTTOM_RESERVE);
+        const k = src.width / cssW;
+        ctx.drawImage(src, rect.x * k, rect.y * k, rect.w * k, rect.h * k, 0, 0, W, H);
       }
       const pad = Math.round(W * 0.045);
       const st = subtitleStyle;
@@ -2290,16 +2305,21 @@ export default function App() {
       ctx.roundRect(pad, pad, cardW, cardH, 16);
       ctx.fill();
       ctx.textAlign = 'left';
+      const fitFont = (weight: number, px: number, text: string, maxW: number) => {
+        let size = px;
+        ctx.font = `${weight} ${size}px "PingFang SC","Microsoft YaHei",sans-serif`;
+        while (size > 10 && ctx.measureText(text).width > maxW) {
+          size -= 1;
+          ctx.font = `${weight} ${size}px "PingFang SC","Microsoft YaHei",sans-serif`;
+        }
+      };
       ctx.fillStyle = '#ffffff';
-      ctx.font = `${st.bold ? 800 : 600} ${Math.round(cardH * 0.36)}px "PingFang SC","Microsoft YaHei",sans-serif`;
+      fitFont(st.bold ? 800 : 600, Math.round(cardH * 0.36), projectName, cardW - 36);
       ctx.fillText(projectName, pad + 18, pad + cardH * 0.44);
       ctx.fillStyle = '#bfdbfe';
-      ctx.font = `${st.bold ? 700 : 500} ${Math.round(cardH * 0.3)}px "PingFang SC","Microsoft YaHei",sans-serif`;
-      ctx.fillText(
-        `${parallelLabel} · ${stats.nominalVoltage}V · ${stats.capacityAh}Ah · ${stats.energyKwh}kWh`,
-        pad + 18,
-        pad + cardH * 0.82,
-      );
+      const cardDetail = `${parallelLabel} · ${stats.nominalVoltage}V · ${stats.capacityAh}Ah · ${stats.energyKwh}kWh`;
+      fitFont(st.bold ? 700 : 500, Math.round(cardH * 0.3), cardDetail, cardW - 36);
+      ctx.fillText(cardDetail, pad + 18, pad + cardH * 0.82);
       if (demoSubtitles) {
         const sub = demoSubtitleRef.current;
         const lay = subtitleLayout(st, W, H);
@@ -2312,7 +2332,8 @@ export default function App() {
         ctx.textAlign = 'center';
         ctx.lineJoin = 'round';
         const drawLine = (text: string, y: number, px: number, alpha: number) => {
-          ctx.font = `${st.bold ? 800 : 500} ${px}px "PingFang SC","Microsoft YaHei",sans-serif`;
+          // 长文案超框宽时自动缩字号，字幕始终约束在取景框内
+          fitFont(st.bold ? 800 : 500, px, text, W - pad * 2 - 36);
           if (lay.strokePx > 0) {
             ctx.strokeStyle = hexToRgba(st.strokeColor, 0.92);
             ctx.lineWidth = lay.strokePx;
@@ -2874,83 +2895,97 @@ export default function App() {
               </label>
             </div>
 
-            {/* 导出画幅取景框：框外遮罩压暗 + 实线框 + 尺寸标注，框内即导出成片范围；
-                竖版时脚本相机同步退远构图（demoAspectDistFactor），切换立即可见 */}
+            {/* 导出画幅取景框：框外遮罩压暗 + 实线框 + 尺寸标注。
+                框矩形与导出裁切同一计算（aspectFrameRect），框内即成片；
+                脚本相机按包围盒 fit-to-frame，整包完整入框。 */}
             <div
               aria-hidden="true"
               data-testid="demo-aspect-frame"
-              className="pointer-events-none absolute left-1/2 top-1/2 z-[5] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-(--accent)"
-              style={{
-                ...(demoAspect === 'vertical'
-                  ? { height: '94%', aspectRatio: '9 / 16', maxWidth: '94%' }
-                  : { width: '94%', aspectRatio: '16 / 9', maxHeight: '94%' }),
-                boxShadow: '0 0 0 9999px rgba(15,23,42,0.42)',
-              }}
+              className="pointer-events-none absolute z-[5] rounded-lg border-2 border-(--accent) [container-type:inline-size]"
+              style={(() => {
+                const a = EXPORT_ASPECTS[demoAspect];
+                const r =
+                  viewportSize.w > 0
+                    ? aspectFrameRect(viewportSize.w, viewportSize.h, a.width, a.height, 0.94, DEMO_FRAME_BOTTOM_RESERVE)
+                    : null;
+                return {
+                  ...(r
+                    ? { left: r.x, top: r.y, width: r.w, height: r.h }
+                    : {
+                        left: '50%',
+                        top: '50%',
+                        transform: 'translate(-50%,-50%)',
+                        ...(demoAspect === 'vertical'
+                          ? { height: '94%', aspectRatio: '9 / 16', maxWidth: '94%' }
+                          : { width: '94%', aspectRatio: '16 / 9', maxHeight: '94%' }),
+                      }),
+                  boxShadow: '0 0 0 9999px rgba(15,23,42,0.42)',
+                };
+              })()}
             >
               <span className="absolute left-2 top-2 rounded-md bg-(--accent-bg) px-2 py-0.5 text-[11px] font-bold text-white">
                 {EXPORT_ASPECTS[demoAspect].label} · {EXPORT_ASPECTS[demoAspect].width}×
                 {EXPORT_ASPECTS[demoAspect].height} 导出范围
               </span>
-            </div>
-            {/* 字幕条预览（样式与导出合成同口径，设置面板可调） */}
-            {demoSubtitles &&
-              demoFrame &&
-              (() => {
-                const px = subtitlePreviewPx(subtitleStyle);
-                const posCls =
-                  subtitleStyle.position === 'top'
-                    ? 'top-[128px]'
+            {/* 字幕条预览：挂在取景框内（left/right 内边距），cqw 按框宽缩放，
+                长文案自动缩字号，与导出合成同口径，永不溢出框外 */}
+            {demoSubtitles && demoFrame && (
+              <div
+                data-testid="demo-subtitle"
+                className="pointer-events-none absolute z-10 overflow-hidden rounded-xl px-5 py-3 text-center whitespace-nowrap"
+                style={{
+                  left: '4.5%',
+                  right: '4.5%',
+                  ...(subtitleStyle.position === 'top'
+                    ? { top: '14.5%' }
                     : subtitleStyle.position === 'middle'
-                      ? 'top-1/2 -translate-y-1/2'
-                      : 'bottom-[152px]';
-                const stroke =
-                  subtitleStyle.strokeWidth > 0
-                    ? `${Math.max(1, subtitleStyle.strokeWidth * 0.45)}px ${subtitleStyle.strokeColor}`
-                    : undefined;
-                return (
-                  <div
-                    data-testid="demo-subtitle"
-                    className={`pointer-events-none absolute left-1/2 z-10 w-[min(720px,calc(100%-180px))] -translate-x-1/2 rounded-xl px-5 py-3 text-center ${posCls}`}
-                    style={{
-                      backgroundColor:
-                        subtitleStyle.bgOpacity > 0.01
-                          ? `rgba(15,23,42,${subtitleStyle.bgOpacity})`
-                          : 'transparent',
-                    }}
-                  >
-                    <div
-                      style={{
-                        fontSize: px.titlePx,
-                        lineHeight: 1.25,
-                        fontWeight: subtitleStyle.bold ? 800 : 500,
-                        color: subtitleStyle.color,
-                        WebkitTextStroke: stroke,
-                        paintOrder: 'stroke fill',
-                        textShadow: '0 2px 10px rgba(15,23,42,0.55)',
-                      }}
-                    >
-                      {demoFrame.title}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: px.detailPx,
-                        lineHeight: 1.3,
-                        fontWeight: subtitleStyle.bold ? 700 : 400,
-                        color: hexToRgba(subtitleStyle.color, 0.92),
-                        WebkitTextStroke: stroke,
-                        paintOrder: 'stroke fill',
-                        textShadow: '0 2px 10px rgba(15,23,42,0.55)',
-                      }}
-                    >
-                      {demoDetail}
-                    </div>
-                  </div>
-                );
-              })()}
+                      ? { top: '50%', transform: 'translateY(-50%)' }
+                      : { bottom: '4.5%' }),
+                  backgroundColor:
+                    subtitleStyle.bgOpacity > 0.01
+                      ? `rgba(15,23,42,${subtitleStyle.bgOpacity})`
+                      : 'transparent',
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: `calc(${(subtitleStyle.fontSize * subtitleFitScale(demoFrame.title, subtitleStyle.fontSize) * Math.min(1, (EXPORT_ASPECTS[demoAspect].height / EXPORT_ASPECTS[demoAspect].width) * 0.72)).toFixed(2)} / 720 * 100cqw)`,
+                    lineHeight: 1.25,
+                    fontWeight: subtitleStyle.bold ? 800 : 500,
+                    color: subtitleStyle.color,
+                    WebkitTextStroke:
+                      subtitleStyle.strokeWidth > 0
+                        ? `calc(${subtitleStyle.strokeWidth} / 720 * 100cqw) ${subtitleStyle.strokeColor}`
+                        : undefined,
+                    paintOrder: 'stroke fill',
+                    textShadow: '0 2px 10px rgba(15,23,42,0.55)',
+                  }}
+                >
+                  {demoFrame.title}
+                </div>
+                <div
+                  style={{
+                    fontSize: `calc(${(subtitleStyle.fontSize * 0.72 * subtitleFitScale(demoDetail, subtitleStyle.fontSize * 0.72) * Math.min(1, (EXPORT_ASPECTS[demoAspect].height / EXPORT_ASPECTS[demoAspect].width) * 0.72)).toFixed(2)} / 720 * 100cqw)`,
+                    lineHeight: 1.3,
+                    fontWeight: subtitleStyle.bold ? 700 : 400,
+                    color: hexToRgba(subtitleStyle.color, 0.92),
+                    WebkitTextStroke:
+                      subtitleStyle.strokeWidth > 0
+                        ? `calc(${subtitleStyle.strokeWidth} / 720 * 100cqw) ${subtitleStyle.strokeColor}`
+                        : undefined,
+                    paintOrder: 'stroke fill',
+                    textShadow: '0 2px 10px rgba(15,23,42,0.55)',
+                  }}
+                >
+                  {demoDetail}
+                </div>
+              </div>
+            )}
+          </div>
 
             {/* 字幕样式设置面板（预览与导出同口径，持久化） */}
             {subtitlePanelOpen && (
-              <div className="studio-panel absolute bottom-[92px] right-3.5 z-20 flex w-[264px] flex-col gap-3 rounded-xl p-4 shadow-[0_10px_36px_rgba(15,23,42,0.18)]">
+              <div className="studio-panel absolute bottom-[92px] right-3.5 z-30 flex max-h-[calc(100%-120px)] w-[264px] flex-col gap-3 overflow-y-auto rounded-xl p-4 shadow-[0_10px_36px_rgba(15,23,42,0.18)]">
                 <div className="flex items-center justify-between">
                   <span className="text-[13px] font-bold text-(--ink)">字幕样式</span>
                   <button

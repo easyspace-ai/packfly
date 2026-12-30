@@ -80,11 +80,12 @@ import {
 } from '../types/pack';
 import { getLayerStepMm } from '../utils/packMath';
 import {
-  demoAspectDistFactor,
+  EXPORT_ASPECTS,
   type DemoFrame,
   type DemoLayerId,
   type ExportAspectId,
 } from '../utils/demoTimeline';
+import { DEMO_FRAME_BOTTOM_RESERVE, fitDemoCameraDistance } from '../utils/demoFraming';
 import { clipPolygonAxis, domeRect, lidHeightAt, normalizeLid, stepRiserSpan } from '../utils/lid';
 import { rectOutline } from '../utils/outline';
 import {
@@ -293,7 +294,7 @@ export function PackViewport3D(props: PackViewportProps) {
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.07;
     controls.minDistance = 1.6;
-    controls.maxDistance = 18;
+    controls.maxDistance = 60; // 竖版 fit-to-frame 距离可达 ~21+，上限须放行
     controls.maxPolarAngle = Math.PI - 0.02;
     controls.target.set(0, 0.8, 0);
 
@@ -344,7 +345,7 @@ export function PackViewport3D(props: PackViewportProps) {
     floorMesh.receiveShadow = true;
     scene.add(floorMesh);
 
-    const gridGeo = new THREE.PlaneGeometry(24, 24);
+    const gridGeo = new THREE.PlaneGeometry(40, 40);
     gridGeo.rotateX(-Math.PI / 2);
     const gridMat = new THREE.MeshBasicMaterial({
       map: textures.studioGrid,
@@ -1028,11 +1029,15 @@ export function PackViewport3D(props: PackViewportProps) {
       demoMatOrig.clear();
     }
     let demoWasActive = false;
+    let demoFitDist = 0; // 诊断：最近一次 fit-to-frame 距离
     function applyDemoFrameState() {
       const frame = propsRef.current.demoFrame;
       if (!frame) {
         if (demoWasActive) {
           demoWasActive = false;
+          const fog = scene.fog as THREE.Fog;
+          fog.near = 14;
+          fog.far = 34;
           restoreDemoMaterials();
           // 恢复电芯组位置/显隐与层显隐（下一次 updateLayerOffsets+rebuild 口径）
           for (const g of cellGroupsById.values()) g.visible = true;
@@ -1109,26 +1114,66 @@ export function PackViewport3D(props: PackViewportProps) {
         }
       }
       numbersLayer.visible = visible.has('cells') && frame.cellReveal >= 0.999 && p.visibility.numbers;
-      // 演示相机：球坐标机位平滑跟随（用户拖动时 App 关闭 demoCameraActive）
+      // 演示相机：球坐标机位平滑跟随（用户拖动时 App 关闭 demoCameraActive）。
+      // 距离按包围盒 fit-to-frame（取景框即导出裁切区）：整包含环绕最大投影
+      // 完整入框，竖版主体宽约占框宽 88%；缩放 100% = 适配构图。
       if (propsRef.current.demoCameraActive && !activeDrag) {
+        // 脚本相机接管必须取消视角预设动画，否则两者每帧互拉、距离收敛不到 fit
+        cameraAnim.active = false;
         const enc = p.enclosure;
         const outW = (enc.innerW + enc.wallT * 2) * MM;
         const outD = (enc.innerD + enc.wallT * 2) * MM;
         const outH = (enc.innerH + enc.wallT * 2) * MM;
-        const maxSpan = Math.max(outW, outD, outH * 1.4, 2.2);
+        const aspect = EXPORT_ASPECTS[propsRef.current.demoAspect ?? 'landscape'];
+        const e = frame.explode;
+        // 爆炸展开上下量与 updateLayerOffsets 同口径（托盘 -0.45e / 盖板 +1.28e）
+        const yMin = -0.45 * e;
+        const yMax = outH + 1.28 * e;
+        const targetY = (yMin + yMax) / 2;
+        const fitDist = fitDemoCameraDistance({
+          boxW: outW,
+          boxD: outD,
+          yMin,
+          yMax,
+          targetY,
+          fovDeg: camera.fov,
+          viewportW: container?.clientWidth || window.innerWidth,
+          viewportH: container?.clientHeight || window.innerHeight,
+          aspectW: aspect.width,
+          aspectH: aspect.height,
+          elevationDeg: frame.camera.elevationDeg,
+          fillWidth: 0.88,
+          // 竖版给顶部参数卡/底部字幕留带；横版高度占满些不退化
+          fillHeight: aspect.id === 'vertical' ? 0.66 : 0.86,
+          bottomReserve: DEMO_FRAME_BOTTOM_RESERVE,
+        });
+        demoFitDist = fitDist;
         const zoom = Math.max(0.2, propsRef.current.demoZoomScale ?? 1);
-        const aspectFactor = demoAspectDistFactor(propsRef.current.demoAspect ?? 'landscape');
-        const dist = (maxSpan * 1.65 * frame.camera.distScale * aspectFactor) / zoom;
+        const dist = (fitDist * frame.camera.distScale) / zoom;
+        // 雾效随距离后移：竖版远机位下主体不被雾吃掉，地面远边仍渐隐
+        const fog = scene.fog as THREE.Fog;
+        fog.near = dist * 1.15;
+        fog.far = dist * 2.6;
         const az = THREE.MathUtils.degToRad(frame.camera.azimuthDeg);
         const el = THREE.MathUtils.degToRad(frame.camera.elevationDeg);
-        const targetY = outH * 0.44;
-        _vec3.set(
-          Math.sin(az) * Math.cos(el) * dist,
-          targetY + Math.sin(el) * dist,
-          Math.cos(az) * Math.cos(el) * dist,
-        );
-        camera.position.lerp(_vec3, 0.16);
+        // 球坐标跟随（方位/俯仰/距离分别插值）：低帧率环绕时相机沿弧线走，
+        // 不切弦穿进主体（位置向量 lerp 在软件渲染低帧率下会钻进箱体）
         controls.target.lerp(_vec3b.set(0, targetY, 0), 0.16);
+        _vec3.copy(camera.position).sub(controls.target);
+        const curDist = Math.max(0.1, _vec3.length());
+        const curEl = Math.asin(THREE.MathUtils.clamp(_vec3.y / curDist, -1, 1));
+        const curAz = Math.atan2(_vec3.x, _vec3.z);
+        let dAz = az - curAz;
+        while (dAz > Math.PI) dAz -= Math.PI * 2;
+        while (dAz < -Math.PI) dAz += Math.PI * 2;
+        const nextAz = curAz + dAz * 0.16;
+        const nextEl = curEl + (el - curEl) * 0.16;
+        const nextDist = curDist + (dist - curDist) * 0.16;
+        camera.position.set(
+          controls.target.x + Math.sin(nextAz) * Math.cos(nextEl) * nextDist,
+          controls.target.y + Math.sin(nextEl) * nextDist,
+          controls.target.z + Math.cos(nextAz) * Math.cos(nextEl) * nextDist,
+        );
       }
     }
 
@@ -1288,6 +1333,7 @@ export function PackViewport3D(props: PackViewportProps) {
           cameraDistance: camera.position.distanceTo(controls.target),
           demoZoom: propsRef.current.demoZoomScale ?? 1,
           demoAspect: propsRef.current.demoAspect ?? null,
+          demoFitDist,
         };
         projectLabelsNow();
         drawAxisGizmo();
