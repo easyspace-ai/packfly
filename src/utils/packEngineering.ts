@@ -12,7 +12,7 @@ import {
   PackSnapshot,
   PackStats,
 } from '../types/pack';
-import { COMPONENT_SPECS } from './enclosureComponents';
+import { COMPONENT_SPECS, getComponentVariant, getEffectiveSpec } from './enclosureComponents';
 import { computeBusbarSegments, getCellFootprintMm, getSeriesColor, round2 } from './packMath';
 import { cellFitsOutline, isSimplePolygon, polygonArea } from './outline';
 import type { PriceOverrides } from '../data/prices';
@@ -484,7 +484,7 @@ export function computeBom(params: {
     weightKg: shellKg,
   });
 
-  // 7. Mounted Panel Components aggregated by type
+  // 7. Mounted Panel Components aggregated by type + variant
   const compPrices: Record<string, { price: number; kg: number }> = {
     soc_display: { price: 48, kg: 0.09 },
     power_switch: { price: 18, kg: 0.05 },
@@ -493,24 +493,34 @@ export function computeBom(params: {
     charge_port: { price: 22, kg: 0.06 },
     handle: { price: 26, kg: 0.24 },
     breather: { price: 14, kg: 0.02 },
+    voltmeter: { price: 35, kg: 0.12 },
+    waterproof_gland: { price: 8, kg: 0.05 },
+    hv_connector: { price: 68, kg: 0.18 },
+    label: { price: 3, kg: 0.01 },
   };
-  const compCounts = new Map<string, number>();
+  const compGroups = new Map<string, { qty: number; sample: (typeof components)[number] }>();
   for (const c of components) {
-    compCounts.set(c.type, (compCounts.get(c.type) ?? 0) + 1);
+    const key = `${c.type}:${c.variantId ?? ''}`;
+    const g = compGroups.get(key);
+    if (g) g.qty += 1;
+    else compGroups.set(key, { qty: 1, sample: c });
   }
-  compCounts.forEach((qty, type) => {
-    const cs = COMPONENT_SPECS[type as keyof typeof COMPONENT_SPECS];
-    const meta = compPrices[type] ?? { price: 20, kg: 0.05 };
+  compGroups.forEach(({ qty, sample }, key) => {
+    const cs = getEffectiveSpec(sample);
+    const variant = getComponentVariant(sample);
+    const meta = compPrices[sample.type] ?? { price: 20, kg: 0.05 };
+    const unitPrice = variant?.priceCny ?? meta.price;
+    const unitKg = variant?.weightKg ?? meta.kg;
     items.push({
-      id: `bom_comp_${type}`,
+      id: `bom_comp_${key}`,
       category: '面板组件',
-      name: cs.name,
+      name: variant ? `${COMPONENT_SPECS[sample.type].name} · ${variant.label}` : cs.name,
       spec: `开孔 ${cs.widthMm}×${cs.heightMm} mm · 纵深 ${cs.internalDepthMm}mm`,
       qty,
       unit: '件',
-      unitPriceCny: meta.price,
-      subtotalCny: round2(qty * meta.price),
-      weightKg: round2(qty * meta.kg),
+      unitPriceCny: unitPrice,
+      subtotalCny: round2(qty * unitPrice),
+      weightKg: round2(qty * unitKg),
     });
   });
 

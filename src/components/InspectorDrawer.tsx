@@ -40,7 +40,15 @@ import {
   COMPONENT_SPECS,
   ENCLOSURE_COLOR_PRESETS,
   FACE_LABELS,
+  getComponentVariant,
+  getEffectiveSpec,
 } from '../utils/enclosureComponents';
+import {
+  deriveSurfaces,
+  mountableSurfaces,
+  resolveComponentSurface,
+  surfaceLabel,
+} from '../utils/surfaces';
 import { ThermalBusbarEstimate } from '../utils/packEngineering';
 import { CELL_SPECS, getSeriesColor } from '../utils/packMath';
 import type { PackSnapshot } from '../types/pack';
@@ -86,7 +94,7 @@ interface InspectorDrawerProps {
   componentValidations: Record<string, EnclosureComponentValidation>;
   selectedComponentId: string | null;
   onSelectComponent: (id: string | null) => void;
-  onAddComponent: (type: EnclosureComponentType, face: EnclosureFace) => void;
+  onAddComponent: (type: EnclosureComponentType, surfaceId: string, variantId?: string) => void;
   onUpdateComponent: (id: string, patch: Partial<EnclosureComponentInstance>) => void;
   onDeleteComponent: (id: string) => void;
   visibility: VisibilityConfig;
@@ -135,15 +143,17 @@ const SHAPE_OPTIONS: Array<{ id: EnclosureShape; label: string; desc: string }> 
 
 const COMPONENT_ORDER: EnclosureComponentType[] = [
   'soc_display',
+  'voltmeter',
   'power_switch',
+  'hv_connector',
   'anderson',
   'charge_port',
+  'waterproof_gland',
   'estop_switch',
   'handle',
   'breather',
+  'label',
 ];
-
-const FACE_ORDER: EnclosureFace[] = ['front', 'top', 'left', 'right', 'back'];
 const CUTOUT_FACE_OPTIONS: Array<{ id: CutoutFace; label: string }> = [
   { id: 'front', label: '前面' },
   { id: 'back', label: '后面' },
@@ -168,7 +178,8 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
   };
   const [sInput, setSInput] = useState(props.genSeries);
   const [pInput, setPInput] = useState(props.genParallel);
-  const [targetFace, setTargetFace] = useState<EnclosureFace>('front');
+  const [targetSurfaceId, setTargetSurfaceId] = useState<string>('');
+  const [paletteType, setPaletteType] = useState<EnclosureComponentType>('handle');
   const [cutoutFace, setCutoutFace] = useState<CutoutFace>('front');
 
   useEffect(() => {
@@ -180,6 +191,12 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
 
   const { stats, clearance, selectedCell, components, componentValidations, selectedComponentId } = props;
   const selectedComp = components.find((c) => c.id === selectedComponentId) ?? null;
+  const surfaces = mountableSurfaces(deriveSurfaces(props.enclosure, props.outline));
+  const effectiveTargetSurfaceId =
+    surfaces.find((x) => x.id === targetSurfaceId)?.id ??
+    surfaces.find((x) => x.legacyFace === 'front')?.id ??
+    surfaces[0]?.id ??
+    'TOP';
 
   return (
     <aside
@@ -544,22 +561,67 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-[#475569]">安装面</span>
                   <select
-                    value={selectedComp.face}
-                    onChange={(e) =>
+                    value={resolveComponentSurface(selectedComp, surfaces).id}
+                    onChange={(e) => {
+                      const surf = surfaces.find((x) => x.id === e.target.value);
                       props.onUpdateComponent(selectedComp.id, {
-                        face: e.target.value as EnclosureFace,
-                        u: 0,
-                        v: 0,
-                      })
-                    }
-                    className="rounded border border-[#d1dae5] bg-white px-2 py-1 text-xs text-[#111827]"
+                        surfaceId: e.target.value,
+                        face: surf?.legacyFace && surf.legacyFace !== 'bottom'
+                          ? surf.legacyFace
+                          : selectedComp.face,
+                        u: surf ? (surf.uMin + surf.uMax) / 2 : 0,
+                        v: surf && surf.kind !== 'top' ? 0 : surf ? (surf.vMin + surf.vMax) / 2 : 0,
+                      });
+                    }}
+                    className="max-w-[190px] rounded border border-[#d1dae5] bg-white px-2 py-1 text-xs text-[#111827]"
                   >
-                    {FACE_ORDER.map((f) => (
-                      <option key={f} value={f}>
-                        {FACE_LABELS[f]}
+                    {surfaces.map((surf) => (
+                      <option key={surf.id} value={surf.id}>
+                        {surfaceLabel(surf)}
                       </option>
                     ))}
                   </select>
+                </div>
+
+                {COMPONENT_SPECS[selectedComp.type].variants && (
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#475569]">规格</span>
+                    <select
+                      value={getComponentVariant(selectedComp)?.id ?? ''}
+                      onChange={(e) =>
+                        props.onUpdateComponent(selectedComp.id, { variantId: e.target.value })
+                      }
+                      className="max-w-[210px] rounded border border-[#d1dae5] bg-white px-2 py-1 text-xs text-[#111827]"
+                    >
+                      {COMPONENT_SPECS[selectedComp.type].variants!.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                          {v.sub ? ` · ${v.sub}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-[#475569]">位置 mm</span>
+                  {(['u', 'v'] as const).map((key) => (
+                    <label key={key} className="flex items-center gap-1 text-[#64748b]">
+                      {key}
+                      <input
+                        type="number"
+                        className="w-16 rounded border border-[#d1dae5] bg-white px-1.5 py-1 font-mono-num text-[11.5px] text-[#111827]"
+                        value={Math.round(selectedComp[key])}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (Number.isFinite(val)) {
+                            props.onUpdateComponent(selectedComp.id, { [key]: val });
+                          }
+                        }}
+                      />
+                    </label>
+                  ))}
+                  <span className="text-[11px] text-[#94a3b8]">或在 3D 里拖到任意面</span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-1.5">
@@ -587,7 +649,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
 
                 {(() => {
                   const v = componentValidations[selectedComp.id];
-                  const need = COMPONENT_SPECS[selectedComp.type].internalDepthMm;
+                  const need = getEffectiveSpec(selectedComp).internalDepthMm;
                   if (!v) return null;
                   if (v.internalConflict) {
                     return (
@@ -619,45 +681,77 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
               </div>
             )}
 
-            {/* Add Panel Component Palette */}
+            {/* Component variant selection panel */}
             <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12.5px] font-semibold text-[#111827]">添加箱体组件</span>
+                <span className="text-[12.5px] font-semibold text-[#111827]">组件库 · 规格选型</span>
                 <select
-                  value={targetFace}
-                  onChange={(e) => setTargetFace(e.target.value as EnclosureFace)}
-                  className="rounded border border-[#d1dae5] bg-white px-2 py-0.5 text-[11.5px] text-[#111827]"
+                  value={effectiveTargetSurfaceId}
+                  onChange={(e) => setTargetSurfaceId(e.target.value)}
+                  className="max-w-[170px] rounded border border-[#d1dae5] bg-white px-2 py-0.5 text-[11.5px] text-[#111827]"
                 >
-                  {FACE_ORDER.map((f) => (
-                    <option key={f} value={f}>
-                      放到 {FACE_LABELS[f].slice(0, 2)}
+                  {surfaces.map((surf) => (
+                    <option key={surf.id} value={surf.id}>
+                      放到 {surfaceLabel(surf)}
                     </option>
                   ))}
                 </select>
               </div>
+              {/* type tabs */}
+              <div className="flex flex-wrap gap-1">
+                {COMPONENT_ORDER.map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => setPaletteType(type)}
+                    className={`rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                      paletteType === type
+                        ? 'border-[#2563eb] bg-[#2563eb] text-white'
+                        : 'border-[#d8e0e8] bg-white text-[#334155] hover:bg-[#f1f5f9]'
+                    }`}
+                  >
+                    {COMPONENT_SPECS[type].shortName}
+                  </button>
+                ))}
+              </div>
+              {/* variant cards */}
               <div className="grid grid-cols-2 gap-1.5">
-                {COMPONENT_ORDER.map((type) => {
-                  const cs = COMPONENT_SPECS[type];
+                {(COMPONENT_SPECS[paletteType].variants ?? [undefined]).map((variant) => {
+                  const cs = COMPONENT_SPECS[paletteType];
+                  const w = variant?.widthMm ?? cs.widthMm;
+                  const h = variant?.heightMm ?? cs.heightMm;
+                  const depth = variant?.internalDepthMm ?? cs.internalDepthMm;
                   return (
                     <button
-                      key={type}
+                      key={variant?.id ?? 'default'}
                       type="button"
-                      onClick={() => props.onAddComponent(type, targetFace)}
-                      className="flex items-center justify-between rounded-lg border border-[#d8e0e8] bg-white px-2.5 py-2 text-left transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                      onClick={() =>
+                        props.onAddComponent(paletteType, effectiveTargetSurfaceId, variant?.id)
+                      }
+                      className="rounded-lg border border-[#d8e0e8] bg-white px-2.5 py-2 text-left transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
                     >
-                      <div className="min-w-0">
-                        <div className="truncate text-[11.5px] font-semibold text-[#111827]">
-                          {cs.shortName}
+                      <div className="flex items-start justify-between gap-1">
+                        <div className="min-w-0">
+                          <div className="truncate text-[11.5px] font-semibold text-[#111827]">
+                            {variant?.label ?? cs.name}
+                          </div>
+                          <div className="truncate text-[11px] text-[#64748b]">
+                            {variant?.sub ?? cs.description}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[#64748b] font-mono-num">
+                            {w}×{h}mm · 深 {depth}mm
+                            {variant?.priceCny !== undefined ? ` · ¥${variant.priceCny}` : ''}
+                          </div>
                         </div>
-                        <div className="text-[11.5px] text-[#64748b] font-mono-num">
-                          深 {cs.internalDepthMm}mm
-                        </div>
+                        <Plus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#475569]" />
                       </div>
-                      <Plus className="h-3.5 w-3.5 shrink-0 text-[#475569]" />
                     </button>
                   );
                 })}
               </div>
+              <p className="text-[11px] leading-relaxed text-[#94a3b8]">
+                规格为行业通用尺寸录入（待供应商校准）；添加后可在 3D 里拖到任意面片，含异形凹口壁与顶盖。
+              </p>
             </div>
 
             {/* Mounted Components List */}
@@ -685,7 +779,8 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                           {COMPONENT_SPECS[c.type].shortName}
                         </span>
                         <span className="text-[11.5px] text-[#64748b]">
-                          {FACE_LABELS[c.face].slice(0, 2)}
+                          {surfaceLabel(resolveComponentSurface(c, surfaces))}
+                          {getComponentVariant(c) ? ` · ${getComponentVariant(c)!.label}` : ''}
                         </span>
                       </div>
                       <span

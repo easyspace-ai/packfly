@@ -1,3 +1,4 @@
+import { normalizeComponents } from '../utils/surfaces';
 import type {
   CellInstance,
   CutoutFace,
@@ -51,6 +52,10 @@ const COMPONENT_TYPES: EnclosureComponentType[] = [
   'charge_port',
   'handle',
   'breather',
+  'voltmeter',
+  'waterproof_gland',
+  'hv_connector',
+  'label',
 ];
 
 type Obj = Record<string, unknown>;
@@ -146,10 +151,18 @@ function parseComponent(c: Checker, v: unknown, i: number): EnclosureComponentIn
   const u = c.num(`${path}.u`, v.u, -MAX_COORD_MM, MAX_COORD_MM);
   const vv = c.num(`${path}.v`, v.v, -MAX_COORD_MM, MAX_COORD_MM);
   const rotDeg = c.num(`${path}.rotDeg`, v.rotDeg, -360, 360);
+  // surfaceId/variantId 可选（旧数据无此字段，靠 face 迁移）
+  const surfaceId =
+    v.surfaceId === undefined ? undefined : c.str(`${path}.surfaceId`, v.surfaceId, 16);
+  const variantId =
+    v.variantId === undefined ? undefined : c.str(`${path}.variantId`, v.variantId, 64);
   if (id === undefined || type === undefined || face === undefined || u === undefined || vv === undefined || rotDeg === undefined) {
     return undefined;
   }
-  return { id, type, face, u, v: vv, rotDeg };
+  const comp: EnclosureComponentInstance = { id, type, face, u, v: vv, rotDeg };
+  if (surfaceId !== undefined) comp.surfaceId = surfaceId;
+  if (variantId !== undefined) comp.variantId = variantId;
+  return comp;
 }
 
 function parseCutout(c: Checker, v: unknown, i: number): EnclosureCutout | undefined {
@@ -195,6 +208,9 @@ function parseCutout(c: Checker, v: unknown, i: number): EnclosureCutout | undef
     return undefined;
   }
   const cutout: EnclosureCutout = { id, label, face, shape, widthMm, heightMm, u, v: vv };
+  if (typeof v.surfaceId === 'string' && v.surfaceId.length <= 16) {
+    cutout.surfaceId = v.surfaceId;
+  }
   if (cornerRadiusMm !== undefined) cutout.cornerRadiusMm = cornerRadiusMm;
   if (points !== undefined) cutout.points = points;
   if (conflict !== undefined) cutout.conflict = conflict;
@@ -499,7 +515,10 @@ export function parsePackSnapshot(input: unknown): ParsePackSnapshotResult {
   if (enclosureColors !== undefined) snapshot.enclosureColors = enclosureColors;
   if (enclosureAutoFit !== undefined) snapshot.enclosureAutoFit = enclosureAutoFit;
   if (logoText !== undefined) snapshot.logoText = logoText;
-  if (components !== undefined) snapshot.components = components;
+  if (components !== undefined) {
+    // 旧数据只有 face：迁移到面片口径（补 surfaceId，face 同步为派生值）
+    snapshot.components = normalizeComponents(components, enclosure, outline);
+  }
   if (cutouts !== undefined) snapshot.cutouts = cutouts;
   if (manualLinks !== undefined) snapshot.manualLinks = manualLinks;
   if (customCell !== undefined) snapshot.customCell = customCell;

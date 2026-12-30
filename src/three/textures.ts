@@ -175,3 +175,228 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     },
   };
 }
+
+/* ================= 质感纹理（程序化自绘，单例缓存） =================
+   喷塑橘皮 / 滚花 / 编织线 / 表盘 / 按钮图标 / 参数贴标 / 梅花螺钉头。
+   全部 canvas 自绘、无外部素材；按 key 缓存，组件重建不重复生成。 */
+const realismCache = new Map<string, THREE.CanvasTexture>();
+
+function cachedTex(
+  key: string,
+  w: number,
+  h: number,
+  draw: (g: CanvasRenderingContext2D, w: number, h: number) => void,
+  opts: { srgb?: boolean; repeat?: [number, number] } = {},
+): THREE.CanvasTexture {
+  const hit = realismCache.get(key);
+  if (hit) return hit;
+  const { canvas, ctx } = makeCanvas(w, h);
+  draw(ctx, w, h);
+  const tex = new THREE.CanvasTexture(canvas);
+  if (opts.srgb !== false) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  if (opts.repeat) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(opts.repeat[0], opts.repeat[1]);
+  }
+  tex.userData.shared = true;
+  realismCache.set(key, tex);
+  return tex;
+}
+
+/** 喷塑橘皮 bump（箱体/盖板）。 */
+export function getPowderBump(): THREE.CanvasTexture {
+  return cachedTex(
+    'powder',
+    512,
+    512,
+    (g, w, h) => {
+      g.fillStyle = '#808080';
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 26000; i++) {
+        const v = 105 + Math.floor(Math.random() * 55);
+        g.fillStyle = `rgb(${v},${v},${v})`;
+        g.beginPath();
+        g.arc(Math.random() * w, Math.random() * h, 0.6 + Math.random() * 1.7, 0, 7);
+        g.fill();
+      }
+    },
+    { srgb: false, repeat: [6, 6] },
+  );
+}
+
+/** 滚花 bump（航空插座/接头螺母）。 */
+export function getKnurlBump(): THREE.CanvasTexture {
+  return cachedTex(
+    'knurl',
+    256,
+    256,
+    (g, w, h) => {
+      g.fillStyle = '#7a7a7a';
+      g.fillRect(0, 0, w, h);
+      g.lineWidth = 5;
+      for (let i = -h; i < w + h; i += 14) {
+        g.strokeStyle = '#b5b5b5';
+        g.beginPath();
+        g.moveTo(i, 0);
+        g.lineTo(i + h, h);
+        g.stroke();
+        g.strokeStyle = '#4a4a4a';
+        g.beginPath();
+        g.moveTo(i + h, 0);
+        g.lineTo(i, h);
+        g.stroke();
+      }
+    },
+    { srgb: false, repeat: [8, 1] },
+  );
+}
+
+/** 编织线套管（防水接头出线）。 */
+export function getBraidTexture(base: string, hi: string): THREE.CanvasTexture {
+  return cachedTex(
+    `braid:${base}:${hi}`,
+    256,
+    256,
+    (g, w, h) => {
+      g.fillStyle = base;
+      g.fillRect(0, 0, w, h);
+      g.lineWidth = 7;
+      for (let i = -h; i < w + h; i += 16) {
+        g.strokeStyle = hi;
+        g.beginPath();
+        g.moveTo(i, 0);
+        g.lineTo(i + h, h);
+        g.stroke();
+        g.strokeStyle = 'rgba(0,0,0,.45)';
+        g.beginPath();
+        g.moveTo(i + 8, 0);
+        g.lineTo(i + 8 + h, h);
+        g.stroke();
+        g.strokeStyle = hi;
+        g.beginPath();
+        g.moveTo(i + h, 0);
+        g.lineTo(i, h);
+        g.stroke();
+        g.strokeStyle = 'rgba(0,0,0,.45)';
+        g.beginPath();
+        g.moveTo(i + h + 8, 0);
+        g.lineTo(i + 8, h);
+        g.stroke();
+      }
+    },
+    { repeat: [10, 2] },
+  );
+}
+
+/** 圆形电压表表盘（满量程按整包电压取整档）。 */
+export function getDialTexture(maxV: number): THREE.CanvasTexture {
+  return cachedTex(`dial:${maxV}`, 512, 512, (g) => {
+    g.fillStyle = '#f7f5ef';
+    g.beginPath();
+    g.arc(256, 256, 250, 0, 7);
+    g.fill();
+    g.strokeStyle = '#222';
+    g.lineWidth = 6;
+    g.beginPath();
+    g.arc(256, 256, 244, 0, 7);
+    g.stroke();
+    const step = maxV / 10;
+    for (let i = 0; i <= 10; i++) {
+      const v = i * step;
+      const a = Math.PI * 0.75 + (i / 10) * Math.PI * 1.5;
+      g.strokeStyle = i >= 8 ? '#c0271e' : '#222';
+      g.lineWidth = i % 2 ? 3 : 6;
+      g.beginPath();
+      g.moveTo(256 + Math.cos(a) * 196, 256 + Math.sin(a) * 196);
+      g.lineTo(256 + Math.cos(a) * 224, 256 + Math.sin(a) * 224);
+      g.stroke();
+      g.fillStyle = '#222';
+      g.font = 'bold 38px sans-serif';
+      g.textAlign = 'center';
+      g.fillText(String(Math.round(v)), 256 + Math.cos(a) * 155, 256 + Math.sin(a) * 155 + 13);
+    }
+    g.font = '34px sans-serif';
+    g.fillStyle = '#555';
+    g.fillText('V 直流电压', 256, 356);
+    g.textAlign = 'left';
+  });
+}
+
+/** 金属按钮图标面。 */
+export function getButtonIconTexture(icon: string): THREE.CanvasTexture {
+  return cachedTex(`btn:${icon}`, 256, 256, (g) => {
+    g.fillStyle = '#20242a';
+    g.beginPath();
+    g.arc(128, 128, 128, 0, 7);
+    g.fill();
+    g.fillStyle = '#e8edf3';
+    g.font = `bold ${icon.length > 1 ? 74 : 100}px sans-serif`;
+    g.textAlign = 'center';
+    g.fillText(icon, 128, 128 + (icon.length > 1 ? 27 : 36));
+    g.textAlign = 'left';
+  });
+}
+
+/** 沉头梅花螺钉头。 */
+export function getTorxTexture(): THREE.CanvasTexture {
+  return cachedTex('torx', 128, 128, (g, w, h) => {
+    g.fillStyle = '#c9ced4';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#3c4249';
+    g.translate(w / 2, h / 2);
+    g.beginPath();
+    for (let i = 0; i < 12; i++) {
+      const r = i % 2 ? 16 : 30;
+      const a = (i * Math.PI) / 6;
+      if (i) g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      else g.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    g.closePath();
+    g.fill();
+  });
+}
+
+export interface LabelParams {
+  model: string;
+  spec: string;
+  energy: string;
+  date: string;
+}
+
+/** 参数贴标面（由当前方案自动填充）。 */
+export function getLabelTexture(p: LabelParams): THREE.CanvasTexture {
+  return cachedTex(`label:${p.model}|${p.spec}|${p.energy}|${p.date}`, 640, 400, (g, w, h) => {
+    g.fillStyle = '#f4f6f8';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#16324f';
+    g.fillRect(0, 0, w, 64);
+    g.fillStyle = '#fff';
+    g.font = 'bold 34px sans-serif';
+    g.fillText('锂离子电池组  LITHIUM BATTERY', 24, 43);
+    const rows: Array<[string, string]> = [
+      ['型号 Model', p.model],
+      ['规格 Spec', p.spec],
+      ['电量 Energy', p.energy],
+      ['生产日期', p.date],
+    ];
+    rows.forEach((r, i) => {
+      const y = 122 + i * 62;
+      g.fillStyle = '#5a6b7c';
+      g.font = '26px sans-serif';
+      g.fillText(r[0], 24, y);
+      g.fillStyle = '#141c26';
+      g.font = 'bold 30px sans-serif';
+      g.fillText(r[1], 230, y);
+      g.strokeStyle = '#dde3e9';
+      g.beginPath();
+      g.moveTo(24, y + 14);
+      g.lineTo(w - 24, y + 14);
+      g.stroke();
+    });
+    g.strokeStyle = '#16324f';
+    g.lineWidth = 5;
+    g.strokeRect(3, 3, w - 6, h - 6);
+  });
+}

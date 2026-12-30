@@ -413,6 +413,19 @@ function buildIrregularUnfoldDxf(
   };
   let unmapped = 0;
   for (const cut of cutouts) {
+    // 面片口径开孔：surfaceId=S<n> 直接落到对应展开段（u 自段中心、沿 uAxis=-边向）
+    if (cut.surfaceId && /^S\d+$/.test(cut.surfaceId)) {
+      const seg = segments[Number(cut.surfaceId.slice(1)) - 1];
+      if (seg) {
+        const along = seg.lengthMm / 2 - cut.u;
+        if (along >= 0 && along <= seg.lengthMm) {
+          out += cutoutAt(cut, seg.startMm + along, flap / 2 + cut.v, true);
+          continue;
+        }
+      }
+      unmapped++;
+      continue;
+    }
     const face = faceAxis[cut.face];
     if (!face) continue; // bottom/top handled on the plates
     let placed = false;
@@ -571,6 +584,26 @@ function buildOnePieceUnfoldDxf(
     }
     if (cut.face === 'top') {
       out += cutoutAt(cut, cut.u - bbox.minX + flap, cut.v - bbox.minZ + lidYBase, false);
+      continue;
+    }
+    if (cut.surfaceId && /^S\d+$/.test(cut.surfaceId)) {
+      const seg = segments[Number(cut.surfaceId.slice(1)) - 1];
+      if (seg) {
+        const along = seg.lengthMm / 2 - cut.u;
+        if (along >= 0 && along <= seg.lengthMm) {
+          const dir = {
+            x: (seg.to.x - seg.from.x) / (seg.lengthMm || 1),
+            z: (seg.to.z - seg.from.z) / (seg.lengthMm || 1),
+          };
+          const outDist = flap / 2 + cut.v;
+          const fx = seg.from.x + dir.x * along + seg.outwardNormal.x * outDist;
+          const fz = seg.from.z + dir.z * along + seg.outwardNormal.z * outDist;
+          const [px2, py2] = P({ x: fx, z: fz });
+          out += cutoutAt(cut, px2, py2, true);
+          continue;
+        }
+      }
+      unmapped++;
       continue;
     }
     const face = faceAxis[cut.face];

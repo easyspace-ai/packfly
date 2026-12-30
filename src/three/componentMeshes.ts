@@ -3,10 +3,25 @@ import {
   EnclosureComponentInstance,
   EnclosureDims,
   EnclosureFace,
+  OutlinePoint,
   PackStats,
 } from '../types/pack';
-import { COMPONENT_SPECS } from '../utils/enclosureComponents';
+import { getEffectiveSpec } from '../utils/enclosureComponents';
+import {
+  EnclosureSurface,
+  deriveSurfaces,
+  pointOnSurface,
+  resolveComponentSurface,
+  uvFromPoint,
+} from '../utils/surfaces';
 import { MM, createBeveledPlateGeometry } from './geometry';
+import {
+  getBraidTexture,
+  getButtonIconTexture,
+  getDialTexture,
+  getKnurlBump,
+  getLabelTexture,
+} from './textures';
 
 /**
  * Generates a crisp live LCD/OLED State-of-Charge display CanvasTexture showing
@@ -66,76 +81,56 @@ export function createSocScreenTexture(stats: PackStats): THREE.CanvasTexture {
 }
 
 /**
- * Computes world position and rotation Euler for a component mounted on any enclosure face.
- * Local component +Z points OUTWARD from the mounting face; -Z protrudes INSIDE the enclosure.
+ * Computes world position and quaternion for a component on its surface
+ * (sidewall segment / notch wall / lid). Local +Z points OUTWARD.
  */
 export function getComponentWorldTransform(
   comp: EnclosureComponentInstance,
   enclosure: EnclosureDims,
+  outline?: OutlinePoint[],
   lidExplodeOffset = 0,
-): { pos: THREE.Vector3; quat: THREE.Quaternion } {
-  const wall = Math.max(2, enclosure.wallT) * MM;
-  const outW = enclosure.innerW * MM + wall * 2;
-  const outD = enclosure.innerD * MM + wall * 2;
-  const inH = enclosure.innerH * MM;
-  const centerY = wall + inH * 0.5;
-  const u = comp.u * MM;
-  const v = comp.v * MM;
-  const rotRad = (comp.rotDeg * Math.PI) / 180;
-
-  const baseQuat = new THREE.Quaternion();
-  const spinQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rotRad);
-  const pos = new THREE.Vector3();
-
-  switch (comp.face) {
-    case 'front':
-      pos.set(u, centerY + v, outD / 2);
-      baseQuat.setFromEuler(new THREE.Euler(0, 0, 0));
-      break;
-    case 'back':
-      pos.set(-u, centerY + v, -outD / 2);
-      baseQuat.setFromEuler(new THREE.Euler(0, Math.PI, 0));
-      break;
-    case 'right':
-      pos.set(outW / 2, centerY + v, -u);
-      baseQuat.setFromEuler(new THREE.Euler(0, Math.PI / 2, 0));
-      break;
-    case 'left':
-      pos.set(-outW / 2, centerY + v, u);
-      baseQuat.setFromEuler(new THREE.Euler(0, -Math.PI / 2, 0));
-      break;
-    case 'top':
-      pos.set(u, wall + inH + 0.065 + lidExplodeOffset, -v);
-      baseQuat.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
-      break;
-  }
-
-  baseQuat.multiply(spinQuat);
-  return { pos, quat: baseQuat };
+  surfaces?: EnclosureSurface[],
+): { pos: THREE.Vector3; quat: THREE.Quaternion; surface: EnclosureSurface } {
+  const surf = resolveComponentSurface(comp, surfaces ?? deriveSurfaces(enclosure, outline));
+  const p = pointOnSurface(surf, comp.u, comp.v, 0);
+  const pos = new THREE.Vector3(p.x * MM, p.y * MM, p.z * MM);
+  if (surf.kind === 'top') pos.y += lidExplodeOffset;
+  const basis = new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(surf.uAxis.x, surf.uAxis.y, surf.uAxis.z),
+    new THREE.Vector3(surf.vAxis.x, surf.vAxis.y, surf.vAxis.z),
+    new THREE.Vector3(surf.normal.x, surf.normal.y, surf.normal.z),
+  );
+  const quat = new THREE.Quaternion().setFromRotationMatrix(basis);
+  quat.multiply(
+    new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 0, 1),
+      (comp.rotDeg * Math.PI) / 180,
+    ),
+  );
+  return { pos, quat, surface: surf };
 }
 
-/**
- * Helper: convert a world-space point on a given enclosure face back to local (u, v) in mm.
- */
+/** World point (scene units) -> surface-local (u, v) in mm. */
+export function worldToSurfaceUV(
+  surf: EnclosureSurface,
+  worldPt: THREE.Vector3,
+): { u: number; v: number } {
+  return uvFromPoint(surf, {
+    x: worldPt.x / MM,
+    y: worldPt.y / MM,
+    z: worldPt.z / MM,
+  });
+}
+
+/** @deprecated 旧五面口径保留兼容；新代码用 worldToSurfaceUV。 */
 export function worldToFaceUV(
   face: EnclosureFace,
   worldPt: THREE.Vector3,
   enclosure: EnclosureDims,
 ): { u: number; v: number } {
-  const wall = Math.max(2, enclosure.wallT) * MM;
-  const centerY = wall + enclosure.innerH * MM * 0.5;
-  switch (face) {
-    case 'front':
-      return { u: worldPt.x / MM, v: (worldPt.y - centerY) / MM };
-    case 'back':
-      return { u: -worldPt.x / MM, v: (worldPt.y - centerY) / MM };
-    case 'right':
-      return { u: -worldPt.z / MM, v: (worldPt.y - centerY) / MM };
-    case 'left':
-      return { u: worldPt.z / MM, v: (worldPt.y - centerY) / MM };
-    case 'top':
-      return { u: worldPt.x / MM, v: -worldPt.z / MM };
-  }
+  const surfaces = deriveSurfaces(enclosure);
+  const surf = resolveComponentSurface({ face }, surfaces);
+  return worldToSurfaceUV(surf, worldPt);
 }
 
 /**
@@ -144,38 +139,59 @@ export function worldToFaceUV(
  * - Outer hardware extends toward +Z
  * - Rear terminal/clearance body extends toward -Z (visible in xray/cutaway!)
  */
+const sharedCompMats = {
+  darkHousing: new THREE.MeshPhysicalMaterial({
+    color: 0x202730, roughness: 0.42, metalness: 0.1, clearcoat: 0.5, clearcoatRoughness: 0.35,
+  }),
+  metal: new THREE.MeshStandardMaterial({ color: 0xd0d7e0, roughness: 0.28, metalness: 0.95 }),
+  darkMetal: new THREE.MeshStandardMaterial({ color: 0x565d66, roughness: 0.38, metalness: 1 }),
+  redPlastic: new THREE.MeshPhysicalMaterial({
+    color: 0xc23530, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.25,
+  }),
+  orangePlastic: new THREE.MeshPhysicalMaterial({
+    color: 0xe8641c, roughness: 0.38, clearcoat: 0.6, clearcoatRoughness: 0.3,
+  }),
+  rubber: new THREE.MeshStandardMaterial({ color: 0x1b1e22, roughness: 0.88 }),
+  brass: new THREE.MeshStandardMaterial({ color: 0xd1a954, roughness: 0.24, metalness: 0.95 }),
+  copper: new THREE.MeshStandardMaterial({ color: 0xd98a4a, roughness: 0.3, metalness: 1 }),
+  glass: new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, roughness: 0.06, transparent: true, opacity: 0.14, envMapIntensity: 1.6,
+  }),
+  knurled: new THREE.MeshStandardMaterial({
+    color: 0xb9bfc7, roughness: 0.34, metalness: 1, bumpMap: null, bumpScale: 0.6,
+  }),
+};
+Object.values(sharedCompMats).forEach((m) => {
+  m.userData.shared = true;
+});
+let knurlApplied = false;
+function knurledMat(): THREE.MeshStandardMaterial {
+  if (!knurlApplied) {
+    sharedCompMats.knurled.bumpMap = getKnurlBump();
+    sharedCompMats.knurled.needsUpdate = true;
+    knurlApplied = true;
+  }
+  return sharedCompMats.knurled;
+}
+
 export function buildEnclosureComponentGroup(
   comp: EnclosureComponentInstance,
   screenTex: THREE.CanvasTexture | null,
   status: 'ok' | 'edge' | 'conflict',
   isSelected: boolean,
+  stats?: PackStats,
 ): THREE.Group {
   const group = new THREE.Group();
-  const spec = COMPONENT_SPECS[comp.type];
+  const spec = getEffectiveSpec(comp);
+  const vParams = spec.variant?.params ?? {};
   const w = spec.widthMm * MM;
   const h = spec.heightMm * MM;
   const depthIn = spec.internalDepthMm * MM;
 
-  const darkHousingMat = new THREE.MeshStandardMaterial({
-    color: 0x202730,
-    roughness: 0.52,
-    metalness: 0.14,
-  });
-  const metalMat = new THREE.MeshStandardMaterial({
-    color: 0xd0d7e0,
-    roughness: 0.25,
-    metalness: 0.9,
-  });
-  const redPlasticMat = new THREE.MeshStandardMaterial({
-    color: 0xc23530,
-    roughness: 0.36,
-    metalness: 0.06,
-  });
-  const brassMat = new THREE.MeshStandardMaterial({
-    color: 0xd1a954,
-    roughness: 0.24,
-    metalness: 0.9,
-  });
+  const darkHousingMat = sharedCompMats.darkHousing;
+  const metalMat = sharedCompMats.metal;
+  const redPlasticMat = sharedCompMats.redPlastic;
+  const brassMat = sharedCompMats.brass;
 
   // Tag every raycastable mesh with component id
   const tagMesh = (mesh: THREE.Mesh) => {
@@ -202,7 +218,7 @@ export function buildEnclosureComponentGroup(
     const bezelGeo = createBeveledPlateGeometry(w, h, 0.045, 0.035, 0.008);
     bezelGeo.rotateX(Math.PI / 2);
     const bezel = new THREE.Mesh(bezelGeo, darkHousingMat);
-    bezel.position.z = 0.045;
+    bezel.position.z = 0;
     group.add(tagMesh(bezel));
 
     const screenMat = new THREE.MeshStandardMaterial({
@@ -214,8 +230,11 @@ export function buildEnclosureComponentGroup(
       metalness: 0.05,
     });
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.84, h * 0.74), screenMat);
-    screen.position.z = 0.054;
+    screen.position.z = 0.056;
     group.add(tagMesh(screen));
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.9, h * 0.82), sharedCompMats.glass);
+    glass.position.z = 0.063;
+    group.add(glass);
 
     // Tiny corner mounting rivets
     const rivetGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.012, 8);
@@ -227,20 +246,52 @@ export function buildEnclosureComponentGroup(
       [w * 0.44, h * 0.39],
     ].forEach(([rx, ry]) => {
       const r = new THREE.Mesh(rivetGeo, metalMat);
-      r.position.set(rx, ry, 0.052);
+      r.position.set(rx, ry, 0.056);
       group.add(r);
     });
   } else if (comp.type === 'power_switch') {
-    const frameGeo = createBeveledPlateGeometry(w, h, 0.04, 0.025, 0.006);
-    frameGeo.rotateX(Math.PI / 2);
-    const frame = new THREE.Mesh(frameGeo, darkHousingMat);
-    frame.position.z = 0.04;
-    group.add(tagMesh(frame));
-
-    const paddle = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, h * 0.66, 0.07), redPlasticMat);
-    paddle.position.set(0, 0, 0.065);
-    paddle.rotation.y = 0.16;
-    group.add(tagMesh(paddle));
+    if (vParams.style === 'rocker') {
+      const frameGeo = createBeveledPlateGeometry(w, h, 0.04, 0.025, 0.006);
+      frameGeo.rotateX(Math.PI / 2);
+      const frame = new THREE.Mesh(frameGeo, darkHousingMat);
+      frame.position.z = 0;
+      group.add(tagMesh(frame));
+      const paddle = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, h * 0.66, 0.07), redPlasticMat);
+      paddle.position.set(0, 0, 0.065);
+      paddle.rotation.y = 0.16;
+      group.add(tagMesh(paddle));
+    } else {
+      // Ø22 metal lamp-ring push button (variant: lamp color + icon)
+      const lampColor = new THREE.Color(String(vParams.lamp ?? '#22c55e'));
+      const nut = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.32, w * 0.32, 0.05, 6), sharedCompMats.darkMetal);
+      nut.rotation.x = Math.PI / 2;
+      nut.position.z = 0.025;
+      group.add(tagMesh(nut));
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(w * 0.23, 0.013, 12, 40),
+        new THREE.MeshStandardMaterial({
+          color: 0x111111, emissive: lampColor, emissiveIntensity: 2.4, roughness: 0.4,
+        }),
+      );
+      ring.position.z = 0.07;
+      group.add(ring);
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(w * 0.21, w * 0.23, 0.045, 36),
+        sharedCompMats.darkMetal,
+      );
+      cap.rotation.x = Math.PI / 2;
+      cap.position.z = 0.06;
+      group.add(tagMesh(cap));
+      const face = new THREE.Mesh(
+        new THREE.CircleGeometry(w * 0.2, 36),
+        new THREE.MeshStandardMaterial({
+          map: getButtonIconTexture(String(vParams.icon ?? '⏻')),
+          roughness: 0.35, metalness: 0.4,
+        }),
+      );
+      face.position.z = 0.084;
+      group.add(face);
+    }
   } else if (comp.type === 'estop_switch') {
     // Yellow industrial collar plate
     const plate = new THREE.Mesh(
@@ -265,7 +316,7 @@ export function buildEnclosureComponentGroup(
     const flangeGeo = createBeveledPlateGeometry(w, h, 0.03, 0.025, 0.005);
     flangeGeo.rotateX(Math.PI / 2);
     const flange = new THREE.Mesh(flangeGeo, darkHousingMat);
-    flange.position.z = 0.03;
+    flange.position.z = 0;
     group.add(tagMesh(flange));
 
     // Signature red Anderson SB50 polycarbonate shroud
@@ -294,7 +345,7 @@ export function buildEnclosureComponentGroup(
     bezel.position.z = 0.028;
     group.add(tagMesh(bezel));
 
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.41, w * 0.41, 0.095, 24), darkHousingMat);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.41, w * 0.41, 0.095, 24), knurledMat());
     collar.rotation.x = Math.PI / 2;
     collar.position.z = 0.075;
     group.add(tagMesh(collar));
@@ -320,34 +371,177 @@ export function buildEnclosureComponentGroup(
       group.add(p);
     });
   } else if (comp.type === 'handle') {
-    // Dual reinforced mounting brackets
+    // Seat finish by variant: silver / black / chrome / 304
+    const seat = String(vParams.seat ?? 'silver');
+    const seatMat =
+      seat === 'black'
+        ? darkHousingMat
+        : seat === 'chrome'
+          ? new THREE.MeshStandardMaterial({ color: 0xe8edf2, roughness: 0.12, metalness: 1 })
+          : seat === 'steel304'
+            ? new THREE.MeshStandardMaterial({ color: 0xc4c9cf, roughness: 0.42, metalness: 0.95 })
+            : metalMat;
+    const tubeR = vParams.thick ? 0.066 : 0.055;
+    // Recessed base plate + dual mounting brackets
+    const basePlate = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, h * 0.9, 0.03), seatMat);
+    basePlate.position.z = 0.015;
+    group.add(tagMesh(basePlate));
     const bGeo = new THREE.BoxGeometry(0.18, h * 0.92, 0.055);
-    const leftB = new THREE.Mesh(bGeo, darkHousingMat);
+    const leftB = new THREE.Mesh(bGeo, seatMat);
     leftB.position.set(-w * 0.4, 0, 0.028);
-    const rightB = new THREE.Mesh(bGeo, darkHousingMat);
+    const rightB = new THREE.Mesh(bGeo, seatMat);
     rightB.position.set(w * 0.4, 0, 0.028);
     group.add(tagMesh(leftB), tagMesh(rightB));
 
     // Ergonomic tubular bent grip bar
+    const lift = Math.max(0.12, spec.protrusionMm * MM);
     const curve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-w * 0.4, 0, 0.05),
-      new THREE.Vector3(-w * 0.36, 0, 0.19),
-      new THREE.Vector3(w * 0.36, 0, 0.19),
+      new THREE.Vector3(-w * 0.36, 0, lift),
+      new THREE.Vector3(w * 0.36, 0, lift),
       new THREE.Vector3(w * 0.4, 0, 0.05),
     ]);
-    const barGeo = new THREE.TubeGeometry(curve, 18, 0.055, 12, false);
-    const bar = new THREE.Mesh(barGeo, metalMat);
+    const barGeo = new THREE.TubeGeometry(curve, 18, tubeR, 12, false);
+    const bar = new THREE.Mesh(barGeo, seatMat);
     group.add(tagMesh(bar));
+    // Hinge barrels at both feet + rubber grip sleeve on the straight run
+    [-w * 0.4, w * 0.4].forEach((hx) => {
+      const hinge = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.062, 0.062, 0.16, 18),
+        sharedCompMats.darkMetal,
+      );
+      hinge.rotation.z = Math.PI / 2;
+      hinge.position.set(hx, 0, 0.055);
+      group.add(tagMesh(hinge));
+    });
+    const gripCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-w * 0.22, 0, lift + 0.002),
+      new THREE.Vector3(0, 0, lift + 0.006),
+      new THREE.Vector3(w * 0.22, 0, lift + 0.002),
+    ]);
+    const grip = new THREE.Mesh(
+      new THREE.TubeGeometry(gripCurve, 14, tubeR + 0.013, 14, false),
+      sharedCompMats.rubber,
+    );
+    group.add(tagMesh(grip));
   } else if (comp.type === 'breather') {
     const hexBase = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.5, w * 0.5, 0.07, 6), darkHousingMat);
     hexBase.rotation.x = Math.PI / 2;
     hexBase.position.z = 0.035;
     group.add(tagMesh(hexBase));
 
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.36, w * 0.42, 0.045, 18), metalMat);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.36, w * 0.42, 0.045, 18), knurledMat());
     cap.rotation.x = Math.PI / 2;
     cap.position.z = 0.08;
     group.add(tagMesh(cap));
+  } else if (comp.type === 'voltmeter') {
+    const voltage = stats?.nominalVoltage ?? 72;
+    const maxV = Math.max(30, Math.ceil((voltage * 1.25) / 10) * 10);
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.47, w * 0.5, 0.1, 44), metalMat);
+    bezel.rotation.x = Math.PI / 2;
+    bezel.position.z = 0.05;
+    group.add(tagMesh(bezel));
+    const face = new THREE.Mesh(
+      new THREE.CircleGeometry(w * 0.425, 44),
+      new THREE.MeshStandardMaterial({ map: getDialTexture(maxV), roughness: 0.6 }),
+    );
+    face.position.z = 0.102;
+    group.add(tagMesh(face));
+    const a = Math.PI * 0.75 + Math.min(1, voltage / maxV) * Math.PI * 1.5;
+    const needle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.014, w * 0.34, 0.008),
+      new THREE.MeshBasicMaterial({ color: 0xc0271e }),
+    );
+    needle.position.set(Math.cos(a) * w * 0.14, Math.sin(a) * w * 0.14, 0.11);
+    needle.rotation.z = a - Math.PI / 2;
+    group.add(needle);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 20), darkHousingMat);
+    hub.rotation.x = Math.PI / 2;
+    hub.position.z = 0.11;
+    group.add(hub);
+    const glass = new THREE.Mesh(new THREE.CircleGeometry(w * 0.435, 44), sharedCompMats.glass);
+    glass.position.z = 0.125;
+    group.add(glass);
+  } else if (comp.type === 'waterproof_gland') {
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.42, w * 0.46, 0.07, 6), darkHousingMat);
+    base.rotation.x = Math.PI / 2;
+    base.position.z = 0.035;
+    group.add(tagMesh(base));
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.26, w * 0.38, 0.13, 28), darkHousingMat);
+    dome.rotation.x = Math.PI / 2;
+    dome.position.z = 0.12;
+    group.add(tagMesh(dome));
+    const seal = new THREE.Mesh(new THREE.TorusGeometry(w * 0.23, 0.017, 10, 28), sharedCompMats.rubber);
+    seal.position.z = 0.185;
+    group.add(seal);
+    // Braided cable drooping down the wall
+    const braid = getBraidTexture('#7a140e', '#c0271e');
+    const cableCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0.18),
+      new THREE.Vector3(0.02, -0.14, 0.4),
+      new THREE.Vector3(0.1, -0.42, 0.52),
+      new THREE.Vector3(0.22, -0.62, 0.46),
+    ]);
+    const cable = new THREE.Mesh(
+      new THREE.TubeGeometry(cableCurve, 32, 0.042, 12, false),
+      new THREE.MeshStandardMaterial({ map: braid, roughness: 0.72, bumpMap: braid, bumpScale: 0.5 }),
+    );
+    group.add(tagMesh(cable));
+  } else if (comp.type === 'hv_connector') {
+    const flangeGeo = createBeveledPlateGeometry(w, h, 0.04, 0.05, 0.006);
+    flangeGeo.rotateX(Math.PI / 2);
+    const flange = new THREE.Mesh(flangeGeo, darkHousingMat);
+    flange.position.z = 0;
+    group.add(tagMesh(flange));
+    const bodyGeo = createBeveledPlateGeometry(w * 0.78, h * 0.78, 0.15, 0.05, 0.008);
+    bodyGeo.rotateX(Math.PI / 2);
+    const body = new THREE.Mesh(bodyGeo, sharedCompMats.orangePlastic);
+    body.position.z = 0.045;
+    group.add(tagMesh(body));
+    [-0.13, 0.13].forEach((dx, i) => {
+      const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.1, 28), darkHousingMat);
+      sock.rotation.x = Math.PI / 2;
+      sock.position.set(dx, 0, 0.19);
+      group.add(tagMesh(sock));
+      const pin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.045, 0.045, 0.06, 18),
+        i ? sharedCompMats.copper : metalMat,
+      );
+      pin.rotation.x = Math.PI / 2;
+      pin.position.set(dx, 0, 0.225);
+      group.add(pin);
+      const mark = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.09, 0.09),
+        new THREE.MeshBasicMaterial({ map: getButtonIconTexture(i ? '−' : '+') }),
+      );
+      mark.position.set(dx, 0.2, 0.206);
+      group.add(mark);
+    });
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => {
+      const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.03, 14), metalMat);
+      screw.rotation.x = Math.PI / 2;
+      screw.position.set(sx * w * 0.42, sy * h * 0.42, 0.05);
+      group.add(screw);
+    });
+  } else if (comp.type === 'label') {
+    const series = stats?.seriesCount ?? 0;
+    const parallel = Math.max(1, Math.round(stats?.avgParallel ?? 1));
+    const tex = getLabelTexture({
+      model: series > 0 ? `${series}S${parallel}P` : '—',
+      spec: stats ? `${stats.nominalVoltage.toFixed(0)}V · ${stats.capacityAh.toFixed(0)}Ah` : '—',
+      energy: stats ? `${Math.round(stats.energyKwh * 1000)}Wh` : '—',
+      date: new Date().toISOString().slice(0, 10),
+    });
+    const plate = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshPhysicalMaterial({
+        map: tex, roughness: 0.38, clearcoat: 0.55, clearcoatRoughness: 0.3,
+        polygonOffset: true, polygonOffsetFactor: -2,
+      }),
+    );
+    plate.position.z = 0.006;
+    plate.receiveShadow = true;
+    group.add(tagMesh(plate));
   }
 
   // Subtle selection / validation outline frame sitting just above mounting surface

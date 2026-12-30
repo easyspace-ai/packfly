@@ -23,9 +23,15 @@ import {
   ProjectedLabel,
   VisibilityConfig,
 } from '../types/pack';
+import { snapAndClampOnSurface } from '../utils/enclosureComponents';
 import {
-  snapAndClampOnFace,
-} from '../utils/enclosureComponents';
+  EnclosureSurface,
+  deriveSurfaces,
+  mountableSurfaces,
+  pointOnSurface,
+  resolveComponentSurface,
+  surfaceLabel,
+} from '../utils/surfaces';
 import {
   checkCandidatePlacement,
   computeBusbarSegments,
@@ -39,7 +45,7 @@ import {
   buildEnclosureComponentGroup,
   createSocScreenTexture,
   getComponentWorldTransform,
-  worldToFaceUV,
+  worldToSurfaceUV,
 } from './componentMeshes';
 import {
   buildCutoutsGroup,
@@ -58,7 +64,7 @@ import {
   createOutlinePlateGeometry,
   offsetPolygonMm,
 } from './geometry';
-import { ProceduralTextureSet, createProceduralTextures } from './textures';
+import { ProceduralTextureSet, createProceduralTextures, getPowderBump, getTorxTexture } from './textures';
 import {
   EnclosureCutout,
   KeepOutZone,
@@ -109,7 +115,7 @@ export interface PackViewportProps {
   onFlipCell: (id: string) => void;
   onWireCellClick?: (id: string) => void;
   onSelectComponent: (id: string | null) => void;
-  onMoveComponent: (id: string, u: number, v: number, commit: boolean) => void;
+  onMoveComponent: (id: string, surfaceId: string, u: number, v: number, commit: boolean) => void;
   onResizeEnclosure: (dims: EnclosureDims, commit: boolean) => void;
   onDragFeedback: (text: string | null, status?: 'ok' | 'warn') => void;
 }
@@ -469,6 +475,7 @@ export function PackViewport3D(props: PackViewportProps) {
     const lidLayer = new THREE.Group();
     const componentsSideLayer = new THREE.Group();
     const componentsTopLayer = new THREE.Group();
+    const surfaceProxyLayer = new THREE.Group();
     const cutoutsLayer = new THREE.Group();
     const wrapLayer = new THREE.Group();
     const handlesLayer = new THREE.Group();
@@ -490,6 +497,7 @@ export function PackViewport3D(props: PackViewportProps) {
       lidLayer,
       componentsSideLayer,
       componentsTopLayer,
+      surfaceProxyLayer,
       cutoutsLayer,
       handlesLayer,
       dimLinesLayer,
@@ -525,6 +533,8 @@ export function PackViewport3D(props: PackViewportProps) {
     // Interactive lookup lists
     let cellPickTargets: THREE.Mesh[] = [];
     let componentPickTargets: THREE.Mesh[] = [];
+    let surfaceProxies: Array<{ surf: EnclosureSurface; mesh: THREE.Mesh }> = [];
+    let currentSurfaces: EnclosureSurface[] = [];
     let screenTexCache: THREE.CanvasTexture | null = null;
     const cellGroupsById = new Map<string, THREE.Group>();
     const cellRingById = new Map<string, THREE.Mesh>();
@@ -596,8 +606,11 @@ export function PackViewport3D(props: PackViewportProps) {
           kind: 'component_drag';
           compId: string;
           comp: EnclosureComponentInstance;
+          currentSurfaceId: string;
           currentU: number;
           currentV: number;
+          grabOffsetU: number;
+          grabOffsetV: number;
           pointerId: number;
         }
       | null = null;
@@ -710,6 +723,9 @@ export function PackViewport3D(props: PackViewportProps) {
       lidLayer.position.y = enc.innerH * MM + enc.wallT * MM + 0.02 + e * 1.28;
       componentsSideLayer.position.y = -e * 0.45;
       componentsTopLayer.position.y = e * 1.28;
+      for (const { surf, mesh } of surfaceProxies) {
+        mesh.position.y = (mesh.userData.baseY ?? 0) + (surf.kind === 'top' ? e * 1.28 : -e * 0.45);
+      }
       cutoutsLayer.position.y = -e * 0.45;
       flowLayer.position.y = baseFloorY + stackH + 0.065 + e * 0.56;
       handlesLayer.visible = e < 0.08 && propsRef.current.enclosureMode !== 'hidden';
@@ -1389,12 +1405,15 @@ export function PackViewport3D(props: PackViewportProps) {
             opacity: 0.16,
             depthWrite: false,
           })
-        : new THREE.MeshStandardMaterial({
+        : new THREE.MeshPhysicalMaterial({
             color: bodyCol,
-            metalness: finish.metalness * 0.85,
-            roughness: finish.roughness,
-            bumpMap: textures.brushedBump,
-            bumpScale: 0.0025,
+            metalness: finish.metalness * 0.45,
+            roughness: Math.max(0.38, finish.roughness),
+            bumpMap: getPowderBump(),
+            bumpScale: 0.6,
+            clearcoat: 0.35,
+            clearcoatRoughness: 0.5,
+            envMapIntensity: 0.9,
             clippingPlanes: isCutaway ? [cutawayPlane] : [],
             side: isCutaway ? THREE.DoubleSide : THREE.FrontSide,
           });
@@ -1559,12 +1578,15 @@ export function PackViewport3D(props: PackViewportProps) {
             opacity: 0.09,
             depthWrite: false,
           })
-        : new THREE.MeshStandardMaterial({
+        : new THREE.MeshPhysicalMaterial({
             color: lidCol,
-            metalness: finish.metalness * 0.85,
-            roughness: finish.roughness,
-            bumpMap: textures.brushedBump,
-            bumpScale: 0.0025,
+            metalness: finish.metalness * 0.45,
+            roughness: Math.max(0.36, finish.roughness - 0.02),
+            bumpMap: getPowderBump(),
+            bumpScale: 0.6,
+            clearcoat: 0.4,
+            clearcoatRoughness: 0.45,
+            envMapIntensity: 0.95,
             clippingPlanes: isCutaway ? [cutawayPlane] : [],
             side: isCutaway ? THREE.DoubleSide : THREE.FrontSide,
           });
@@ -1581,7 +1603,7 @@ export function PackViewport3D(props: PackViewportProps) {
       const lidEdgeGeo = new THREE.EdgesGeometry(lidPlateGeo, 28);
       lidLayer.add(new THREE.LineSegments(lidEdgeGeo, edgeMat));
 
-      if (!isXray) {
+      if (!isXray && !outline) {
         // Subtle recessed stiffener panel on top of lid
         const panelGeo = createBeveledPlateGeometry(inW * 0.78, inD * 0.74, 0.018, 0.06, 0.005);
         const panelMesh = new THREE.Mesh(panelGeo, shellMat);
@@ -1595,30 +1617,63 @@ export function PackViewport3D(props: PackViewportProps) {
         lidLayer.add(valveMesh);
       }
 
-      // Perimeter M6 hex socket cap screws via InstancedMesh
+      // Perimeter countersunk torx screws, following the outline when irregular
       const screwPts: Array<[number, number]> = [];
-      const sxOff = outW / 2 + 0.03;
-      const szOff = outD / 2 + 0.03;
-      const nx = Math.max(2, Math.round(outW / 0.9));
-      const nz = Math.max(2, Math.round(outD / 0.9));
-      for (let i = 0; i <= nx; i++) {
-        const x = -sxOff + (i / nx) * sxOff * 2;
-        screwPts.push([x, -szOff], [x, szOff]);
-      }
-      for (let j = 1; j < nz; j++) {
-        const z = -szOff + (j / nz) * szOff * 2;
-        screwPts.push([-sxOff, z], [sxOff, z]);
+      if (outline && outerOutline) {
+        const centroid = outerOutline.reduce(
+          (acc, p) => ({ x: acc.x + p.x / outerOutline.length, z: acc.z + p.z / outerOutline.length }),
+          { x: 0, z: 0 },
+        );
+        for (let i = 0; i < outerOutline.length; i++) {
+          const a = outerOutline[i];
+          const b = outerOutline[(i + 1) % outerOutline.length];
+          const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+          const count = Math.max(1, Math.round(segLen / 90));
+          for (let k = 0; k < count; k++) {
+            const t = (k + 0.5) / count;
+            const px = a.x + (b.x - a.x) * t;
+            const pz = a.z + (b.z - a.z) * t;
+            const dx = centroid.x - px;
+            const dz = centroid.z - pz;
+            const dl = Math.hypot(dx, dz) || 1;
+            screwPts.push([(px + (dx / dl) * 14) * MM, (pz + (dz / dl) * 14) * MM]);
+          }
+        }
+      } else {
+        const sxOff = outW / 2 + 0.03;
+        const szOff = outD / 2 + 0.03;
+        const nx = Math.max(2, Math.round(outW / 0.9));
+        const nz = Math.max(2, Math.round(outD / 0.9));
+        for (let i = 0; i <= nx; i++) {
+          const x = -sxOff + (i / nx) * sxOff * 2;
+          screwPts.push([x, -szOff], [x, szOff]);
+        }
+        for (let j = 1; j < nz; j++) {
+          const z = -szOff + (j / nz) * szOff * 2;
+          screwPts.push([-sxOff, z], [sxOff, z]);
+        }
       }
       const visibleScrews = isCutaway
         ? screwPts.filter(([x, z]) =>
             cutawayPlane.normal.x !== 0 ? x <= cutawayPlane.constant : z <= cutawayPlane.constant,
           )
         : screwPts;
-      if (visibleScrews.length > 0) {
-        const screwGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.018, 10);
-        const screws = new THREE.InstancedMesh(screwGeo, sharedMats.screwMat, visibleScrews.length);
+      if (visibleScrews.length > 0 && !isXray) {
+        const screwGeo = new THREE.CylinderGeometry(0.042, 0.028, 0.03, 20);
+        const torxMat = new THREE.MeshStandardMaterial({
+          map: getTorxTexture(),
+          roughness: 0.35,
+          metalness: 0.9,
+        });
+        torxMat.userData.shared = true;
+        const screws = new THREE.InstancedMesh(
+          screwGeo,
+          [sharedMats.screwMat, torxMat, sharedMats.screwMat],
+          visibleScrews.length,
+        );
         visibleScrews.forEach(([x, z], idx) => {
-          _mat4.makeTranslation(x, 0.056, z);
+          _mat4.makeRotationY((idx * 2.399) % Math.PI);
+          _mat4.setPosition(x, 0.056, z);
           screws.setMatrixAt(idx, _mat4);
         });
         screws.computeBoundingSphere();
@@ -1672,17 +1727,86 @@ export function PackViewport3D(props: PackViewportProps) {
     }
     rebuildEnclosureRef.current = rebuildEnclosure;
 
-    // Helper: build all face-mounted enclosure components with live LCD & depth clearance check
+    // Surface proxy meshes for cross-face component dragging + hover highlight.
+    function rebuildSurfaceProxies() {
+      disposeGroup(surfaceProxyLayer);
+      surfaceProxies = [];
+      const { enclosure, outline, enclosureMode } = propsRef.current;
+      currentSurfaces = deriveSurfaces(enclosure, outline);
+      if (enclosureMode === 'hidden') return;
+      for (const surf of mountableSurfaces(currentSurfaces)) {
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0xf59e0b,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        let geo: THREE.BufferGeometry;
+        if (surf.kind === 'top' && surf.polygon) {
+          const shape = new THREE.Shape();
+          surf.polygon.forEach((p, i) => {
+            if (i === 0) shape.moveTo(p.x * MM, -p.z * MM);
+            else shape.lineTo(p.x * MM, -p.z * MM);
+          });
+          shape.closePath();
+          geo = new THREE.ShapeGeometry(shape);
+          geo.rotateX(-Math.PI / 2);
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.y = surf.origin.y * MM + 0.004;
+          mesh.userData.baseY = mesh.position.y;
+          mesh.renderOrder = 6;
+          mesh.userData.surfaceId = surf.id;
+          surfaceProxyLayer.add(mesh);
+          surfaceProxies.push({ surf, mesh });
+        } else {
+          geo = new THREE.PlaneGeometry(
+            (surf.uMax - surf.uMin) * MM,
+            (surf.vMax - surf.vMin) * MM,
+          );
+          const mesh = new THREE.Mesh(geo, mat);
+          const c = pointOnSurface(
+            surf,
+            (surf.uMin + surf.uMax) / 2,
+            (surf.vMin + surf.vMax) / 2,
+            1.2,
+          );
+          const basis = new THREE.Matrix4().makeBasis(
+            new THREE.Vector3(surf.uAxis.x, surf.uAxis.y, surf.uAxis.z),
+            new THREE.Vector3(surf.vAxis.x, surf.vAxis.y, surf.vAxis.z),
+            new THREE.Vector3(surf.normal.x, surf.normal.y, surf.normal.z),
+          );
+          mesh.quaternion.setFromRotationMatrix(basis);
+          mesh.position.set(c.x * MM, c.y * MM, c.z * MM);
+          mesh.userData.baseY = mesh.position.y;
+          mesh.renderOrder = 6;
+          mesh.userData.surfaceId = surf.id;
+          surfaceProxyLayer.add(mesh);
+          surfaceProxies.push({ surf, mesh });
+        }
+      }
+      updateLayerOffsets();
+    }
+
+    function setProxyHighlight(surfaceId: string | null, opacity: number) {
+      for (const { surf, mesh } of surfaceProxies) {
+        (mesh.material as THREE.MeshBasicMaterial).opacity =
+          surf.id === surfaceId ? opacity : 0;
+      }
+    }
+
+    // Helper: build all surface-mounted enclosure components with live LCD
     function rebuildComponents() {
       disposeGroup(componentsSideLayer);
       disposeGroup(componentsTopLayer);
       componentPickTargets = [];
 
-      const { components, enclosure, enclosureMode, componentValidations, selectedComponentId, stats } =
+      const { components, enclosure, outline, enclosureMode, componentValidations, selectedComponentId, stats } =
         propsRef.current;
       const visible = enclosureMode !== 'hidden';
       componentsSideLayer.visible = visible;
       componentsTopLayer.visible = visible;
+      rebuildSurfaceProxies();
       if (!visible || components.length === 0) return;
 
       if (screenTexCache) screenTexCache.dispose();
@@ -1693,8 +1817,14 @@ export function PackViewport3D(props: PackViewportProps) {
         const val = componentValidations[comp.id];
         const status = val ? val.status : 'ok';
         const isSelected = comp.id === selectedComponentId;
-        const g = buildEnclosureComponentGroup(comp, screenTexCache, status, isSelected);
-        const { pos, quat } = getComponentWorldTransform(comp, enclosure, 0);
+        const g = buildEnclosureComponentGroup(comp, screenTexCache, status, isSelected, stats);
+        const { pos, quat, surface } = getComponentWorldTransform(
+          comp,
+          enclosure,
+          outline,
+          0,
+          currentSurfaces,
+        );
         g.position.copy(pos);
         g.quaternion.copy(quat);
 
@@ -1705,7 +1835,7 @@ export function PackViewport3D(props: PackViewportProps) {
           }
         });
 
-        if (comp.face === 'top') componentsTopLayer.add(g);
+        if (surface.kind === 'top') componentsTopLayer.add(g);
         else componentsSideLayer.add(g);
       }
       requestRender();
@@ -2010,28 +2140,29 @@ export function PackViewport3D(props: PackViewportProps) {
             p.onSelectCell(null);
 
             if (p.interactionMode === 'component') {
-              const wall = Math.max(2, p.enclosure.wallT) * MM;
-              const outW = p.enclosure.innerW * MM + wall * 2;
-              const outD = p.enclosure.innerD * MM + wall * 2;
-              const topY = wall + p.enclosure.innerH * MM + 0.065 + currentExplode * 1.28;
-              if (comp.face === 'front') _dragPlane.set(new THREE.Vector3(0, 0, 1), -outD / 2);
-              else if (comp.face === 'back') _dragPlane.set(new THREE.Vector3(0, 0, -1), -outD / 2);
-              else if (comp.face === 'right') _dragPlane.set(new THREE.Vector3(1, 0, 0), -outW / 2);
-              else if (comp.face === 'left') _dragPlane.set(new THREE.Vector3(-1, 0, 0), -outW / 2);
-              else _dragPlane.set(new THREE.Vector3(0, 1, 0), -topY);
-
+              const surf = resolveComponentSurface(comp, currentSurfaces);
+              const hitPt = compHits[0].point.clone();
+              hitPt.y -= surf.kind === 'top' ? currentExplode * 1.28 : -currentExplode * 0.45;
+              const grabUv = worldToSurfaceUV(surf, hitPt);
               activeDrag = {
                 kind: 'component_drag',
                 compId: comp.id,
                 comp,
+                currentSurfaceId: surf.id,
                 currentU: comp.u,
                 currentV: comp.v,
+                grabOffsetU: comp.u - grabUv.u,
+                grabOffsetV: comp.v - grabUv.v,
                 pointerId: e.pointerId,
               };
               controls.enabled = false;
               renderer.domElement.setPointerCapture(e.pointerId);
+              setProxyHighlight(surf.id, 0.16);
               updateCursor();
-              p.onDragFeedback(`拖动箱体组件 (${Math.round(comp.u)}, ${Math.round(comp.v)} mm)`, 'ok');
+              p.onDragFeedback(
+                `拖动组件：${surfaceLabel(surf)}（可拖到任意面）`,
+                'ok',
+              );
               requestRender();
             }
             return;
@@ -2128,19 +2259,46 @@ export function PackViewport3D(props: PackViewportProps) {
 
       if (activeDrag) {
         if (activeDrag.kind === 'component_drag') {
-          if (_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
-            const raw = worldToFaceUV(activeDrag.comp.face, _hitPoint, p.enclosure);
-            const clamped = snapAndClampOnFace(activeDrag.comp.face, raw.u, raw.v, p.enclosure, activeDrag.comp, 2);
-            activeDrag.currentU = clamped.u;
-            activeDrag.currentV = clamped.v;
-            p.onMoveComponent(activeDrag.compId, clamped.u, clamped.v, false);
-            const vInfo = p.componentValidations[activeDrag.compId];
-            if (vInfo?.internalConflict) {
-              p.onDragFeedback(`警告：内部深度不足，与电芯干涉 (可用 ${vInfo.availableDepthMm}mm)`, 'warn');
-            } else if (vInfo?.overlapsIds.length) {
-              p.onDragFeedback(`警告：与同面其他组件重叠`, 'warn');
-            } else {
-              p.onDragFeedback(`组件位置 U=${clamped.u} mm, V=${clamped.v} mm`, 'ok');
+          const proxyHits = _raycaster.intersectObjects(
+            surfaceProxies.map((x) => x.mesh),
+            false,
+          );
+          if (proxyHits.length > 0) {
+            const surfId = proxyHits[0].object.userData.surfaceId as string;
+            const entry = surfaceProxies.find((x) => x.surf.id === surfId);
+            if (entry) {
+              const surf = entry.surf;
+              const hitPt = proxyHits[0].point.clone();
+              hitPt.y -= surf.kind === 'top' ? currentExplode * 1.28 : -currentExplode * 0.45;
+              const raw = worldToSurfaceUV(surf, hitPt);
+              const sameSurface = surf.id === activeDrag.currentSurfaceId;
+              const clamped = snapAndClampOnSurface(
+                surf,
+                raw.u + (sameSurface ? activeDrag.grabOffsetU : 0),
+                raw.v + (sameSurface ? activeDrag.grabOffsetV : 0),
+                activeDrag.comp,
+                5,
+              );
+              activeDrag.currentSurfaceId = surf.id;
+              activeDrag.currentU = clamped.u;
+              activeDrag.currentV = clamped.v;
+              setProxyHighlight(surf.id, 0.16);
+              p.onMoveComponent(activeDrag.compId, surf.id, clamped.u, clamped.v, false);
+              const vInfo = p.componentValidations[activeDrag.compId];
+              if (vInfo?.internalConflict) {
+                p.onDragFeedback(
+                  `警告：${surfaceLabel(surf)} 内部深度不足，与电芯干涉 (可用 ${vInfo.availableDepthMm}mm)`,
+                  'warn',
+                );
+              } else if (vInfo?.overlapsIds.length) {
+                p.onDragFeedback(`警告：与同面其他组件重叠`, 'warn');
+              } else {
+                p.onDragFeedback(
+                  `${surfaceLabel(surf)} · U=${clamped.u} mm, V=${clamped.v} mm`,
+                  'ok',
+                );
+              }
+              requestRender();
             }
           }
           return;
@@ -2342,6 +2500,20 @@ export function PackViewport3D(props: PackViewportProps) {
         requestRender();
       }
 
+      if (p.interactionMode === 'component' && surfaceProxies.length > 0) {
+        const proxyHits = _raycaster.intersectObjects(
+          surfaceProxies.map((x) => x.mesh),
+          false,
+        );
+        setProxyHighlight(
+          proxyHits.length > 0
+            ? (proxyHits[0].object.userData.surfaceId as string)
+            : null,
+          0.07,
+        );
+        requestRender();
+      }
+
       if (!nextAxis) {
         const cHits = _raycaster.intersectObjects(cellPickTargets, false);
         const nextCell = cHits.length > 0 ? (cHits[0].object.userData.cellId as string) : null;
@@ -2371,7 +2543,14 @@ export function PackViewport3D(props: PackViewportProps) {
       updateCursor();
 
       if (dInfo.kind === 'component_drag') {
-        propsRef.current.onMoveComponent(dInfo.compId, dInfo.currentU, dInfo.currentV, true);
+        setProxyHighlight(null, 0);
+        propsRef.current.onMoveComponent(
+          dInfo.compId,
+          dInfo.currentSurfaceId,
+          dInfo.currentU,
+          dInfo.currentV,
+          true,
+        );
       } else if (dInfo.kind === 'resize') {
         propsRef.current.onResizeEnclosure(dInfo.currentDims, true);
       } else if (dInfo.kind === 'cell_move') {
@@ -2518,6 +2697,7 @@ export function PackViewport3D(props: PackViewportProps) {
     props.componentValidations,
     props.selectedComponentId,
     props.enclosure,
+    props.outline,
     props.enclosureMode,
     props.stats,
   ]);

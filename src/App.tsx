@@ -86,6 +86,12 @@ import {
   validateEnclosureComponents,
 } from './utils/enclosureComponents';
 import {
+  deriveSurfaces,
+  legacyFaceToSurfaceId,
+  normalizeComponents,
+  surfaceToLegacyFace,
+} from './utils/surfaces';
+import {
   CELL_SPECS,
   checkCandidatePlacement,
   computeAutoFitEnclosure,
@@ -265,8 +271,13 @@ export default function App() {
   const enclosureColors: EnclosureColors = snapshot.enclosureColors ?? DEFAULT_ENCLOSURE_COLORS;
   const enclosureAutoFit = snapshot.enclosureAutoFit ?? false;
   const components = useMemo<EnclosureComponentInstance[]>(
-    () => snapshot.components ?? createDefaultComponents(),
-    [snapshot.components],
+    () =>
+      normalizeComponents(
+        snapshot.components ?? createDefaultComponents(),
+        snapshot.enclosure,
+        snapshot.outline,
+      ),
+    [snapshot.components, snapshot.enclosure, snapshot.outline],
   );
   const validatedCutouts = useMemo<EnclosureCutout[]>(
     () => validateCutouts(snapshot.cutouts ?? [], snapshot.enclosure),
@@ -284,8 +295,15 @@ export default function App() {
   );
 
   const componentValidations = useMemo(
-    () => validateEnclosureComponents(components, snapshot.enclosure, snapshot.cells, spec),
-    [components, snapshot.enclosure, snapshot.cells, spec],
+    () =>
+      validateEnclosureComponents(
+        components,
+        snapshot.enclosure,
+        snapshot.cells,
+        spec,
+        snapshot.outline,
+      ),
+    [components, snapshot.enclosure, snapshot.cells, spec, snapshot.outline],
   );
 
   const thermal = useMemo(
@@ -570,17 +588,24 @@ export default function App() {
   }, [enclosureAutoFit, snapshot, spec, commitSnapshot, showToast]);
 
   const handleAddComponent = useCallback(
-    (type: EnclosureComponentType, face: EnclosureFace) => {
+    (type: EnclosureComponentType, surfaceId: string, variantId?: string) => {
       const compSpec = COMPONENT_SPECS[type];
-      const existingSame = components.filter((c) => c.face === face);
+      const surfaces = deriveSurfaces(snapshot.enclosure, snapshot.outline);
+      const surf =
+        surfaces.find((x) => x.id === surfaceId) ??
+        surfaces.find((x) => x.id === legacyFaceToSurfaceId(surfaces, compSpec.defaultFace)) ??
+        surfaces[0];
+      const existingSame = components.filter((c) => c.surfaceId === surf.id);
       const offsetU = existingSame.length === 0 ? 0 : ((existingSame.length % 3) - 1) * 68;
-      const offsetV = existingSame.length >= 3 ? -32 : 12;
+      const offsetV = surf.kind === 'top' ? 0 : existingSame.length >= 3 ? -32 : 12;
       const newComp: EnclosureComponentInstance = {
         id: `comp_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
         type,
-        face,
-        u: offsetU,
-        v: offsetV,
+        face: surfaceToLegacyFace(surf),
+        surfaceId: surf.id,
+        variantId: variantId ?? compSpec.variants?.[0]?.id,
+        u: Math.max(surf.uMin + 40, Math.min(surf.uMax - 40, offsetU)),
+        v: Math.max(surf.vMin + 30, Math.min(surf.vMax - 30, offsetV)),
         rotDeg: 0,
       };
       commitSnapshot({ ...snapshot, components: [...components, newComp] });
@@ -588,14 +613,20 @@ export default function App() {
       setSelectedCellId(null);
       setInteractionMode('component');
       if (enclosureMode === 'hidden') setEnclosureMode('solid');
-      showToast(`已添加「${compSpec.shortName}」`);
+      showToast(`已添加「${compSpec.shortName}」，可拖到任意面`);
     },
     [components, snapshot, enclosureMode, commitSnapshot, showToast],
   );
 
   const handleMoveComponent = useCallback(
-    (id: string, u: number, v: number, commit: boolean) => {
-      const nextComps = components.map((c) => (c.id === id ? { ...c, u, v } : c));
+    (id: string, surfaceId: string, u: number, v: number, commit: boolean) => {
+      const surfaces = deriveSurfaces(snapshot.enclosure, snapshot.outline);
+      const surf = surfaces.find((x) => x.id === surfaceId);
+      const nextComps = components.map((c) =>
+        c.id === id
+          ? { ...c, surfaceId, face: surf ? surfaceToLegacyFace(surf) : c.face, u, v }
+          : c,
+      );
       if (commit) commitSnapshot({ ...snapshot, components: nextComps });
       else setSnapshot((prev) => ({ ...prev, components: nextComps }));
     },

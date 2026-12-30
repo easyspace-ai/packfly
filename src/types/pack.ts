@@ -113,6 +113,8 @@ export interface EnclosureCutout {
   heightMm: number;
   u: number;
   v: number;
+  /** 面片 id（S1..Sn/TOP/BOTTOM）；有值时展开按段落孔，face 仅作兼容 */
+  surfaceId?: string;
   cornerRadiusMm?: number;
   points?: Array<{ x: number; y: number }>;
   /** True when overlapping another cutout or out of face margin */
@@ -126,7 +128,31 @@ export type EnclosureComponentType =
   | 'anderson'
   | 'charge_port'
   | 'handle'
-  | 'breather';
+  | 'breather'
+  | 'voltmeter'
+  | 'waterproof_gland'
+  | 'hv_connector'
+  | 'label';
+
+/**
+ * 规格变体：同一类组件的选型规格（尺寸/开孔/价格随规格变）。
+ * 模型函数按变体参数生成，一个参数化模型 + 变体数据。
+ * params 为模型参数（座色/灯环色/图标/材质等），键由各类型模型约定。
+ */
+export interface ComponentVariant {
+  id: string;
+  /** 选型卡片主标题，如「3507 · 200mm · 黑座」 */
+  label: string;
+  /** 规格副标题，如「304 不锈钢 · 加厚」 */
+  sub?: string;
+  widthMm: number;
+  heightMm: number;
+  protrusionMm: number;
+  internalDepthMm: number;
+  priceCny?: number;
+  weightKg?: number;
+  params?: Record<string, string | number>;
+}
 
 export interface EnclosureComponentSpec {
   type: EnclosureComponentType;
@@ -138,12 +164,22 @@ export interface EnclosureComponentSpec {
   internalDepthMm: number;
   defaultFace: EnclosureFace;
   description: string;
+  /** 规格选型表；缺省 = 单规格 */
+  variants?: ComponentVariant[];
 }
 
 export interface EnclosureComponentInstance {
   id: string;
   type: EnclosureComponentType;
+  /**
+   * 旧五面枚举，保留为派生兼容字段（由 surfaceId 同步，旧工程/旧导出兜底）。
+   * 新代码以 surfaceId 为准；缺失时按 face 迁移到极值段。
+   */
   face: EnclosureFace;
+  /** 面片 id：侧壁 S1..Sn / TOP（见 utils/surfaces.ts） */
+  surfaceId?: string;
+  /** 规格变体 id（见 COMPONENT_SPECS[type].variants）；缺省 = 该类默认规格 */
+  variantId?: string;
   /** Local horizontal coordinate (mm) relative to face center */
   u: number;
   /** Local vertical coordinate (mm) relative to face center */
