@@ -21,12 +21,15 @@ const HARNESS_COLORS = [
  * and two NTC temperature probes mounted on interior center cells.
  */
 import { getLayerStepMm } from '../utils/packMath';
+import { bmsModelTitle, getBmsModel } from '../data/bmsLibrary';
 
 export function buildBmsAndHarnessGroup(
   cells: CellInstance[],
   spec: CellSpec,
   enclosure: EnclosureDims,
+  bmsModelId?: string,
 ): THREE.Group {
+  const model = getBmsModel(bmsModelId);
   const root = new THREE.Group();
   if (cells.length === 0) return root;
 
@@ -43,9 +46,10 @@ export function buildBmsAndHarnessGroup(
   }
   const gids = Array.from(groups.keys()).sort((a, b) => a - b);
 
-  // Position BMS cleanly on top front edge (above the pack busbars, below lid)
-  const bmsW = Math.min(enclosure.innerW * MM * 0.56, 1.48);
-  const bmsD = 0.58;
+  // Position BMS cleanly on top front edge (above the pack busbars, below lid).
+  // 选了型号时按型号真实外形尺寸成形（装不下由 DFM 报警，3D 不偷偷缩小）。
+  const bmsW = model ? model.dimsMm.l * MM : Math.min(enclosure.innerW * MM * 0.56, 1.48);
+  const bmsD = model ? model.dimsMm.w * MM : 0.58;
   const bmsX = 0;
   const bmsZ = Math.min(enclosure.innerD * MM * 0.32, 0.96);
   const bmsY = cellTopY + 0.075;
@@ -70,6 +74,44 @@ export function buildBmsAndHarnessGroup(
   const pcb = new THREE.Mesh(new THREE.BoxGeometry(bmsW, 0.022, bmsD), pcbMat);
   bmsGroup.add(pcb);
 
+  // 型号丝印（选型后板面印品牌/型号/电流，与选型卡片对应）
+  if (model) {
+    const silk = document.createElement('canvas');
+    silk.width = 512; silk.height = 160;
+    const g = silk.getContext('2d')!;
+    g.fillStyle = '#164234'; g.fillRect(0, 0, 512, 160);
+    g.fillStyle = '#e8f5ee'; g.font = 'bold 52px sans-serif';
+    g.fillText(bmsModelTitle(model), 24, 64);
+    g.font = '36px sans-serif'; g.fillStyle = '#a7d7bc';
+    g.fillText(`${model.seriesMin}-${model.seriesMax}S · ${model.currentA}A · ${model.portType === 'common' ? '同口' : '分口'}`, 24, 122);
+    const silkTex = new THREE.CanvasTexture(silk);
+    silkTex.colorSpace = THREE.SRGBColorSpace;
+    const silkMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(bmsW * 0.52, bmsW * 0.52 * (160 / 512)),
+      new THREE.MeshStandardMaterial({ map: silkTex, roughness: 0.5 }),
+    );
+    silkMesh.rotation.x = -Math.PI / 2;
+    silkMesh.position.set(bmsW * 0.2, 0.013, bmsD * 0.18);
+    bmsGroup.add(silkMesh);
+  }
+  // 蓝牙模块（小板 + 天线区）/ 通讯口（CAN/485 插座）
+  if (model?.bluetooth) {
+    const bt = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.016, 0.11),
+      new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.45 }),
+    );
+    bt.position.set(-bmsW * 0.42, 0.02, bmsD * 0.32);
+    bmsGroup.add(bt);
+  }
+  if (model?.comm) {
+    const port = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.05, 0.07),
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.5 }),
+    );
+    port.position.set(bmsW * 0.44, 0.036, bmsD * 0.3);
+    bmsGroup.add(port);
+  }
+
   // Brushed blue-gray aluminum heatsink block with machined fins
   const hsMat = new THREE.MeshStandardMaterial({
     color: 0x5c738a,
@@ -82,7 +124,7 @@ export function buildBmsAndHarnessGroup(
   hsBase.position.set(-bmsW * 0.12, 0.027, 0.02);
   bmsGroup.add(hsBase);
 
-  const finCount = 6;
+  const finCount = model ? Math.max(4, Math.min(12, Math.round(model.currentA / 35))) : 6;
   const finGeo = new THREE.BoxGeometry(hsW - 0.04, 0.038, 0.022);
   for (let i = 0; i < finCount; i++) {
     const f = new THREE.Mesh(finGeo, hsMat);

@@ -108,6 +108,8 @@ export interface PackViewportProps {
   wiringSourceId?: string | null;
   highlightCellIds?: string[];
   components: EnclosureComponentInstance[];
+  /** BMS 选型库型号 id；3D 板子按型号尺寸成形 */
+  bmsModelId?: string;
   componentValidations: Record<string, EnclosureComponentValidation>;
   selectedComponentId: string | null;
   stats: PackStats;
@@ -1208,13 +1210,13 @@ export function PackViewport3D(props: PackViewportProps) {
     // Helper: build Smart BMS PCB + cooling fins + B0..Bn sampling harness + NTC probes
     function rebuildBms() {
       disposeGroup(bmsLayer);
-      const { cells, spec, enclosure, visibility } = propsRef.current;
+      const { cells, spec, enclosure, visibility, bmsModelId } = propsRef.current;
       bmsLayer.visible = visibility.bms;
       if (!visibility.bms || cells.length === 0) {
         requestRender();
         return;
       }
-      const group = buildBmsAndHarnessGroup(cells, spec, enclosure);
+      const group = buildBmsAndHarnessGroup(cells, spec, enclosure, bmsModelId);
       group.traverse((obj) => {
         const m = obj as THREE.Mesh;
         if (m.isMesh) {
@@ -3170,7 +3172,7 @@ export function PackViewport3D(props: PackViewportProps) {
 
   useEffect(() => {
     rebuildBmsRef.current();
-  }, [props.visibility.bms, props.enclosure]);
+  }, [props.visibility.bms, props.enclosure, props.bmsModelId]);
 
   useEffect(() => {
     rebuildWrapRef.current();

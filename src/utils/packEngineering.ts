@@ -20,6 +20,7 @@ import { lidDescription, lidExtraAreaMm2, lidHeightAt, normalizeLid, validateLid
 import { effectiveOutline, offsetOutlineMm } from './surfaces';
 import { cellFitsOutline, isSimplePolygon, polygonArea } from './outline';
 import type { PriceOverrides } from '../data/prices';
+import { bmsFeatureLabels, bmsModelTitle, bmsSeriesInRange, getBmsModel } from '../data/bmsLibrary';
 
 export interface DfmCheckItem {
   id: string;
@@ -141,6 +142,8 @@ export function runDfmAudit(params: {
   swellingPct?: number;
   /** BMS 额定串数；提供时校验采样线序 */
   bmsSeries?: number;
+  /** BMS 选型库型号 id；提供时校验串数范围/电流档/外形装配 */
+  bmsModelId?: string;
   /** 自由多边形异形仓轮廓；提供时新增轮廓/禁布区检查 */
   outline?: OutlinePoint[];
   keepOuts?: KeepOutZone[];
@@ -389,6 +392,41 @@ export function runDfmAudit(params: {
     });
   }
 
+  // 8b. BMS 型号匹配（串数范围 / 电流档 / 外形能否装进内腔）
+  const bmsModel = getBmsModel(params.bmsModelId);
+  if (bmsModel) {
+    const inRange = bmsSeriesInRange(bmsModel, stats.seriesCount);
+    const currentOk = bmsModel.currentA >= loadCurrentA;
+    const fitsBox =
+      bmsModel.dimsMm.l <= enclosure.innerW && bmsModel.dimsMm.w <= enclosure.innerD;
+    const problems: string[] = [];
+    if (!inRange) {
+      problems.push(
+        `方案 ${stats.seriesCount}S 超出 ${bmsModelTitle(bmsModel)} 串数范围 ${bmsModel.seriesMin}–${bmsModel.seriesMax}S，采样排线针数不匹配，必须换型号`,
+      );
+    }
+    if (!currentOk) {
+      problems.push(
+        `型号持续电流 ${bmsModel.currentA}A 小于负载 ${loadCurrentA}A，满载会过流保护/烧 MOS，请升一档`,
+      );
+    }
+    if (!fitsBox) {
+      problems.push(
+        `板子外形 ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}mm 超出内腔 ${Math.round(enclosure.innerW)}×${Math.round(enclosure.innerD)}mm，装不下（3D 按真实尺寸成形，请核对）`,
+      );
+    }
+    items.push({
+      id: 'bms_model_match',
+      category: '电气安全',
+      title: `BMS 型号匹配（${bmsModelTitle(bmsModel)}）`,
+      detail:
+        problems.length > 0
+          ? problems.join('；') + '。'
+          : `${bmsModelTitle(bmsModel)}：${stats.seriesCount}S 在 ${bmsModel.seriesMin}–${bmsModel.seriesMax}S 范围内，持续 ${bmsModel.currentA}A ≥ 负载 ${loadCurrentA}A，外形 ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}×${bmsModel.dimsMm.t}mm 可装入内腔；${bmsFeatureLabels(bmsModel).join(' · ')}。型号尺寸/价格为行业通用值，待供应商校准。`,
+      status: !inRange || !currentOk ? 'fail' : !fitsBox ? 'warn' : 'pass',
+    });
+  }
+
   // 9. Irregular outline / keep-out clearance
   if (params.outline) {
     const outline = params.outline;
@@ -443,6 +481,8 @@ export function computeBom(params: {
   /** 盖型；非平盖时盖板展开面积增量计入箱体材料 */
   lid?: LidConfig;
   outline?: OutlinePoint[];
+  /** BMS 选型库型号 id；提供时 BOM 按型号计价/计重 */
+  bmsModelId?: string;
 }): BomSummary {
   const { cells, spec, enclosure, busbarConfig, components, stats, loadCurrentA } = params;
   const items: BomLineItem[] = [];
@@ -519,18 +559,25 @@ export function computeBom(params: {
   });
 
   // 5. Smart BMS Board + Sampling Harness + NTC
+  const bmsModel = getBmsModel(params.bmsModelId);
   const bmsTierA = loadCurrentA <= 60 ? 60 : loadCurrentA <= 100 ? 100 : loadCurrentA <= 150 ? 150 : 200;
-  const bmsPrice = params.prices?.bmsBaseCny ?? round2(115 + stats.seriesCount * 8.5 + bmsTierA * 1.4);
+  const bmsPrice =
+    params.prices?.bmsBaseCny ??
+    (bmsModel ? bmsModel.priceCny : round2(115 + stats.seriesCount * 8.5 + bmsTierA * 1.4));
   items.push({
     id: 'bom_bms',
     category: 'BMS 与线束',
-    name: `智能保护板 BMS（${stats.seriesCount}S / ${bmsTierA}A）`,
-    spec: `含铝散热片 · 均衡采样 · 蓝牙/CAN`,
+    name: bmsModel
+      ? `保护板 BMS ${bmsModelTitle(bmsModel)}（${stats.seriesCount}S / ${bmsModel.currentA}A）`
+      : `智能保护板 BMS（${stats.seriesCount}S / ${bmsTierA}A）`,
+    spec: bmsModel
+      ? `${bmsModel.seriesMin}–${bmsModel.seriesMax}S · ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}×${bmsModel.dimsMm.t}mm · ${bmsFeatureLabels(bmsModel).join(' · ')}（尺寸/价格待供应商校准）`
+      : `含铝散热片 · 均衡采样 · 蓝牙/CAN`,
     qty: 1,
     unit: '块',
     unitPriceCny: bmsPrice,
     subtotalCny: bmsPrice,
-    weightKg: round2(0.32 + bmsTierA * 0.002),
+    weightKg: bmsModel ? round2(bmsModel.weightG / 1000) : round2(0.32 + bmsTierA * 0.002),
   });
 
   const harnessPrice = round2(14 + stats.seriesCount * 1.8);

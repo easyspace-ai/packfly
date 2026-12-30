@@ -102,7 +102,7 @@ describe('一键生成方案', () => {
   test('48V 储能限尺寸：装得下或明确报差多少', () => {
     const req = parseInquiryText('储能48V，5度电，长600宽450高300mm');
     const plan = generatePlan(req);
-    expect(plan.constraintReport.length).toBe(3);
+    expect(plan.constraintReport.length).toBe(4); // 外宽/外深/外高 + BMS 选型说明
     if (!plan.candidate.fitsConstraint) {
       expect(plan.warnings.join('')).toContain('超出客户尺寸约束');
       expect(plan.constraintReport.join('')).toContain('差');

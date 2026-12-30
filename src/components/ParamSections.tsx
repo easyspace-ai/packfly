@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import type { CellForm, CellSpec, PackSnapshot } from '../types/pack';
 import type { PriceOverrides } from '../data/prices';
+import {
+  BMS_MODELS,
+  bmsConfigForModel,
+  bmsFeatureLabels,
+  bmsModelTitle,
+  bmsSeriesInRange,
+  getBmsModel,
+} from '../data/bmsLibrary';
 
 const inputCls =
   'w-full rounded-md border border-[#d1dae5] bg-white px-2 py-1 text-xs text-[#111827] font-mono-num';
@@ -136,7 +144,64 @@ export function BmsHolderWrapSection(props: {
   return (
     <div className="space-y-4 border-t border-[#e6ecf2] pt-4">
       <div className="space-y-2">
-        <span className={titleCls}>BMS 选型与采样校验</span>
+        <span className={titleCls}>BMS 型号库 · 选型</span>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => props.onPatch({ bms: { ...bms, modelId: undefined } })}
+            className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+              !bms.modelId
+                ? 'border-[#2563eb] bg-[#eef4ff]'
+                : 'border-[#d8e0e8] bg-white hover:border-[#93c5fd] hover:bg-[#eef4ff]'
+            }`}
+          >
+            <div className="text-[11.5px] font-semibold text-[#111827]">手动参数</div>
+            <div className="text-[11px] text-[#64748b]">不选型号，下方数值自定</div>
+          </button>
+          {BMS_MODELS.map((m) => {
+            const active = bms.modelId === m.id;
+            const inRange = bmsSeriesInRange(m, props.seriesCount);
+            const currentOk = m.currentA >= props.loadCurrentA;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                title={`${bmsModelTitle(m)} · ${bmsFeatureLabels(m).join(' · ')}`}
+                onClick={() =>
+                  props.onPatch({ bms: bmsConfigForModel(m, props.seriesCount || bms.series) })
+                }
+                className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                  active
+                    ? 'border-[#2563eb] bg-[#eef4ff]'
+                    : 'border-[#d8e0e8] bg-white hover:border-[#93c5fd] hover:bg-[#eef4ff]'
+                } ${inRange && currentOk ? '' : 'opacity-60'}`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-semibold leading-tight text-[#111827]">
+                    {m.brand === '蚂蚁 ANT' ? `蚂蚁 ${m.model}` : bmsModelTitle(m)}
+                  </span>
+                  <span className="shrink-0 text-[11px] font-semibold text-[#175cd3]">¥{m.priceCny}</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-[#64748b] font-mono-num">
+                  {m.seriesMin}–{m.seriesMax}S · {m.currentA}A · {m.dimsMm.l}×{m.dimsMm.w}×{m.dimsMm.t}mm
+                </div>
+                <div className="truncate text-[11px] text-[#64748b]">
+                  {bmsFeatureLabels(m).join(' · ')}
+                </div>
+                {(!inRange || !currentOk) && (
+                  <div className="text-[11px] font-medium text-[#b42318]">
+                    {!inRange ? `串数不匹配（方案 ${props.seriesCount}S）` : `电流不足（负载 ${props.loadCurrentA}A）`}
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-[11px] leading-relaxed text-[#94a3b8]">
+          型号尺寸/重量/价格为行业通用值（待供应商校准）；选中后 3D 板子按型号尺寸成形，BOM 按型号计价，串数范围与电流档进 DFM 校验。
+          {getBmsModel(bms.modelId) ? ` 当前：${bmsModelTitle(getBmsModel(bms.modelId)!)}。` : ''}
+        </p>
+        <span className={titleCls}>BMS 参数与采样校验</span>
         <div className="grid grid-cols-2 gap-2">
           <NumField label="BMS 串数 S" value={bms.series} onChange={(v) => props.onPatch({ bms: { ...bms, series: v } })} />
           <NumField label="持续电流 A" value={bms.currentA} onChange={(v) => props.onPatch({ bms: { ...bms, currentA: v } })} />

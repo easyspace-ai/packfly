@@ -366,6 +366,7 @@ export default function App() {
         componentValidations,
         stats,
         bmsSeries: snapshot.bms?.series,
+        bmsModelId: snapshot.bms?.modelId,
         outline: snapshot.outline,
         keepOuts: snapshot.keepOuts,
         cutouts: validatedCutouts,
@@ -383,6 +384,10 @@ export default function App() {
       componentValidations,
       stats,
       validatedCutouts,
+      snapshot.bms,
+      snapshot.lid,
+      snapshot.outline,
+      snapshot.keepOuts,
     ],
   );
 
@@ -400,8 +405,9 @@ export default function App() {
         holderUnitPriceCny: snapshot.holder?.unitPriceCny,
         lid: snapshot.lid,
         outline: snapshot.outline,
+        bmsModelId: snapshot.bms?.modelId,
       }),
-    [snapshot.cells, spec, snapshot.enclosure, busbarConfig, components, stats, loadCurrentA, prices, snapshot.holder],
+    [snapshot.cells, spec, snapshot.enclosure, busbarConfig, components, stats, loadCurrentA, prices, snapshot.holder, snapshot.bms, snapshot.lid, snapshot.outline],
   );
 
   const dfmFailCount = dfmChecks.filter((c) => c.status === 'fail').length;
@@ -1314,6 +1320,7 @@ export default function App() {
         componentValidations: planValidations,
         stats: plan.stats,
         bmsSeries: plan.snapshot.bms?.series,
+        bmsModelId: plan.snapshot.bms?.modelId,
         outline: plan.snapshot.outline,
         keepOuts: plan.snapshot.keepOuts,
         cutouts: validateCutouts(
@@ -1392,6 +1399,7 @@ export default function App() {
         holderUnitPriceCny: found.snap.holder?.unitPriceCny,
         lid: found.snap.lid,
         outline: found.snap.outline,
+        bmsModelId: found.snap.bms?.modelId,
       });
       const ok = openQuoteReport(
         buildQuoteHtml({
@@ -2278,6 +2286,7 @@ export default function App() {
           sectionPct={sectionPct}
           wiringSourceId={wiringSourceId}
           components={components}
+          bmsModelId={snapshot.bms?.modelId}
           componentValidations={componentValidations}
           selectedComponentId={selectedComponentId}
           stats={stats}

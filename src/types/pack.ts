@@ -55,6 +55,8 @@ export interface ManualBusbarLink {
 }
 
 export interface BmsConfig {
+  /** 选型库型号 id（src/data/bmsLibrary）；缺省 = 手动参数（旧工程兼容） */
+  modelId?: string;
   /** Rated series count of the BMS board */
   series: number;
   /** Continuous current rating (A) */

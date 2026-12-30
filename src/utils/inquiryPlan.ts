@@ -18,6 +18,7 @@ import {
 } from './packMath';
 import { FEATURE_COMPONENT } from './inquiryParse';
 import { COMPONENT_SPECS } from './enclosureComponents';
+import { bmsConfigForModel, bmsModelTitle, recommendBms } from '../data/bmsLibrary';
 
 /**
  * 询盘一键生成方案（纯函数）：结构化需求 -> 选电芯/定串并/排布/箱体/预置组件。
@@ -434,18 +435,29 @@ export function generatePlan(
     outline: undefined,
     lid: undefined,
     keepOuts: [],
-    bms: {
-      series: cand.series,
-      currentA: req.dischargeA ? Math.ceil(req.dischargeA * 1.25) : 100,
-      balanceMa: req.features.includes('balance') ? 1000 : 100,
-      tempProbes: 2,
-    },
+    bms: (() => {
+      // BMS 型号推荐：蓝牙/主动均衡/通讯要求 -> 带对应功能型号（规则见 bmsLibrary）
+      const needA = req.dischargeA ? Math.ceil(req.dischargeA * 1.25) : 100;
+      const rec = recommendBms({ series: cand.series, currentA: needA, features: req.features });
+      if (rec) {
+        constraintReport.push(`BMS 选型：${bmsModelTitle(rec.model)}（${rec.reason}）`);
+        return bmsConfigForModel(rec.model, cand.series);
+      }
+      constraintReport.push(`BMS 选型：库内无 ${cand.series}S 型号，已按手动参数生成，请人工选板`);
+      return {
+        series: cand.series,
+        currentA: needA,
+        balanceMa: req.features.includes('balance') ? 1000 : 100,
+        tempProbes: 2,
+      };
+    })(),
     inquiryRef: opts?.inquiryId
       ? { inquiryId: opts.inquiryId, version: opts.version ?? 1, customerName: opts.customerName }
       : undefined,
   };
   const stats = computePackStats(cells, cand.spec, enclosure, 1.5);
-  const summary = `${cand.series}S${cand.parallel}P · ${cand.spec.shortName} · ${cand.nominalVoltage}V ${cand.capacityAh}Ah · ${cand.energyKwh}kWh · 外形 ${outer.w}×${outer.d}×${outer.h}mm`;
+  const bmsRec = recommendBms({ series: cand.series, currentA: req.dischargeA ? Math.ceil(req.dischargeA * 1.25) : 100, features: req.features });
+  const summary = `${cand.series}S${cand.parallel}P · ${cand.spec.shortName} · ${cand.nominalVoltage}V ${cand.capacityAh}Ah · ${cand.energyKwh}kWh · 外形 ${outer.w}×${outer.d}×${outer.h}mm${bmsRec ? ` · BMS ${bmsModelTitle(bmsRec.model)}` : ''}`;
   return {
     snapshot,
     candidate: cand,

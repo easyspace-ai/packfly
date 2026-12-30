@@ -1,4 +1,5 @@
 import { normalizeComponents } from '../utils/surfaces';
+import { getBmsModel } from '../data/bmsLibrary';
 import type {
   CellInstance,
   CutoutFace,
@@ -499,12 +500,22 @@ export function parsePackSnapshot(input: unknown): ParsePackSnapshotResult {
     }
     return out as T;
   };
-  const bms = numCfg<NonNullable<PackSnapshot['bms']>>('bms', [
+  const bmsBase = numCfg<NonNullable<PackSnapshot['bms']>>('bms', [
     ['series', 1, 512],
     ['currentA', 0, 5000],
     ['balanceMa', 0, 5000],
     ['tempProbes', 0, 64],
   ]);
+  // BMS 型号 id：只保留选型库里存在的，非法/未知剥离（回退手动参数，不报错）
+  const bms: PackSnapshot['bms'] = bmsBase
+    ? {
+        ...bmsBase,
+        modelId:
+          isObj(input.bms) && typeof input.bms.modelId === 'string' && getBmsModel(input.bms.modelId)
+            ? input.bms.modelId
+            : undefined,
+      }
+    : undefined;
   let holder: PackSnapshot['holder'];
   {
     const h = numCfg<{ wallMm: number; heightMm: number }>('holder', [

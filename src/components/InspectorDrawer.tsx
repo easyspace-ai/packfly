@@ -63,6 +63,7 @@ import { CELL_SPECS, getSeriesColor } from '../utils/packMath';
 import type { PackSnapshot } from '../types/pack';
 import type { PriceOverrides } from '../data/prices';
 import { BmsHolderWrapSection, CustomCellSection, PriceSection } from './ParamSections';
+import { ComponentThumb } from './ComponentThumb';
 
 interface InspectorDrawerProps {
   open: boolean;
@@ -1047,9 +1048,10 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                       onClick={() =>
                         props.onAddComponent(paletteType, effectiveTargetSurfaceId, variant?.id)
                       }
-                      className="rounded-lg border border-[#d8e0e8] bg-white px-2.5 py-2 text-left transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
+                      className="rounded-lg border border-[#d8e0e8] bg-white px-2 py-2 text-left transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff]"
                     >
-                      <div className="flex items-start justify-between gap-1">
+                      <ComponentThumb type={paletteType} variantId={variant?.id} />
+                      <div className="mt-1.5 flex items-start justify-between gap-1">
                         <div className="min-w-0">
                           <div className="truncate text-[11.5px] font-semibold text-[#111827]">
                             {variant?.label ?? cs.name}

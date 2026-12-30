@@ -12,6 +12,7 @@ import { makeZip } from './zipStore';
 import { cutoutListText, effectiveCutouts, validateCutoutsSurface } from '../utils/componentCutouts';
 import { normalizeComponents } from '../utils/surfaces';
 import { lidDescription, normalizeLid } from '../utils/lid';
+import { bmsFeatureLabels, bmsModelTitle, getBmsModel } from '../data/bmsLibrary';
 
 const MATERIAL_LABEL: Record<BusbarConfig['material'], string> = {
   copper: '紫铜排',
@@ -97,6 +98,12 @@ export function exportDeliveryPack(params: {
         `02 汇流片展开 DXF：条长=折线长+端部余量，焊点在 WELD 层，折弯件需加折弯余量。\n` +
         `03 支架孔位 DXF：孔径=电芯尺寸+0.5mm 间隙。\n` +
         `04 采样落点图：B0-Bn 期望电压为标称口径，插 BMS 前逐 pin 万用表复测。\n` +
+        (() => {
+          const m = getBmsModel(snap.bms?.modelId);
+          return m
+            ? `BMS 型号：${bmsModelTitle(m)}（${m.seriesMin}-${m.seriesMax}S · 持续 ${m.currentA}A · ${m.dimsMm.l}x${m.dimsMm.w}x${m.dimsMm.t}mm · ${bmsFeatureLabels(m).join(' · ')}）。接线要点：先接采样排线 B0-Bn 并逐 pin 复测电压递增，再接 B-/P- 主回路${m.portType === 'separate' ? '（分口：充电口 C- 与放电口 P- 分开接，勿短接）' : '（同口：充放电共用 P-）'}${m.bluetooth ? '；蓝牙天线区勿被金属盖板完全屏蔽' : ''}。型号尺寸/价格为行业通用值，下单前与供应商校准。\n`
+            : `BMS：手动参数（${snap.bms?.series ?? stats.seriesCount}S / ${snap.bms?.currentA ?? '-'}A），未选型号库型号，接线前核对保护板规格。\n`;
+        })() +
         `05b 开孔清单：组件自动孔 ${cutouts.filter((c) => c.auto).length} 个 + 手动孔 ${cutouts.filter((c) => !c.auto).length} 个，已随 01 展开 DXF 的 CUT 图层落孔；开孔尺寸为行业通用值，待供应商校准。\n` +
         `盖型：${lidDescription(snap.lid)}。` +
         (normalizeLid(snap.lid).type !== 'flat'
