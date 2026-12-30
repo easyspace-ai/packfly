@@ -1,9 +1,12 @@
 import type {
   EnclosureComponentInstance,
+  KeepOutZone,
+  LidConfig,
   OutlinePoint,
   OutlineSelection,
 } from '../types/pack';
-import { isSimplePolygon } from './outline';
+import { distToPolygonEdge, isSimplePolygon, pointInPolygon, polygonBBox } from './outline';
+import { domeRect, normalizeLid } from './lid';
 import {
   EnclosureSurface,
   clampOnSurface,
@@ -92,18 +95,83 @@ export function clampOutlineEdit(
   }));
 }
 
-/** 拖顶点：移动单点（吸附 + 边长钳制）。 */
+export interface OutlineLockOptions {
+  /** 直角锁定：拖动时相邻边方向保持不变（正交轮廓保持直角） */
+  rightAngle?: boolean;
+  /** 对称锁定：左右镜像（x=0 轴）同步拖动 */
+  symmetry?: boolean;
+}
+
+const r1 = (v: number) => Math.round(v * 10) / 10;
+
+/** 找左右镜像顶点下标（x 取反、z 相同，容差 1mm）；轴上点返回自身。 */
+export function mirrorVertexIndex(outline: OutlinePoint[], index: number): number {
+  const p = outline[index];
+  if (Math.abs(p.x) <= 1) return index;
+  let best = -1;
+  let bestD = Infinity;
+  outline.forEach((q, i) => {
+    if (i === index) return;
+    const d = Math.hypot(q.x + p.x, q.z - p.z);
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return bestD <= 2 ? best : -1;
+}
+
+/**
+ * 直角锁定邻点调整：邻点沿「垂直于入射边」方向滑动，
+ * 使入射边方向保持不变（正交轮廓即保持直角，正方形拖角不变形为斜边）。
+ */
+function rightAngleNeighbor(
+  neighbor: OutlinePoint,
+  vertexOld: OutlinePoint,
+  vertexNew: OutlinePoint,
+): OutlinePoint {
+  const dx = vertexOld.x - neighbor.x;
+  const dz = vertexOld.z - neighbor.z;
+  const len = Math.hypot(dx, dz);
+  if (len <= 1e-9) return { ...neighbor };
+  const ux = dx / len;
+  const uz = dz / len;
+  const s = (vertexNew.x - neighbor.x) * ux + (vertexNew.z - neighbor.z) * uz;
+  return { x: r1(vertexNew.x - ux * s), z: r1(vertexNew.z - uz * s) };
+}
+
+/** 拖顶点：移动单点（吸附 + 边长钳制 + 可选直角/对称锁定）。 */
 export function moveVertex(
   outline: OutlinePoint[],
   index: number,
   target: OutlinePoint,
   snapOn: boolean,
+  locks: OutlineLockOptions = {},
 ): OutlinePoint[] {
-  const pt = {
+  const n = outline.length;
+  let pt = {
     x: snapOutlineValue(target.x, snapOn),
     z: snapOutlineValue(target.z, snapOn),
   };
-  const next = outline.map((p, i) => (i === index ? pt : { ...p }));
+  if (locks.symmetry && Math.abs(outline[index].x) <= 1) pt = { ...pt, x: 0 };
+  const next = outline.map((p) => ({ ...p }));
+  next[index] = pt;
+  if (locks.rightAngle) {
+    const prev = (index - 1 + n) % n;
+    const nxt = (index + 1) % n;
+    next[prev] = rightAngleNeighbor(outline[prev], outline[index], pt);
+    next[nxt] = rightAngleNeighbor(outline[nxt], outline[index], pt);
+  }
+  if (locks.symmetry) {
+    const mi = mirrorVertexIndex(outline, index);
+    if (mi >= 0 && mi !== index) {
+      const mpt = { x: -pt.x, z: pt.z };
+      next[mi] = mpt;
+      if (locks.rightAngle) {
+        const prev = (mi - 1 + n) % n;
+        const nxt = (mi + 1) % n;
+        if (prev !== index) next[prev] = rightAngleNeighbor(outline[prev], outline[mi], mpt);
+        if (nxt !== index) next[nxt] = rightAngleNeighbor(outline[nxt], outline[mi], mpt);
+      }
+    }
+  }
   return clampOutlineEdit(outline, next);
 }
 
@@ -116,14 +184,43 @@ export function translateEdge(
   index: number,
   deltaMm: number,
   snapOn: boolean,
+  locks: OutlineLockOptions = {},
 ): { outline: OutlinePoint[]; appliedDeltaMm: number } {
   const delta = snapOutlineValue(deltaMm, snapOn);
   const n = edgeOutwardNormal(outline, index);
-  const next = outline.map((p, i) =>
-    i === index || i === (index + 1) % outline.length
-      ? { x: Math.round((p.x + n.x * delta) * 10) / 10, z: Math.round((p.z + n.z * delta) * 10) / 10 }
-      : { ...p },
-  );
+  const total = outline.length;
+  const a = index;
+  const b = (index + 1) % total;
+  const next = outline.map((p) => ({ ...p }));
+  const shift = (i: number, dx: number, dz: number) => {
+    next[i] = { x: r1(outline[i].x + dx), z: r1(outline[i].z + dz) };
+  };
+  shift(a, n.x * delta, n.z * delta);
+  shift(b, n.x * delta, n.z * delta);
+  if (locks.rightAngle) {
+    // 相邻边方向保持不变：邻点沿垂直入射边方向滑动（矩形拖边邻点不动）
+    const prev = (a - 1 + total) % total;
+    const nxt = (b + 1) % total;
+    if (prev !== b) next[prev] = rightAngleNeighbor(outline[prev], outline[a], next[a]);
+    if (nxt !== a) next[nxt] = rightAngleNeighbor(outline[nxt], outline[b], next[b]);
+  }
+  if (locks.symmetry) {
+    const ma = mirrorVertexIndex(outline, a);
+    const mb = mirrorVertexIndex(outline, b);
+    // 镜像边：两端点镜像后沿镜像法线同量平移
+    if (ma >= 0 && mb >= 0 && ma !== a) {
+      shift(ma, -n.x * delta, n.z * delta);
+      shift(mb, -n.x * delta, n.z * delta);
+      if (locks.rightAngle) {
+        const prev = (ma - 1 + total) % total;
+        const nxt = (mb + 1) % total;
+        if (prev !== mb && prev !== a && prev !== b)
+          next[prev] = rightAngleNeighbor(outline[prev], outline[ma], next[ma]);
+        if (nxt !== ma && nxt !== a && nxt !== b)
+          next[nxt] = rightAngleNeighbor(outline[nxt], outline[mb], next[mb]);
+      }
+    }
+  }
   const clamped = clampOutlineEdit(outline, next);
   const a0 = outline[index];
   const a1 = clamped[index];
@@ -256,9 +353,25 @@ export function outlineSelectionLabel(
   outline: OutlinePoint[],
   sel: OutlineSelection,
   innerH: number,
+  extra?: { keepOuts?: KeepOutZone[]; lid?: LidConfig },
 ): string {
   if (!sel) return '';
   if (sel.kind === 'height') return `箱体内高 H = ${Math.round(innerH)} mm`;
+  if (sel.kind === 'keepout') {
+    const z = extra?.keepOuts?.find((k) => k.id === sel.id);
+    if (!z) return '禁布区';
+    return z.shape === 'circle'
+      ? `禁布区 Ø${Math.round(z.w)} · 中心 (${Math.round(z.x)}, ${Math.round(z.z)})`
+      : `禁布区 ${Math.round(z.w)}×${Math.round(z.d)} · 中心 (${Math.round(z.x)}, ${Math.round(z.z)})`;
+  }
+  if (sel.kind === 'stepSplit' || sel.kind === 'stepHeight') {
+    const lid = normalizeLid(extra?.lid);
+    return `阶梯盖 · 分割 ${(lid.stepAxis ?? 'x').toUpperCase()} ${Math.round(lid.stepSplitMm ?? 0)}mm · 高度差 ${Math.round(lid.stepHeightMm ?? 0)}mm`;
+  }
+  if (sel.kind === 'dome' || sel.kind === 'domeHeight') {
+    const lid = normalizeLid(extra?.lid);
+    return `凸盖 ${Math.round(lid.domeWidthMm ?? 0)}×${Math.round(lid.domeDepthMm ?? 0)} · 中心 (${Math.round(lid.domeCenterXMm ?? 0)}, ${Math.round(lid.domeCenterZMm ?? 0)}) · 凸起 ${Math.round(lid.domeHeightMm ?? 0)}mm`;
+  }
   if (sel.kind === 'vertex') {
     const p = outline[sel.index];
     if (!p) return '';
@@ -267,4 +380,303 @@ export function outlineSelectionLabel(
     return `顶点 ${sel.index + 1}（${Math.round(p.x)}, ${Math.round(p.z)}）· 相邻边 ${Math.round(prev)}/${Math.round(next)} mm`;
   }
   return `侧壁 S${sel.index + 1} · 边长 ${Math.round(edgeLength(outline, sel.index))} mm`;
+}
+
+/* ================= 禁布区拖拽（二期） ================= */
+
+export const MIN_KEEPOUT_MM = 20;
+
+function keepOutInside(zone: KeepOutZone, outline: OutlinePoint[]): boolean {
+  if (zone.shape === 'circle') {
+    const c = { x: zone.x, z: zone.z };
+    return pointInPolygon(c, outline) && distToPolygonEdge(c, outline) >= zone.w / 2 - 1e-9;
+  }
+  const hw = zone.w / 2;
+  const hd = zone.d / 2;
+  return [
+    { x: zone.x - hw, z: zone.z - hd },
+    { x: zone.x + hw, z: zone.z - hd },
+    { x: zone.x + hw, z: zone.z + hd },
+    { x: zone.x - hw, z: zone.z + hd },
+  ].every((c) => pointInPolygon(c, outline));
+}
+
+/**
+ * 禁布区边界钳制：尺寸下限 + 整体落在轮廓内。
+ * 先按 bbox 内缩钳中心；凹多边形下仍越界时朝轮廓质心二分回缩，
+ * 实在放不下则等比缩小尺寸，保证结果合法（不静默越界落盘）。
+ */
+export function clampKeepOut(
+  zone: KeepOutZone,
+  outline: OutlinePoint[],
+  anchor?: KeepOutZone,
+): KeepOutZone {
+  let z: KeepOutZone = {
+    ...zone,
+    w: Math.max(MIN_KEEPOUT_MM, zone.w),
+    d: zone.shape === 'circle' ? Math.max(MIN_KEEPOUT_MM, zone.w) : Math.max(MIN_KEEPOUT_MM, zone.d),
+  };
+  if (z.shape === 'circle') z = { ...z, d: z.w };
+  const bb = polygonBBox(outline);
+  const hw = z.w / 2;
+  const hd = z.d / 2;
+  const clampC = (v: number, lo: number, hi: number) =>
+    lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v));
+  z = {
+    ...z,
+    x: r1(clampC(z.x, bb.minX + hw, bb.maxX - hw)),
+    z: r1(clampC(z.z, bb.minZ + hd, bb.maxZ - hd)),
+  };
+  if (keepOutInside(z, outline)) return z;
+  // 锚点回缩：沿 原状态→目标 找最远合法点（拖动贴边停住，不缩尺寸）
+  if (anchor && keepOutInside(anchor, outline)) {
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      const cand: KeepOutZone = {
+        ...z,
+        x: anchor.x + (z.x - anchor.x) * mid,
+        z: anchor.z + (z.z - anchor.z) * mid,
+        w: anchor.w + (z.w - anchor.w) * mid,
+        d: anchor.d + (z.d - anchor.d) * mid,
+      };
+      if (keepOutInside(cand, outline)) lo = mid;
+      else hi = mid;
+    }
+    return {
+      ...z,
+      x: r1(anchor.x + (z.x - anchor.x) * lo),
+      z: r1(anchor.z + (z.z - anchor.z) * lo),
+      w: r1(Math.max(MIN_KEEPOUT_MM, anchor.w + (z.w - anchor.w) * lo)),
+      d: r1(Math.max(MIN_KEEPOUT_MM, anchor.d + (z.d - anchor.d) * lo)),
+    };
+  }
+  const cx = outline.reduce((s, p) => s + p.x, 0) / outline.length;
+  const cz = outline.reduce((s, p) => s + p.z, 0) / outline.length;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    const cand = { ...z, x: z.x + (cx - z.x) * mid, z: z.z + (cz - z.z) * mid };
+    if (keepOutInside(cand, outline)) hi = mid;
+    else lo = mid;
+  }
+  z = { ...z, x: r1(z.x + (cx - z.x) * hi), z: r1(z.z + (cz - z.z) * hi) };
+  if (keepOutInside(z, outline)) return z;
+  let slo = 0;
+  let shi = 1;
+  for (let i = 0; i < 40; i++) {
+    const mid = (slo + shi) / 2;
+    const cand = {
+      ...z,
+      w: Math.max(MIN_KEEPOUT_MM, z.w * (1 - mid)),
+      d: Math.max(MIN_KEEPOUT_MM, z.d * (1 - mid)),
+    };
+    if (keepOutInside(cand, outline)) shi = mid;
+    else slo = mid;
+  }
+  return {
+    ...z,
+    w: r1(Math.max(MIN_KEEPOUT_MM, z.w * (1 - shi))),
+    d: r1(Math.max(MIN_KEEPOUT_MM, z.d * (1 - shi))),
+  };
+}
+
+/** 拖禁布区整体定位（吸附 + 轮廓内钳制）。 */
+export function moveKeepOut(
+  zone: KeepOutZone,
+  target: OutlinePoint,
+  snapOn: boolean,
+  outline: OutlinePoint[],
+): KeepOutZone {
+  return clampKeepOut(
+    {
+      ...zone,
+      x: snapOutlineValue(target.x, snapOn),
+      z: snapOutlineValue(target.z, snapOn),
+    },
+    outline,
+    zone,
+  );
+}
+
+/**
+ * 拖角改尺寸：矩形对角固定、拖动角跟随指针（corner 0..3 顺时针，
+ * 0=(-,-) 1=(+,-) 2=(+,+) 3=(-,+)）；圆形拖边改直径（中心固定）。
+ */
+export function resizeKeepOut(
+  zone: KeepOutZone,
+  corner: number,
+  target: OutlinePoint,
+  snapOn: boolean,
+  outline: OutlinePoint[],
+): KeepOutZone {
+  const tx = snapOutlineValue(target.x, snapOn);
+  const tz = snapOutlineValue(target.z, snapOn);
+  if (zone.shape === 'circle') {
+    const dia = Math.max(MIN_KEEPOUT_MM, Math.hypot(tx - zone.x, tz - zone.z) * 2);
+    return clampKeepOut({ ...zone, w: snapOutlineValue(dia, snapOn), d: snapOutlineValue(dia, snapOn) }, outline, zone);
+  }
+  const sx = corner === 1 || corner === 2 ? 1 : -1;
+  const sz = corner >= 2 ? 1 : -1;
+  const fixedX = zone.x - (sx * zone.w) / 2;
+  const fixedZ = zone.z - (sz * zone.d) / 2;
+  const w = Math.max(MIN_KEEPOUT_MM, Math.abs(tx - fixedX));
+  const d = Math.max(MIN_KEEPOUT_MM, Math.abs(tz - fixedZ));
+  return clampKeepOut(
+    { ...zone, w: r1(w), d: r1(d), x: r1(fixedX + (sx * w) / 2), z: r1(fixedZ + (sz * d) / 2) },
+    outline,
+    zone,
+  );
+}
+
+export function createKeepOut(
+  shape: 'rect' | 'circle',
+  outline: OutlinePoint[],
+  existing: KeepOutZone[],
+): KeepOutZone {
+  const bb = polygonBBox(outline);
+  const base: KeepOutZone = {
+    id: `ko_${Date.now().toString(36)}_${existing.length + 1}`,
+    shape,
+    x: r1((bb.minX + bb.maxX) / 2),
+    z: r1((bb.minZ + bb.maxZ) / 2),
+    w: shape === 'circle' ? 80 : 100,
+    d: shape === 'circle' ? 80 : 70,
+    label: shape === 'circle' ? '圆形禁布区' : '矩形禁布区',
+  };
+  return clampKeepOut(base, outline);
+}
+
+/* ================= 盖型拖拽（二期） ================= */
+
+/** 拖阶梯分割线：沿分割轴钳制在内腔范围（两侧各留 ≥30mm）。 */
+export function dragStepSplit(
+  lid: LidConfig,
+  coordMm: number,
+  snapOn: boolean,
+  outline: OutlinePoint[],
+): LidConfig {
+  const cfg = normalizeLid(lid);
+  if (cfg.type !== 'stepped') return cfg;
+  const bb = polygonBBox(outline);
+  const lo = (cfg.stepAxis === 'z' ? bb.minZ : bb.minX) + 30;
+  const hi = (cfg.stepAxis === 'z' ? bb.maxZ : bb.maxX) - 30;
+  const split = Math.max(lo, Math.min(hi, snapOutlineValue(coordMm, snapOn)));
+  return { ...cfg, stepSplitMm: r1(split) };
+}
+
+export function dragStepHeight(lid: LidConfig, heightMm: number, snapOn: boolean): LidConfig {
+  const cfg = normalizeLid(lid);
+  if (cfg.type !== 'stepped') return cfg;
+  const h = Math.max(-160, Math.min(160, snapOutlineValue(heightMm, snapOn)));
+  return { ...cfg, stepHeightMm: r1(h) };
+}
+
+function clampDome(lid: LidConfig, outline: OutlinePoint[]): LidConfig {
+  const cfg = normalizeLid(lid);
+  if (cfg.type !== 'dome') return cfg;
+  const bb = polygonBBox(outline);
+  const w = Math.max(60, Math.min(cfg.domeWidthMm ?? 220, bb.width - 50));
+  const d = Math.max(60, Math.min(cfg.domeDepthMm ?? 160, bb.depth - 50));
+  const cx = Math.max(bb.minX + w / 2 + 5, Math.min(bb.maxX - w / 2 - 5, cfg.domeCenterXMm ?? 0));
+  const cz = Math.max(bb.minZ + d / 2 + 5, Math.min(bb.maxZ - d / 2 - 5, cfg.domeCenterZMm ?? 0));
+  let next: LidConfig = {
+    ...cfg,
+    domeWidthMm: r1(w),
+    domeDepthMm: r1(d),
+    domeCenterXMm: r1(cx),
+    domeCenterZMm: r1(cz),
+  };
+  // 凹轮廓下四角仍可能出界：朝质心回缩中心
+  const rect = domeRect(next);
+  const cornersOk = (c: LidConfig) => {
+    const r = domeRect(c);
+    if (!r) return true;
+    return [
+      { x: r.xMin, z: r.zMin },
+      { x: r.xMax, z: r.zMin },
+      { x: r.xMin, z: r.zMax },
+      { x: r.xMax, z: r.zMax },
+    ].every((p) => pointInPolygon(p, outline));
+  };
+  if (rect && !cornersOk(next)) {
+    const gx = outline.reduce((s, p) => s + p.x, 0) / outline.length;
+    const gz = outline.reduce((s, p) => s + p.z, 0) / outline.length;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      const cand = {
+        ...next,
+        domeCenterXMm: (next.domeCenterXMm ?? 0) + (gx - (next.domeCenterXMm ?? 0)) * mid,
+        domeCenterZMm: (next.domeCenterZMm ?? 0) + (gz - (next.domeCenterZMm ?? 0)) * mid,
+      };
+      if (cornersOk(cand)) hi = mid;
+      else lo = mid;
+    }
+    next = {
+      ...next,
+      domeCenterXMm: r1((next.domeCenterXMm ?? 0) + (gx - (next.domeCenterXMm ?? 0)) * hi),
+      domeCenterZMm: r1((next.domeCenterZMm ?? 0) + (gz - (next.domeCenterZMm ?? 0)) * hi),
+    };
+  }
+  return next;
+}
+
+/** 拖凸盖整体移中心 U/V。 */
+export function dragDomeMove(
+  lid: LidConfig,
+  target: OutlinePoint,
+  snapOn: boolean,
+  outline: OutlinePoint[],
+): LidConfig {
+  const cfg = normalizeLid(lid);
+  if (cfg.type !== 'dome') return cfg;
+  return clampDome(
+    {
+      ...cfg,
+      domeCenterXMm: snapOutlineValue(target.x, snapOn),
+      domeCenterZMm: snapOutlineValue(target.z, snapOn),
+    },
+    outline,
+  );
+}
+
+/** 拖凸盖边框改宽/深（对边固定）。 */
+export function dragDomeEdge(
+  lid: LidConfig,
+  edge: 'x+' | 'x-' | 'z+' | 'z-',
+  coordMm: number,
+  snapOn: boolean,
+  outline: OutlinePoint[],
+): LidConfig {
+  const cfg = normalizeLid(lid);
+  if (cfg.type !== 'dome') return cfg;
+  const rect = domeRect(cfg);
+  if (!rect) return cfg;
+  const c = snapOutlineValue(coordMm, snapOn);
+  let next = { ...cfg };
+  if (edge === 'x+') {
+    const w = Math.max(60, c - rect.xMin);
+    next = { ...next, domeWidthMm: r1(w), domeCenterXMm: r1(rect.xMin + w / 2) };
+  } else if (edge === 'x-') {
+    const w = Math.max(60, rect.xMax - c);
+    next = { ...next, domeWidthMm: r1(w), domeCenterXMm: r1(rect.xMax - w / 2) };
+  } else if (edge === 'z+') {
+    const d = Math.max(60, c - rect.zMin);
+    next = { ...next, domeDepthMm: r1(d), domeCenterZMm: r1(rect.zMin + d / 2) };
+  } else {
+    const d = Math.max(60, rect.zMax - c);
+    next = { ...next, domeDepthMm: r1(d), domeCenterZMm: r1(rect.zMax - d / 2) };
+  }
+  return clampDome(next, outline);
+}
+
+export function dragDomeHeight(lid: LidConfig, heightMm: number, snapOn: boolean): LidConfig {
+  const cfg = normalizeLid(lid);
+  if (cfg.type !== 'dome') return cfg;
+  const h = Math.max(5, Math.min(180, snapOutlineValue(heightMm, snapOn)));
+  return { ...cfg, domeHeightMm: r1(h) };
 }

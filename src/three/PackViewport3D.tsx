@@ -79,11 +79,18 @@ import { getLayerStepMm } from '../utils/packMath';
 import { clipPolygonAxis, domeRect, lidHeightAt, normalizeLid, stepRiserSpan } from '../utils/lid';
 import { rectOutline } from '../utils/outline';
 import {
+  dragDomeEdge,
+  dragDomeHeight,
+  dragDomeMove,
+  dragStepHeight,
+  dragStepSplit,
   edgeLength,
   edgeOutwardNormal,
   isValidDragOutline,
+  moveKeepOut,
   moveVertex,
   outlineSelectionLabel,
+  resizeKeepOut,
   snapOutlineValue,
   translateEdge,
 } from '../utils/outlineDrag';
@@ -147,6 +154,13 @@ export interface PackViewportProps {
     valid: boolean,
   ) => void;
   onInsertOutlineVertex?: (edgeIndex: number) => void;
+  /** 直角/对称锁定（二期） */
+  outlineLocks?: { rightAngle: boolean; symmetry: boolean };
+  /** 禁布区/盖型拖拽：partial 覆盖 snapshot 对应字段，phase 与轮廓拖拽一致 */
+  onEnclosurePartDrag?: (
+    partial: { keepOuts?: KeepOutZone[]; lid?: LidConfig },
+    phase: 'start' | 'move' | 'commit' | 'revert',
+  ) => void;
 }
 
 // Pre-allocated math helpers (zero GC in render loop)
@@ -491,6 +505,12 @@ export function PackViewport3D(props: PackViewportProps) {
       outlineInvalidMat: new THREE.MeshStandardMaterial({
         color: 0xdc2626, metalness: 0.1, roughness: 0.4, emissive: 0xb91c1c, emissiveIntensity: 0.5,
       }),
+      keepOutHandleMat: new THREE.MeshStandardMaterial({
+        color: 0xdc2626, metalness: 0.15, roughness: 0.35, emissive: 0x991b1b, emissiveIntensity: 0.35,
+      }),
+      lidHandleMat: new THREE.MeshStandardMaterial({
+        color: 0x7c3aed, metalness: 0.15, roughness: 0.35, emissive: 0x5b21b6, emissiveIntensity: 0.35,
+      }),
       ghostInvalidMat: new THREE.MeshStandardMaterial({
         color: 0xdc2626,
         transparent: true,
@@ -707,6 +727,17 @@ export function PackViewport3D(props: PackViewportProps) {
           pointerId: number;
         }
       | {
+          kind: 'part_drag';
+          sel: Exclude<OutlineSelection, null>;
+          startKeepOuts: KeepOutZone[];
+          startLid: LidConfig;
+          grabDx: number;
+          grabDz: number;
+          startPointerY: number;
+          currentPartial: { keepOuts?: KeepOutZone[]; lid?: LidConfig };
+          pointerId: number;
+        }
+      | {
           kind: 'component_drag';
           compId: string;
           comp: EnclosureComponentInstance;
@@ -765,6 +796,8 @@ export function PackViewport3D(props: PackViewportProps) {
           outline: effectiveOutlineNow(),
           innerH: propsRef.current.enclosure.innerH,
           invalid: previewInvalid,
+          keepOuts: propsRef.current.keepOuts ?? [],
+          lid: propsRef.current.lid ?? { type: 'flat' },
         });
       }
 
@@ -2115,6 +2148,149 @@ export function PackViewport3D(props: PackViewportProps) {
         baseMat: sharedMats.outlineHeightMat,
         world: cone.position.clone(),
       });
+
+      // ---- 二期手柄：禁布区 / 阶梯分割线 / 凸盖区域 / 盖高 ----
+      const selKeyOf = (sel2: OutlineSelection): string => {
+        if (!sel2) return '';
+        if (sel2.kind === 'keepout') return `keepout:${sel2.id}:${sel2.handle}:${sel2.corner ?? ''}`;
+        if (sel2.kind === 'dome') return `dome:${sel2.handle}:${sel2.edge ?? ''}`;
+        if (sel2.kind === 'vertex' || sel2.kind === 'edge') return `${sel2.kind}:${sel2.index}`;
+        return sel2.kind;
+      };
+      const curSelKey = selKeyOf(sel);
+      const addHandle = (
+        key: string,
+        sel2: Exclude<OutlineSelection, null>,
+        meshObj: THREE.Mesh,
+        baseMat: THREE.Material,
+        pick?: THREE.Mesh,
+      ) => {
+        meshObj.renderOrder = 21;
+        meshObj.userData.outlineSel = sel2;
+        if (curSelKey === key || hoveredOutlineKey === key) {
+          meshObj.material = sharedMats.outlineActiveMat;
+        }
+        outlineLayer.add(meshObj);
+        const pickMesh = pick ?? meshObj;
+        pickMesh.userData.outlineSel = sel2;
+        if (pick) outlineLayer.add(pick);
+        outlineHandles.push({
+          key, sel: sel2, mesh: meshObj, pick: pickMesh, baseMat,
+          world: meshObj.position.clone(),
+        });
+      };
+      const frameLine = (pts: Array<[number, number]>, y: number, color: number) => {
+        const v = pts.map(([x, z]) => new THREE.Vector3(x * MM, y, z * MM));
+        if (v.length > 1) v.push(v[0].clone());
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(v),
+          new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthTest: false }),
+        );
+        line.renderOrder = 20;
+        outlineLayer.add(line);
+      };
+
+      // 禁布区：顶面边框 + 中心拖动手柄 + 角/边改尺寸手柄
+      for (const ko of p.keepOuts ?? []) {
+        const y = topY + 0.06;
+        if (ko.shape === 'circle') {
+          const pts: Array<[number, number]> = [];
+          for (let i = 0; i < 40; i++) {
+            const a = (i / 40) * Math.PI * 2;
+            pts.push([ko.x + Math.cos(a) * ko.w / 2, ko.z + Math.sin(a) * ko.w / 2]);
+          }
+          frameLine(pts, y, 0xdc2626);
+        } else {
+          frameLine([
+            [ko.x - ko.w / 2, ko.z - ko.d / 2], [ko.x + ko.w / 2, ko.z - ko.d / 2],
+            [ko.x + ko.w / 2, ko.z + ko.d / 2], [ko.x - ko.w / 2, ko.z + ko.d / 2],
+          ], y, 0xdc2626);
+        }
+        const center = new THREE.Mesh(
+          new THREE.BoxGeometry(0.13, 0.07, 0.13),
+          sharedMats.keepOutHandleMat,
+        );
+        center.position.set(ko.x * MM, y + 0.04, ko.z * MM);
+        addHandle(`keepout:${ko.id}:move:`, { kind: 'keepout', id: ko.id, handle: 'move' },
+          center, sharedMats.keepOutHandleMat);
+        const corners: Array<[number, number]> = ko.shape === 'circle'
+          ? [[ko.x + ko.w / 2, ko.z]]
+          : [
+              [ko.x - ko.w / 2, ko.z - ko.d / 2], [ko.x + ko.w / 2, ko.z - ko.d / 2],
+              [ko.x + ko.w / 2, ko.z + ko.d / 2], [ko.x - ko.w / 2, ko.z + ko.d / 2],
+            ];
+        corners.forEach(([cx, cz], ci) => {
+          const m = new THREE.Mesh(new THREE.SphereGeometry(0.05, 18, 14), sharedMats.keepOutHandleMat);
+          m.position.set(cx * MM, y + 0.04, cz * MM);
+          addHandle(`keepout:${ko.id}:corner:${ci}`,
+            { kind: 'keepout', id: ko.id, handle: 'corner', corner: ci },
+            m, sharedMats.keepOutHandleMat);
+        });
+      }
+
+      // 盖型手柄
+      const lidCfg = normalizeLid(p.lid);
+      const bbX = [Math.min(...xs), Math.max(...xs)];
+      const bbZ = [Math.min(...zs), Math.max(...zs)];
+      if (lidCfg.type === 'stepped') {
+        const axis = lidCfg.stepAxis ?? 'x';
+        const split = lidCfg.stepSplitMm ?? 0;
+        const stepH = lidCfg.stepHeightMm ?? 0;
+        const span = stepRiserSpan(outline, axis, split) ??
+          (axis === 'x' ? { min: bbZ[0], max: bbZ[1] } : { min: bbX[0], max: bbX[1] });
+        const mid = (span.min + span.max) / 2;
+        const barLen = Math.max(0.2, (span.max - span.min) * MM * 0.8);
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, barLen, 18), sharedMats.lidHandleMat);
+        const dirV = axis === 'x' ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+        bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dirV);
+        bar.position.set(
+          (axis === 'x' ? split : mid) * MM,
+          topY + Math.max(0, stepH) * MM + 0.14,
+          (axis === 'x' ? mid : split) * MM,
+        );
+        const pick = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.13, 0.13, barLen + 0.16, 10),
+          new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+        );
+        pick.quaternion.copy(bar.quaternion);
+        pick.position.copy(bar.position);
+        addHandle('stepSplit', { kind: 'stepSplit' }, bar, sharedMats.lidHandleMat, pick);
+        // 阶梯高面高度锥
+        const hiCoord = axis === 'x'
+          ? (split + bbX[1]) / 2 : (split + bbZ[1]) / 2;
+        const cone2 = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.16, 24), sharedMats.lidHandleMat);
+        cone2.position.set(
+          (axis === 'x' ? hiCoord : mid) * MM,
+          topY + stepH * MM + 0.22,
+          (axis === 'x' ? mid : hiCoord) * MM,
+        );
+        addHandle('stepHeight', { kind: 'stepHeight' }, cone2, sharedMats.lidHandleMat);
+      } else if (lidCfg.type === 'dome') {
+        const rect = domeRect(lidCfg)!;
+        const y = topY + rect.heightMm * MM + 0.06;
+        frameLine([
+          [rect.xMin, rect.zMin], [rect.xMax, rect.zMin],
+          [rect.xMax, rect.zMax], [rect.xMin, rect.zMax],
+        ], y, 0x7c3aed);
+        const cx = (rect.xMin + rect.xMax) / 2;
+        const cz = (rect.zMin + rect.zMax) / 2;
+        const center = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.07, 0.13), sharedMats.lidHandleMat);
+        center.position.set(cx * MM, y + 0.04, cz * MM);
+        addHandle('dome:move:', { kind: 'dome', handle: 'move' }, center, sharedMats.lidHandleMat);
+        const edgePts: Array<['x+' | 'x-' | 'z+' | 'z-', number, number]> = [
+          ['x+', rect.xMax, cz], ['x-', rect.xMin, cz],
+          ['z+', cx, rect.zMax], ['z-', cx, rect.zMin],
+        ];
+        for (const [edge, ex, ez] of edgePts) {
+          const m = new THREE.Mesh(new THREE.SphereGeometry(0.055, 18, 14), sharedMats.lidHandleMat);
+          m.position.set(ex * MM, y + 0.04, ez * MM);
+          addHandle(`dome:edge:${edge}`, { kind: 'dome', handle: 'edge', edge }, m, sharedMats.lidHandleMat);
+        }
+        const cone3 = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.16, 24), sharedMats.lidHandleMat);
+        cone3.position.set((rect.xMax + 45) * MM, y + 0.14, (rect.zMax + 45) * MM);
+        addHandle('domeHeight', { kind: 'domeHeight' }, cone3, sharedMats.lidHandleMat);
+      }
+
       // 重建后立即更新矩阵：紧接着的指针射线（双击第二下）不等下一帧渲染
       outlineLayer.updateMatrixWorld(true);
       requestRender();
@@ -2431,7 +2607,7 @@ export function PackViewport3D(props: PackViewportProps) {
         );
         if (hits.length > 0) {
           const sel = hits[0].object.userData.outlineSel as Exclude<OutlineSelection, null>;
-          container!.dataset.outlineLastHit = `${sel.kind}:${sel.kind === 'height' ? '' : sel.index}@${Math.round(performance.now())}`;
+          container!.dataset.outlineLastHit = `${sel.kind}:${sel.kind === 'vertex' || sel.kind === 'edge' ? sel.index : ''}@${Math.round(performance.now())}`;
           // 双击边条加顶点（手动检测，指针捕获下 dblclick 不可靠）
           if (sel.kind === 'edge') {
             const now = performance.now();
@@ -2447,6 +2623,50 @@ export function PackViewport3D(props: PackViewportProps) {
               return;
             }
             lastEdgeClick = { index: sel.index, time: now, x: e.clientX, y: e.clientY };
+          }
+
+          // 二期：禁布区 / 盖型手柄拖拽
+          if (sel.kind !== 'vertex' && sel.kind !== 'edge' && sel.kind !== 'height') {
+            const wallMm2 = Math.max(2, p.enclosure.wallT);
+            _dragPlane.set(new THREE.Vector3(0, 1, 0), -((wallMm2 + p.enclosure.innerH) * MM + 0.1));
+            let grabDx = 0;
+            let grabDz = 0;
+            if (_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
+              const hitX = _hitPoint.x / MM;
+              const hitZ = _hitPoint.z / MM;
+              if (sel.kind === 'keepout' && sel.handle === 'move') {
+                const zone = (p.keepOuts ?? []).find((k) => k.id === sel.id);
+                if (zone) { grabDx = zone.x - hitX; grabDz = zone.z - hitZ; }
+              } else if (sel.kind === 'dome' && sel.handle === 'move') {
+                const lid0 = normalizeLid(p.lid);
+                grabDx = (lid0.domeCenterXMm ?? 0) - hitX;
+                grabDz = (lid0.domeCenterZMm ?? 0) - hitZ;
+              }
+            }
+            activeDrag = {
+              kind: 'part_drag',
+              sel,
+              startKeepOuts: (p.keepOuts ?? []).map((k) => ({ ...k })),
+              startLid: normalizeLid(p.lid),
+              grabDx,
+              grabDz,
+              startPointerY: e.clientY,
+              currentPartial: {},
+              pointerId: e.pointerId,
+            };
+            p.onOutlineSelect?.(sel);
+            p.onSelectCell(null);
+            p.onSelectComponent(null);
+            p.onEnclosurePartDrag?.({}, 'start');
+            controls.enabled = false;
+            renderer.domElement.setPointerCapture(e.pointerId);
+            updateCursor();
+            p.onDragFeedback(
+              `拖动：${outlineSelectionLabel(p.outline ?? rectOutline(p.enclosure), sel, p.enclosure.innerH, { keepOuts: p.keepOuts, lid: p.lid })}`,
+              'ok',
+            );
+            requestRender();
+            return;
           }
           const startOutline = (p.outline ?? rectOutline(p.enclosure)).map((pt) => ({ ...pt }));
           const wallMm = Math.max(2, p.enclosure.wallT);
@@ -2690,12 +2910,13 @@ export function PackViewport3D(props: PackViewportProps) {
                 d.sel.index,
                 { x: hitX + d.grabDx, z: hitZ + d.grabDz },
                 snapOn,
+                p.outlineLocks,
               );
               readout = outlineSelectionLabel(candidate, d.sel, p.enclosure.innerH);
-            } else {
+            } else if (d.sel.kind === 'edge') {
               const n = edgeOutwardNormal(d.startOutline, d.sel.index);
               const delta = (hitX - d.startHitX) * n.x + (hitZ - d.startHitZ) * n.z;
-              const res = translateEdge(d.startOutline, d.sel.index, delta, snapOn);
+              const res = translateEdge(d.startOutline, d.sel.index, delta, snapOn, p.outlineLocks);
               candidate = res.outline;
               readout = `${outlineSelectionLabel(candidate, d.sel, p.enclosure.innerH)} · 偏移 ${res.appliedDeltaMm >= 0 ? '+' : ''}${res.appliedDeltaMm} mm`;
             }
@@ -2721,6 +2942,68 @@ export function PackViewport3D(props: PackViewportProps) {
           } else {
             p.onDragFeedback('轮廓自交或边太短，松手将回退', 'warn');
           }
+          requestRender();
+          return;
+        }
+
+
+        if (activeDrag.kind === 'part_drag') {
+          const d = activeDrag;
+          const snapOn = p.outlineSnap !== false;
+          const outlineNow = p.outline ?? rectOutline(p.enclosure);
+          let partial: { keepOuts?: KeepOutZone[]; lid?: LidConfig } = {};
+          let readout = '';
+          const verticalKind = d.sel.kind === 'stepHeight' || d.sel.kind === 'domeHeight';
+          if (verticalKind) {
+            const deltaMm = (d.startPointerY - e.clientY) * 0.65;
+            if (d.sel.kind === 'stepHeight') {
+              const lid0 = normalizeLid(d.startLid);
+              partial = { lid: dragStepHeight(d.startLid, (lid0.stepHeightMm ?? 0) + deltaMm, snapOn) };
+            } else {
+              const lid0 = normalizeLid(d.startLid);
+              partial = { lid: dragDomeHeight(d.startLid, (lid0.domeHeightMm ?? 0) + deltaMm, snapOn) };
+            }
+          } else if (_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
+            const hitX = _hitPoint.x / MM;
+            const hitZ = _hitPoint.z / MM;
+            if (d.sel.kind === 'keepout') {
+              const zone = d.startKeepOuts.find((k) => k.id === (d.sel as { id: string }).id);
+              if (zone) {
+                const nextZone = d.sel.handle === 'move'
+                  ? moveKeepOut(zone, { x: hitX + d.grabDx, z: hitZ + d.grabDz }, snapOn, outlineNow)
+                  : resizeKeepOut(zone, d.sel.corner ?? 0, { x: hitX, z: hitZ }, snapOn, outlineNow);
+                partial = { keepOuts: d.startKeepOuts.map((k) => (k.id === zone.id ? nextZone : k)) };
+              }
+            } else if (d.sel.kind === 'stepSplit') {
+              const axis = normalizeLid(d.startLid).stepAxis ?? 'x';
+              partial = { lid: dragStepSplit(d.startLid, axis === 'x' ? hitX : hitZ, snapOn, outlineNow) };
+            } else if (d.sel.kind === 'dome') {
+              partial = {
+                lid: d.sel.handle === 'move'
+                  ? dragDomeMove(d.startLid, { x: hitX + d.grabDx, z: hitZ + d.grabDz }, snapOn, outlineNow)
+                  : dragDomeEdge(
+                      d.startLid,
+                      d.sel.edge ?? 'x+',
+                      (d.sel.edge ?? 'x+').startsWith('x') ? hitX : hitZ,
+                      snapOn,
+                      outlineNow,
+                    ),
+              };
+            }
+          } else {
+            return;
+          }
+          d.currentPartial = partial;
+          readout = outlineSelectionLabel(outlineNow, d.sel, p.enclosure.innerH, {
+            keepOuts: partial.keepOuts ?? p.keepOuts,
+            lid: partial.lid ?? p.lid,
+          });
+          applyOutlineThrottled(() => propsRef.current.onEnclosurePartDrag?.(partial, 'move'));
+          const outCount = p.clearance.outOfBoundsCellIds.size;
+          p.onDragFeedback(
+            outCount > 0 ? `${readout} · ${outCount} 支电芯越界/压禁布区` : readout,
+            outCount > 0 ? 'warn' : 'ok',
+          );
           requestRender();
           return;
         }
@@ -3047,6 +3330,10 @@ export function PackViewport3D(props: PackViewportProps) {
           window.setTimeout(() => propsRef.current.onDragFeedback(null), 1600);
         }
         rebuildOutlineHandles();
+      } else if (dInfo.kind === 'part_drag') {
+        flushOutlineApply();
+        propsRef.current.onEnclosurePartDrag?.(dInfo.currentPartial, 'commit');
+        rebuildOutlineHandles();
       } else if (dInfo.kind === 'component_drag') {
         setProxyHighlight(null, 0);
         propsRef.current.onMoveComponent(
@@ -3227,7 +3514,7 @@ export function PackViewport3D(props: PackViewportProps) {
     updateCursorRef.current();
     rebuildOutlineHandlesRef.current();
     applyExplodeRef.current();
-  }, [props.interactionMode, props.outlineEditActive, props.outlineSelection, props.outlineSnap]);
+  }, [props.interactionMode, props.outlineEditActive, props.outlineSelection, props.outlineSnap, props.outlineLocks, props.keepOuts, props.lid]);
 
   useEffect(() => {
     if (props.cameraRequest) {

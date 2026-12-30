@@ -105,6 +105,12 @@ interface InspectorDrawerProps {
   onOutlineNumericEdge?: (index: number, lenMm: number) => void;
   onDeleteOutlineVertex?: (index: number) => void;
   onSelectOutline?: (sel: OutlineSelection) => void;
+  outlineLocks?: { rightAngle: boolean; symmetry: boolean };
+  onToggleOutlineLock?: (key: 'rightAngle' | 'symmetry') => void;
+  keepOuts?: import('../types/pack').KeepOutZone[];
+  onAddKeepOut?: (shape: 'rect' | 'circle') => void;
+  onDeleteKeepOut?: (id: string) => void;
+  onUpdateKeepOut?: (id: string, patch: Partial<import('../types/pack').KeepOutZone>) => void;
   onChangeEnclosureShape: (s: EnclosureShape) => void;
   enclosureColors: EnclosureColors;
   onChangeEnclosureColors: (c: EnclosureColors) => void;
@@ -386,6 +392,44 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
               <p className="text-[11.5px] leading-relaxed text-[#94a3b8]">
                 蓝球拖顶点 · 橙条拖侧壁改宽 · 绿锥拖箱高；双击橙条加顶点，选中蓝球按 Delete 删除。自交松手自动回退，Ctrl+Z 撤销。
               </p>
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    { key: 'rightAngle', label: '直角锁定' },
+                    { key: 'symmetry', label: '对称锁定' },
+                  ] as const
+                ).map((opt) => {
+                  const on = !!props.outlineLocks?.[opt.key];
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => props.onToggleOutlineLock?.(opt.key)}
+                      title={opt.key === 'rightAngle' ? '拖顶点/边时相邻边保持直角' : '左右镜像同步拖动'}
+                      className={`flex-1 rounded-lg border px-2 py-1.5 text-[12px] font-medium transition-colors ${
+                        on
+                          ? 'border-[#067647] bg-[#ecfdf3] text-[#067647]'
+                          : 'border-[#d1dae5] bg-white text-[#475569]'
+                      }`}
+                    >
+                      {opt.label}{on ? '：开' : '：关'}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex gap-1.5">
+                <button type="button" onClick={() => props.onAddKeepOut?.('rect')}
+                  className="flex-1 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-2 py-1.5 text-[12px] font-medium text-[#b91c1c] transition-colors hover:bg-[#fee2e2]">
+                  + 矩形禁布区
+                </button>
+                <button type="button" onClick={() => props.onAddKeepOut?.('circle')}
+                  className="flex-1 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-2 py-1.5 text-[12px] font-medium text-[#b91c1c] transition-colors hover:bg-[#fee2e2]">
+                  + 圆形禁布区
+                </button>
+              </div>
+              <p className="text-[11.5px] leading-relaxed text-[#94a3b8]">
+                箱体模式下红块拖禁布区定位、拖红球改尺寸；紫条拖阶梯分割线，紫块/紫球拖凸盖区域，紫锥改盖高。电芯压禁布区实时标红。
+              </p>
               {props.outlineSelection &&
                 (() => {
                   const outline = props.outline ?? rectOutline(props.enclosure);
@@ -393,7 +437,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                   return (
                     <div className="space-y-2 rounded-lg border border-[#fde68a] bg-[#fffbeb] px-3 py-2.5">
                       <div className="text-[12.5px] font-semibold text-[#92400e]">
-                        {outlineSelectionLabel(outline, sel, props.enclosure.innerH)}
+                        {outlineSelectionLabel(outline, sel, props.enclosure.innerH, { keepOuts: props.keepOuts, lid: props.lid })}
                       </div>
                       {sel.kind === 'vertex' && outline[sel.index] && (
                         <>
@@ -430,6 +474,39 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                             onCommit={(v) => props.onOutlineNumericEdge?.(sel.index, v)}
                           />
                         </div>
+                      )}
+                      {sel.kind === 'keepout' &&
+                        (() => {
+                          const zone = (props.keepOuts ?? []).find((k) => k.id === sel.id);
+                          if (!zone) return null;
+                          return (
+                            <>
+                              <div className="flex gap-2">
+                                <OutlineNumberInput label="中心X" value={zone.x}
+                                  onCommit={(v) => props.onUpdateKeepOut?.(zone.id, { x: v })} />
+                                <OutlineNumberInput label="中心Z" value={zone.z}
+                                  onCommit={(v) => props.onUpdateKeepOut?.(zone.id, { z: v })} />
+                              </div>
+                              <div className="flex gap-2">
+                                <OutlineNumberInput label={zone.shape === 'circle' ? '直径' : '宽'} value={zone.w}
+                                  onCommit={(v) => props.onUpdateKeepOut?.(zone.id, { w: v })} />
+                                {zone.shape !== 'circle' && (
+                                  <OutlineNumberInput label="深" value={zone.d}
+                                    onCommit={(v) => props.onUpdateKeepOut?.(zone.id, { d: v })} />
+                                )}
+                              </div>
+                              <button type="button" onClick={() => props.onDeleteKeepOut?.(zone.id)}
+                                className="flex items-center gap-1 text-[12px] font-medium text-[#dc2626] hover:underline">
+                                <Trash2 className="h-3.5 w-3.5" /> 删除此禁布区（Delete）
+                              </button>
+                            </>
+                          );
+                        })()}
+                      {(sel.kind === 'stepSplit' || sel.kind === 'stepHeight' ||
+                        sel.kind === 'dome' || sel.kind === 'domeHeight') && (
+                        <p className="text-[11.5px] text-[#92400e]">
+                          拖紫条/紫块改盖型区域，拖紫锥改高度；也可用下方盖型滑杆精确调整。
+                        </p>
                       )}
                       {sel.kind === 'height' && (
                         <p className="text-[11.5px] text-[#92400e]">拖绿锥或用下方内高滑杆精确调整。</p>

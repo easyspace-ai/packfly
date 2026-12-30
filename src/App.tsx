@@ -43,6 +43,8 @@ import { InspectorDrawer, InspectorTabId } from './components/InspectorDrawer';
 import { OutlineEditor } from './components/OutlineEditor';
 import { fillOutlineCells, polygonBBox, rectOutline } from './utils/outline';
 import {
+  clampKeepOut,
+  createKeepOut,
   deleteVertex as deleteOutlineVertex,
   insertVertexAtEdge,
   isValidDragOutline,
@@ -238,6 +240,16 @@ export default function App() {
   const [outlineEditorOpen, setOutlineEditorOpen] = useState(false);
   const [outlineSelection, setOutlineSelection] = useState<OutlineSelection>(null);
   const [outlineSnap, setOutlineSnap] = useState(true);
+  const [outlineLocks, setOutlineLocks] = useState<{ rightAngle: boolean; symmetry: boolean }>(() => {
+    try {
+      const raw = localStorage.getItem('openpack_outline_locks');
+      if (raw) {
+        const v = JSON.parse(raw) as { rightAngle?: boolean; symmetry?: boolean };
+        return { rightAngle: !!v.rightAngle, symmetry: !!v.symmetry };
+      }
+    } catch { /* 本地偏好损坏则默认关 */ }
+    return { rightAngle: false, symmetry: false };
+  });
   const [showRefillPrompt, setShowRefillPrompt] = useState(false);
   const [prices, setPrices] = useState<PriceOverrides>(() => loadPriceOverrides());
 
@@ -764,9 +776,9 @@ export default function App() {
 
   const handleOutlineNumericVertex = useCallback(
     (index: number, x: number, z: number) => {
-      commitOutlineEdit(moveOutlineVertex(currentOutline(), index, { x, z }, false));
+      commitOutlineEdit(moveOutlineVertex(currentOutline(), index, { x, z }, false, outlineLocks));
     },
-    [currentOutline, commitOutlineEdit],
+    [currentOutline, commitOutlineEdit, outlineLocks],
   );
 
   const handleOutlineNumericEdge = useCallback(
@@ -774,6 +786,81 @@ export default function App() {
       commitOutlineEdit(resizeEdgeLength(currentOutline(), index, lenMm));
     },
     [currentOutline, commitOutlineEdit],
+  );
+
+
+  const toggleOutlineLock = useCallback((key: 'rightAngle' | 'symmetry') => {
+    setOutlineLocks((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try { localStorage.setItem('openpack_outline_locks', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
+
+  // 禁布区/盖型拖拽：与轮廓拖拽同一撤销口径（拖前快照入栈）
+  const partDragStartRef = useRef<PackSnapshot | null>(null);
+  const handleEnclosurePartDrag = useCallback(
+    (
+      partial: { keepOuts?: PackSnapshot['keepOuts']; lid?: PackSnapshot['lid'] },
+      phase: 'start' | 'move' | 'commit' | 'revert',
+    ) => {
+      if (readOnlyRef.current) return;
+      if (phase === 'start') {
+        partDragStartRef.current = snapshot;
+        return;
+      }
+      const start = partDragStartRef.current ?? snapshot;
+      if (phase === 'revert') {
+        partDragStartRef.current = null;
+        setSnapshot(start);
+        return;
+      }
+      const next: PackSnapshot = { ...start, ...partial };
+      if (phase === 'move') {
+        setSnapshot(next);
+        return;
+      }
+      partDragStartRef.current = null;
+      setPast((p) => [...p.slice(-39), start]);
+      setFuture([]);
+      setSnapshot(next);
+      const clr = evaluateClearances(next.cells, spec, next.enclosure, next.outline, next.keepOuts, next.lid);
+      if (clr.outOfBoundsCellIds.size > 0 || clr.collidingCellIds.size > 0) {
+        setShowRefillPrompt(true);
+      }
+    },
+    [snapshot, spec],
+  );
+
+  const handleAddKeepOut = useCallback(
+    (shape: 'rect' | 'circle') => {
+      const outline = currentOutline();
+      const zone = createKeepOut(shape, outline, snapshot.keepOuts ?? []);
+      commitSnapshot({ ...snapshot, outline, keepOuts: [...(snapshot.keepOuts ?? []), zone] });
+      setOutlineSelection({ kind: 'keepout', id: zone.id, handle: 'move' });
+      showToast(`已添加${shape === 'circle' ? '圆形' : '矩形'}禁布区，拖红块定位、拖角改尺寸`);
+    },
+    [currentOutline, snapshot, commitSnapshot, showToast],
+  );
+
+  const handleDeleteKeepOut = useCallback(
+    (id: string) => {
+      commitSnapshot({ ...snapshot, keepOuts: (snapshot.keepOuts ?? []).filter((k) => k.id !== id) });
+      setOutlineSelection(null);
+      showToast('禁布区已删除（Ctrl+Z 可撤销）');
+    },
+    [snapshot, commitSnapshot, showToast],
+  );
+
+  const handleUpdateKeepOut = useCallback(
+    (id: string, patch: Partial<NonNullable<PackSnapshot['keepOuts']>[number]>) => {
+      const outline = currentOutline();
+      const keepOuts = (snapshot.keepOuts ?? []).map((k) =>
+        k.id === id ? clampKeepOut({ ...k, ...patch }, outline) : k,
+      );
+      commitSnapshot({ ...snapshot, outline, keepOuts });
+    },
+    [currentOutline, snapshot, commitSnapshot],
   );
 
   const handleRefillOutline = useCallback(() => {
@@ -804,7 +891,7 @@ export default function App() {
     setPanelVisible('properties', true);
     if (enclosureMode === 'hidden') setEnclosureMode('solid');
     setExplodeAmount(0);
-    showToast('箱体拖拽：拖顶点改凹口 · 拖侧壁条改宽 · 拖绿锥改高 · 双击侧壁加顶点');
+    showToast('箱体拖拽：蓝球顶点 · 橙条侧壁 · 绿锥箱高 · 红块禁布区 · 紫条盖型');
   }, [enclosureMode, setPanelVisible, showToast]);
 
   const handleAutoFitEnclosure = useCallback(() => {
@@ -1854,6 +1941,12 @@ export default function App() {
           ) {
             e.preventDefault();
             handleDeleteOutlineVertex(outlineSelection.index);
+          } else if (
+            interactionMode === 'enclosure' &&
+            outlineSelection?.kind === 'keepout'
+          ) {
+            e.preventDefault();
+            handleDeleteKeepOut(outlineSelection.id);
           } else if (selectedCellId) {
             e.preventDefault();
             handleDeleteSelected();
@@ -2319,6 +2412,8 @@ export default function App() {
           onOutlineSelect={setOutlineSelection}
           onOutlineDrag={handleOutlineDrag}
           onInsertOutlineVertex={handleInsertOutlineVertex}
+          outlineLocks={outlineLocks}
+          onEnclosurePartDrag={handleEnclosurePartDrag}
         />
 
         {/* Floating ViewCube Pad (top-right inside viewport) */}
@@ -2972,6 +3067,12 @@ export default function App() {
                     onOutlineNumericEdge={handleOutlineNumericEdge}
                     onDeleteOutlineVertex={handleDeleteOutlineVertex}
                     onSelectOutline={setOutlineSelection}
+                    outlineLocks={outlineLocks}
+                    onToggleOutlineLock={toggleOutlineLock}
+                    keepOuts={snapshot.keepOuts}
+                    onAddKeepOut={handleAddKeepOut}
+                    onDeleteKeepOut={handleDeleteKeepOut}
+                    onUpdateKeepOut={handleUpdateKeepOut}
                     onChangeEnclosureShape={handleChangeEnclosureShape}
                     enclosureColors={enclosureColors}
                     onChangeEnclosureColors={handleChangeEnclosureColors}

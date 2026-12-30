@@ -272,11 +272,16 @@ export type InteractionMode =
   | 'component'
   | 'enclosure';
 
-/** 3D 箱体拖拽选中项：顶点 / 边（侧壁段）/ 高度手柄 */
+/** 3D 箱体拖拽选中项：顶点 / 边（侧壁段）/ 高度 / 禁布区 / 盖型手柄 */
 export type OutlineSelection =
   | { kind: 'vertex'; index: number }
   | { kind: 'edge'; index: number }
   | { kind: 'height' }
+  | { kind: 'keepout'; id: string; handle: 'move' | 'corner'; corner?: number }
+  | { kind: 'stepSplit' }
+  | { kind: 'stepHeight' }
+  | { kind: 'dome'; handle: 'move' | 'edge'; edge?: 'x+' | 'x-' | 'z+' | 'z-' }
+  | { kind: 'domeHeight' }
   | null;
 
 export interface EnclosureDims {
