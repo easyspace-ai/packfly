@@ -166,27 +166,9 @@ import {
   type DemoScriptId,
   type ExportAspectId,
 } from './utils/demoTimeline';
+import { ACTIVE_PROJECT_KEY, PROJECTS_KEY, formatTimeNow, loadSavedProjects } from './utils/projectStore';
 
 type DeskId = 'design' | 'intake' | 'quote' | 'demo' | 'workshop';
-
-const PROJECTS_KEY = 'openpack_studio_projects_v1';
-const ACTIVE_PROJECT_KEY = 'openpack_studio_active_project_v1';
-
-function loadSavedProjects(): SavedPackProject[] {
-  try {
-    const raw = localStorage.getItem(PROJECTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function formatTimeNow() {
-  const d = new Date();
-  return d.toTimeString().slice(0, 8);
-}
 
 const DESK_TABS: Array<{ id: DeskId; label: string }> = [
   { id: 'design', label: '设计' },

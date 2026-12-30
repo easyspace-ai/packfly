@@ -1,7 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   Download,
   FileCode2,
@@ -14,7 +13,6 @@ import {
 import {
   BusbarConfig,
   CellInstance,
-  CellModelId,
   CellSpec,
   EnclosureCutout,
   EnclosureDims,
@@ -30,177 +28,11 @@ import {
   exportProjectJson,
   exportSopSvg,
 } from '../utils/packEngineering';
-import { CELL_SPECS, getCellFootprintMm } from '../utils/packMath';
 import { exportStep, exportStlZip, exportUnfoldDxf, downloadBlob } from '../export/delivery';
 import { busbarFlatDxf, exportDeliveryPack, holderDxf, samplingSvg } from '../export/deliveryPack';
 import { unfoldMode } from '../export/unfoldDxf';
 
-/* ---------- 1. Intake Desk (Reverse-engineer Pack from Requirements) ---------- */
-interface IntakeDeskProps {
-  onApplyRecommendation: (modelId: CellModelId, series: number, parallel: number, layers: number, name: string) => void;
-}
-
-export function IntakeDesk({ onApplyRecommendation }: IntakeDeskProps) {
-  const [targetVoltage, setTargetVoltage] = useState(48);
-  const [targetAh, setTargetAh] = useState(60);
-  const [maxW, setMaxW] = useState(520);
-  const [maxD, setMaxD] = useState(420);
-  const [maxH, setMaxH] = useState(260);
-  const [orderName, setOrderName] = useState('客户定制动力包');
-
-  const candidates = useMemo(() => {
-    return (Object.keys(CELL_SPECS) as CellModelId[]).map((id) => {
-      const s = CELL_SPECS[id];
-      const series = Math.max(2, Math.round(targetVoltage / s.nominalVoltage));
-      const parallel = Math.max(1, Math.ceil(targetAh / s.capacityAh));
-      const totalCells = series * parallel;
-      const fp = getCellFootprintMm(s);
-      const pitchW = fp.w + s.defaultGapMm;
-      const pitchD = fp.d + s.defaultGapMm;
-      const estW = Math.round(series * pitchW + 60);
-      const estD = Math.round(parallel * pitchD + 60);
-      const layers = estD > maxD && s.heightMm * 2 + 65 <= maxH ? 2 : 1;
-      const effD = layers === 2 ? Math.round(Math.ceil(parallel / 2) * pitchD + 60) : estD;
-      const estH = Math.round(layers * (s.heightMm + 16) + 42);
-      const fitsBox = estW <= maxW && effD <= maxD && estH <= maxH;
-      const actualV = Number((series * s.nominalVoltage).toFixed(1));
-      const actualAh = Number((parallel * s.capacityAh).toFixed(1));
-      const energyKwh = Number(((actualV * actualAh) / 1000).toFixed(2));
-      const weightKg = Number(((totalCells * s.weightG) / 1000 * 1.18).toFixed(1));
-      const estPrice = Math.round(totalCells * (s.unitPriceCny ?? 16) * 1.28);
-      return {
-        id,
-        spec: s,
-        series,
-        parallel,
-        layers,
-        totalCells,
-        estW,
-        estD: effD,
-        estH,
-        fitsBox,
-        actualV,
-        actualAh,
-        energyKwh,
-        weightKg,
-        estPrice,
-      };
-    });
-  }, [targetVoltage, targetAh, maxW, maxD, maxH]);
-
-  return (
-    <div className="cad-scroll h-full overflow-y-auto bg-(--bg) p-6">
-      <div className="mx-auto max-w-5xl space-y-5">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-[20px] font-bold tracking-tight text-(--ink)">接单反推 · 需求快速选型</h1>
-            <p className="mt-1 text-[13px] text-(--ink-2)">
-              输入目标电压、容量与最大安装空间，实时比对 6 款主流电芯并一键生成 3D 方案。
-            </p>
-          </div>
-          <input
-            type="text"
-            value={orderName}
-            onChange={(e) => setOrderName(e.target.value)}
-            placeholder="项目 / 客户名称"
-            className="rounded-lg border border-(--border) bg-(--surface) px-3.5 py-2 text-[13px] font-medium text-(--ink) shadow-xs focus:border-(--accent) focus:outline-none"
-          />
-        </div>
-
-        <div className="studio-panel grid grid-cols-2 gap-3.5 rounded-xl p-5 sm:grid-cols-5">
-          {[
-            { label: '目标电压 (V)', value: targetVoltage, set: setTargetVoltage, min: 12, max: 120, step: 1 },
-            { label: '目标容量 (Ah)', value: targetAh, set: setTargetAh, min: 5, max: 400, step: 5 },
-            { label: '最大内宽 W (mm)', value: maxW, set: setMaxW, min: 180, max: 1200, step: 10 },
-            { label: '最大内深 D (mm)', value: maxD, set: setMaxD, min: 140, max: 1200, step: 10 },
-            { label: '最大内高 H (mm)', value: maxH, set: setMaxH, min: 100, max: 500, step: 10 },
-          ].map((f) => (
-            <label key={f.label} className="space-y-1.5">
-              <span className="text-[12px] font-medium text-(--ink-2)">{f.label}</span>
-              <input
-                type="number"
-                value={f.value}
-                min={f.min}
-                max={f.max}
-                step={f.step}
-                onChange={(e) => f.set(Number(e.target.value) || f.min)}
-                className="w-full rounded-lg border border-(--border) bg-(--surface-2) px-3 py-2 text-[14px] font-semibold font-mono-num text-(--ink) transition-colors focus:border-(--accent) focus:bg-(--surface) focus:outline-none"
-              />
-            </label>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {candidates.map((c) => (
-            <div
-              key={c.id}
-              className="studio-panel flex flex-col justify-between rounded-xl p-5 transition-all hover:border-(--accent-border) hover:shadow-sm"
-            >
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-[14px] font-bold text-(--ink)">{c.spec.name}</div>
-                    <div className="mt-0.5 text-[12px] text-(--muted) font-mono-num">
-                      {c.spec.chemistry} · {c.series}S{c.parallel}P{c.layers > 1 ? ` · ${c.layers}层` : ''}（{c.totalCells}支）
-                    </div>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                      c.fitsBox ? 'bg-(--pass-soft) text-(--pass)' : 'bg-(--fail-soft) text-(--fail)'
-                    }`}
-                  >
-                    {c.fitsBox ? '空间可装' : '超出边界'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-(--divider) pt-3 text-[12.5px]">
-                  <div className="flex justify-between">
-                    <span className="text-(--muted)">标称电压</span>
-                    <span className="font-mono-num font-semibold text-(--ink)">{c.actualV} V</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-(--muted)">总容量</span>
-                    <span className="font-mono-num font-semibold text-(--ink)">{c.actualAh} Ah</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-(--muted)">总能量</span>
-                    <span className="font-mono-num font-semibold text-(--ink)">{c.energyKwh} kWh</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-(--muted)">预估重量</span>
-                    <span className="font-mono-num font-semibold text-(--ink)">{c.weightKg} kg</span>
-                  </div>
-                  <div className="col-span-2 flex justify-between pt-0.5">
-                    <span className="text-(--muted)">估算箱内尺寸</span>
-                    <span className="font-mono-num font-medium text-(--ink-soft)">
-                      {c.estW}×{c.estD}×{c.estH} mm
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-4 flex items-center justify-between border-t border-(--divider) pt-3.5">
-                <div className="font-mono-num text-[16px] font-bold text-(--ink)">
-                  ¥{c.estPrice.toLocaleString('zh-CN')}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onApplyRecommendation(c.id, c.series, c.parallel, c.layers, orderName)}
-                  className="flex items-center gap-1.5 rounded-lg bg-(--accent-bg) px-3.5 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover)"
-                >
-                  <span>导入设计</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ---------- 2. Quote Desk (BOM + Commercial Margin Calculator) ---------- */
+/* ---------- 1. Quote Desk (BOM + Commercial Margin Calculator) ---------- */
 interface QuoteDeskProps {
   bom: BomSummary;
   stats: PackStats;
@@ -359,7 +191,7 @@ export function QuoteDesk({ bom, stats, packLabel, projectName, onNotify }: Quot
   );
 }
 
-/* ---------- 3. Workshop Delivery Desk ---------- */
+/* ---------- 2. Workshop Delivery Desk ---------- */
 interface WorkshopDeskProps {
   dfmChecks: DfmCheckItem[];
   thermal: ThermalBusbarEstimate;

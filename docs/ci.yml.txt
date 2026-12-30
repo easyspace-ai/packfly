@@ -1,4 +1,9 @@
-# 放到 .github/workflows/ci.yml 启用（连接器无 workflow 权限，需手动添加）
+# 启用方法（连接器无 workflow 权限，需手动添加，一次即可）：
+#   GitHub 仓库页 → Add file → Create new file → 路径填 .github/workflows/ci.yml
+#   → 把本文件内容整段粘贴进去 → Commit。
+# 之后每次 push 到 main 和每个 PR 都会自动跑 gate（typecheck + 测试 + build）。
+# bun 版本与 package.json 的 packageManager / bun.lock 口径一致（1.4.4），
+# 升级 bun 时三处一起改，避免锁文件反复冲突。
 name: CI
 on:
   push:
@@ -10,5 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: bun run gate

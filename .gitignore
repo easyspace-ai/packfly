@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# 本地验证截图（每刀证据，不入仓）
+shots-*/

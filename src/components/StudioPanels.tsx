@@ -18,19 +18,14 @@ import {
 import {
   CellModelId,
   PackSnapshot,
+  SavedPackProject,
   PackStats,
   VisibilityConfig,
   EnclosureMode,
 } from '../types/pack';
 import { DfmCheckItem } from '../utils/packEngineering';
 
-export interface SavedPackProject {
-  id: string;
-  name: string;
-  updatedAt: number;
-  snapshot: PackSnapshot;
-  summary: string;
-}
+export type { SavedPackProject };
 
 export interface PresetTemplate {
   id: string;

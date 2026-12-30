@@ -520,3 +520,12 @@ export interface ProjectedLabel {
   visible: boolean;
   tone?: 'neutral' | 'accent' | 'danger' | 'positive' | 'negative';
 }
+
+/** 本地工程库条目（localStorage 持久化，snapshot 为完整工程快照）。 */
+export interface SavedPackProject {
+  id: string;
+  name: string;
+  updatedAt: number;
+  snapshot: PackSnapshot;
+  summary: string;
+}
