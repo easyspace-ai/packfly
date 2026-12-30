@@ -260,7 +260,22 @@ export type BusbarMaterialType = 'nickel' | 'copper' | 'tinned';
 
 export type CellColorMode = 'series' | 'oem';
 
-export type InteractionMode = 'orbit' | 'move' | 'copy' | 'batchCopy' | 'polarity' | 'wiring' | 'component';
+export type InteractionMode =
+  | 'orbit'
+  | 'move'
+  | 'copy'
+  | 'batchCopy'
+  | 'polarity'
+  | 'wiring'
+  | 'component'
+  | 'enclosure';
+
+/** 3D 箱体拖拽选中项：顶点 / 边（侧壁段）/ 高度手柄 */
+export type OutlineSelection =
+  | { kind: 'vertex'; index: number }
+  | { kind: 'edge'; index: number }
+  | { kind: 'height' }
+  | null;
 
 export interface EnclosureDims {
   /** Inner width along X (mm) */

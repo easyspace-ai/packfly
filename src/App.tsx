@@ -16,6 +16,7 @@ import {
   Move,
   MousePointer2,
   Pause,
+  Pentagon,
   Play,
   Plus,
   Redo2,
@@ -40,7 +41,15 @@ import {
 } from './components/DockWorkspace';
 import { InspectorDrawer, InspectorTabId } from './components/InspectorDrawer';
 import { OutlineEditor } from './components/OutlineEditor';
-import { fillOutlineCells } from './utils/outline';
+import { fillOutlineCells, polygonBBox, rectOutline } from './utils/outline';
+import {
+  deleteVertex as deleteOutlineVertex,
+  insertVertexAtEdge,
+  isValidDragOutline,
+  moveVertex as moveOutlineVertex,
+  remapComponentsForOutline,
+  resizeEdgeLength,
+} from './utils/outlineDrag';
 import { NewProjectModal, NewProjectPayload } from './components/NewProjectModal';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { IntakeDesk, QuoteDesk, WorkshopDesk } from './components/StudioDesks';
@@ -76,6 +85,8 @@ import {
   GridPattern,
   InteractionMode,
   ManualBusbarLink,
+  OutlinePoint,
+  OutlineSelection,
   PackSnapshot,
   SectionAxis,
   VisibilityConfig,
@@ -155,6 +166,7 @@ const RAIL_TOOLS: Array<{ id: InteractionMode; label: string; key: string; icon:
   { id: 'polarity', label: '翻转极性', key: '4', icon: RefreshCw },
   { id: 'component', label: '面板组件', key: '5', icon: Box },
   { id: 'wiring', label: '手工走线', key: 'W', icon: Cable },
+  { id: 'enclosure', label: '箱体异形拖拽', key: '7', icon: Pentagon },
 ];
 
 export default function App() {
@@ -210,6 +222,9 @@ export default function App() {
   const [readOnlyShare, setReadOnlyShare] = useState(false);
   const [highlightCellIds, setHighlightCellIds] = useState<string[]>([]);
   const [outlineEditorOpen, setOutlineEditorOpen] = useState(false);
+  const [outlineSelection, setOutlineSelection] = useState<OutlineSelection>(null);
+  const [outlineSnap, setOutlineSnap] = useState(true);
+  const [showRefillPrompt, setShowRefillPrompt] = useState(false);
   const [prices, setPrices] = useState<PriceOverrides>(() => loadPriceOverrides());
 
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('copy');
@@ -263,6 +278,7 @@ export default function App() {
   const recordTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const resizeStartSnapshotRef = useRef<PackSnapshot | null>(null);
+  const outlineDragStartRef = useRef<PackSnapshot | null>(null);
 
   const spec = resolveSpec(snapshot);
   const layers = snapshot.layers ?? 1;
@@ -568,6 +584,199 @@ export default function App() {
     },
     [snapshot],
   );
+
+  // ---- 3D 箱体拖拽：outline 唯一真相，拖动中实时派生，松手打撤销快照 ----
+  const applyOutlineEdit = useCallback(
+    (
+      base: PackSnapshot,
+      nextOutline: OutlinePoint[],
+      nextEnclosure: EnclosureDims,
+    ): { next: PackSnapshot; migratedNames: string[] } => {
+      const bbox = polygonBBox(nextOutline);
+      const enclosure: EnclosureDims = {
+        ...nextEnclosure,
+        innerW: Math.max(60, Math.round(bbox.width)),
+        innerD: Math.max(60, Math.round(bbox.depth)),
+      };
+      const oldSurfaces = deriveSurfaces(base.enclosure, base.outline, base.lid);
+      const newSurfaces = deriveSurfaces(enclosure, nextOutline, base.lid);
+      const baseComps = normalizeComponents(
+        base.components ?? createDefaultComponents(),
+        base.enclosure,
+        base.outline,
+        base.lid,
+      );
+      const { components: nextComps, migratedNames } = remapComponentsForOutline(
+        baseComps,
+        oldSurfaces,
+        newSurfaces,
+      );
+      return {
+        next: { ...base, outline: nextOutline, enclosure, components: nextComps },
+        migratedNames,
+      };
+    },
+    [],
+  );
+
+  const handleOutlineDrag = useCallback(
+    (
+      nextOutline: OutlinePoint[],
+      nextEnclosure: EnclosureDims,
+      phase: 'start' | 'move' | 'commit' | 'revert',
+      valid: boolean,
+    ) => {
+      if (readOnlyRef.current) return;
+      if (phase === 'start') {
+        outlineDragStartRef.current = snapshot;
+        setShowRefillPrompt(false);
+        return;
+      }
+      const start = outlineDragStartRef.current ?? snapshot;
+      if (phase === 'revert' || !valid) {
+        outlineDragStartRef.current = null;
+        setSnapshot(start);
+        return;
+      }
+      const { next, migratedNames } = applyOutlineEdit(start, nextOutline, nextEnclosure);
+      if (phase === 'move') {
+        setSnapshot(next);
+        return;
+      }
+      // commit：拖前快照进撤销栈（Ctrl+Z 回退整次拖拽）
+      outlineDragStartRef.current = null;
+      setPast((p) => [...p.slice(-39), start]);
+      setFuture([]);
+      setSnapshot(next);
+      if (migratedNames.length > 0) {
+        showToast(`面片消失，${migratedNames.join('、')} 已迁移到最近面片`);
+      }
+      const clr = evaluateClearances(
+        next.cells,
+        spec,
+        next.enclosure,
+        next.outline,
+        next.keepOuts,
+        next.lid,
+      );
+      if (clr.outOfBoundsCellIds.size > 0 || clr.collidingCellIds.size > 0) {
+        setShowRefillPrompt(true);
+      }
+    },
+    [snapshot, spec, applyOutlineEdit, showToast],
+  );
+
+  const commitOutlineEdit = useCallback(
+    (nextOutline: OutlinePoint[], toast?: string) => {
+      if (!isValidDragOutline(nextOutline)) {
+        showToast('轮廓不合法（自交或边长 < 40mm），未应用');
+        return false;
+      }
+      const { next, migratedNames } = applyOutlineEdit(snapshot, nextOutline, snapshot.enclosure);
+      commitSnapshot(next);
+      if (migratedNames.length > 0) {
+        showToast(`面片消失，${migratedNames.join('、')} 已迁移到最近面片`);
+      } else if (toast) {
+        showToast(toast);
+      }
+      const clr = evaluateClearances(
+        next.cells,
+        spec,
+        next.enclosure,
+        next.outline,
+        next.keepOuts,
+        next.lid,
+      );
+      if (clr.outOfBoundsCellIds.size > 0 || clr.collidingCellIds.size > 0) {
+        setShowRefillPrompt(true);
+      }
+      return true;
+    },
+    [snapshot, spec, applyOutlineEdit, commitSnapshot, showToast],
+  );
+
+  const currentOutline = useCallback(
+    () => snapshot.outline ?? rectOutline(snapshot.enclosure),
+    [snapshot.outline, snapshot.enclosure],
+  );
+
+  const handleInsertOutlineVertex = useCallback(
+    (edgeIndex: number) => {
+      const next = insertVertexAtEdge(currentOutline(), edgeIndex);
+      if (!next) {
+        showToast('这条边太短，加顶点后边长不足 40mm');
+        return;
+      }
+      if (commitOutlineEdit(next, `已在侧壁 S${edgeIndex + 1} 加顶点，可拖动改形`)) {
+        setOutlineSelection({ kind: 'vertex', index: edgeIndex + 1 });
+      }
+    },
+    [currentOutline, commitOutlineEdit, showToast],
+  );
+
+  const handleDeleteOutlineVertex = useCallback(
+    (index: number) => {
+      const outline = currentOutline();
+      if (outline.length <= 3) {
+        showToast('至少保留 3 个顶点');
+        return;
+      }
+      const next = deleteOutlineVertex(outline, index);
+      if (!next) {
+        showToast('删掉后新边太短或轮廓自交，未删除');
+        return;
+      }
+      if (commitOutlineEdit(next, `已删除顶点 ${index + 1}`)) {
+        setOutlineSelection(null);
+      }
+    },
+    [currentOutline, commitOutlineEdit, showToast],
+  );
+
+  const handleOutlineNumericVertex = useCallback(
+    (index: number, x: number, z: number) => {
+      commitOutlineEdit(moveOutlineVertex(currentOutline(), index, { x, z }, false));
+    },
+    [currentOutline, commitOutlineEdit],
+  );
+
+  const handleOutlineNumericEdge = useCallback(
+    (index: number, lenMm: number) => {
+      commitOutlineEdit(resizeEdgeLength(currentOutline(), index, lenMm));
+    },
+    [currentOutline, commitOutlineEdit],
+  );
+
+  const handleRefillOutline = useCallback(() => {
+    const outline = currentOutline();
+    const cells = fillOutlineCells({
+      outline,
+      keepOuts: snapshot.keepOuts ?? [],
+      spec,
+      gapMm: snapshot.gapMm,
+      series: stats.seriesCount || 12,
+      parallel: Math.max(1, stats.maxParallel || 1),
+      layers: snapshot.layers ?? 1,
+    });
+    const p = Math.max(1, stats.maxParallel || 1);
+    const balanced = cells.slice(0, Math.floor(cells.length / p) * p);
+    if (balanced.length === 0) {
+      showToast('当前轮廓放不下电芯，请先放大箱体');
+      return;
+    }
+    commitSnapshot({ ...snapshot, outline, cells: balanced });
+    setShowRefillPrompt(false);
+    showToast(`已按轮廓重新填充 ${balanced.length} 支电芯（${balanced.length / p}S${p}P）`);
+  }, [currentOutline, snapshot, spec, stats, commitSnapshot, showToast]);
+
+  const enterEnclosureMode = useCallback(() => {
+    setInteractionMode('enclosure');
+    setDrawerTab('box');
+    setPanelVisible('properties', true);
+    if (enclosureMode === 'hidden') setEnclosureMode('solid');
+    setExplodeAmount(0);
+    showToast('箱体拖拽：拖顶点改凹口 · 拖侧壁条改宽 · 拖绿锥改高 · 双击侧壁加顶点');
+  }, [enclosureMode, setPanelVisible, showToast]);
 
   const handleAutoFitEnclosure = useCallback(() => {
     const fitted = computeAutoFitEnclosure(snapshot.cells, spec, 30, 32, snapshot.enclosure.wallT);
@@ -1396,6 +1605,12 @@ export default function App() {
         case '6':
           setInteractionMode('batchCopy');
           break;
+        case '7':
+          enterEnclosureMode();
+          break;
+        case 'escape':
+          setOutlineSelection(null);
+          break;
         case 'w':
           setInteractionMode('wiring');
           setWiringSourceId(null);
@@ -1412,7 +1627,13 @@ export default function App() {
           break;
         case 'delete':
         case 'backspace':
-          if (selectedCellId) {
+          if (
+            interactionMode === 'enclosure' &&
+            outlineSelection?.kind === 'vertex'
+          ) {
+            e.preventDefault();
+            handleDeleteOutlineVertex(outlineSelection.index);
+          } else if (selectedCellId) {
             e.preventDefault();
             handleDeleteSelected();
           } else if (selectedComponentId) {
@@ -1436,6 +1657,10 @@ export default function App() {
     handleDeleteSelected,
     handleUpdateComponent,
     handleDeleteComponent,
+    enterEnclosureMode,
+    handleDeleteOutlineVertex,
+    interactionMode,
+    outlineSelection,
   ]);
 
   const parallelLabel =
@@ -1830,6 +2055,7 @@ export default function App() {
           enclosureFinish={enclosureFinish}
           enclosureShape={enclosureShape}
           outline={snapshot.outline}
+          lid={snapshot.lid}
           keepOuts={snapshot.keepOuts}
           enclosureColors={enclosureColors}
           logoText={logoText}
@@ -1865,6 +2091,12 @@ export default function App() {
           onMoveComponent={handleMoveComponent}
           onResizeEnclosure={handleResizeEnclosure}
           onDragFeedback={handleDragFeedback}
+          outlineEditActive={interactionMode === 'enclosure' && !isDemo}
+          outlineSelection={outlineSelection}
+          outlineSnap={outlineSnap}
+          onOutlineSelect={setOutlineSelection}
+          onOutlineDrag={handleOutlineDrag}
+          onInsertOutlineVertex={handleInsertOutlineVertex}
         />
 
         {/* Floating ViewCube Pad (top-right inside viewport) */}
@@ -1914,6 +2146,27 @@ export default function App() {
           </div>
         )}
 
+        {showRefillPrompt && !isDemo && (
+          <div className="absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-xl border border-[#fecaca] bg-[#fef2f2] px-3.5 py-2 text-[12.5px] font-medium text-[#991b1b] shadow-[0_4px_14px_rgba(15,23,42,0.1)]">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>轮廓已变，有电芯越界/干涉</span>
+            <button
+              type="button"
+              onClick={handleRefillOutline}
+              className="rounded-md bg-[#1d4ed8] px-2.5 py-1 font-semibold text-white transition-colors hover:bg-[#1e40af]"
+            >
+              按轮廓重新填充
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRefillPrompt(false)}
+              className="rounded-md border border-[#fecaca] bg-white px-2.5 py-1 text-[#991b1b] transition-colors hover:bg-[#fff1f2]"
+            >
+              保留排布
+            </button>
+          </div>
+        )}
+
         {/* Compact Bottom Spec HUD inside viewport (Design desk only) */}
         {!isDemo && (
           <div className="absolute bottom-3.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-[#d8e0e8] bg-white px-3.5 py-2 text-[12px] text-[#334155] shadow-[0_2px_10px_rgba(15,23,42,0.08)] whitespace-nowrap">
@@ -1938,7 +2191,9 @@ export default function App() {
                           ? '拖面板组件'
                           : interactionMode === 'wiring'
                             ? '点两芯跨接'
-                            : '自由旋转'}
+                            : interactionMode === 'enclosure'
+                              ? '拖箱体异形'
+                              : '自由旋转'}
             </span>
             <button
               type="button"
@@ -2339,7 +2594,8 @@ export default function App() {
                   type="button"
                   title={`${tool.label} (${tool.key})`}
                   onClick={() => {
-                    setInteractionMode(tool.id);
+                    if (tool.id === 'enclosure') enterEnclosureMode();
+                    else setInteractionMode(tool.id);
                     if (tool.id !== 'wiring') setWiringSourceId(null);
                   }}
                   className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
@@ -2485,6 +2741,15 @@ export default function App() {
                     onChangeLid={(lid) => setSnapshot((prev) => ({ ...prev, lid }))}
                     keepOutCount={snapshot.keepOuts?.length ?? 0}
                     onOpenOutlineEditor={() => setOutlineEditorOpen(true)}
+                    outlineSelection={outlineSelection}
+                    outlineSnap={outlineSnap}
+                    onToggleOutlineSnap={() => setOutlineSnap((v) => !v)}
+                    onEnterEnclosureMode={enterEnclosureMode}
+                    enclosureModeActive={interactionMode === 'enclosure'}
+                    onOutlineNumericVertex={handleOutlineNumericVertex}
+                    onOutlineNumericEdge={handleOutlineNumericEdge}
+                    onDeleteOutlineVertex={handleDeleteOutlineVertex}
+                    onSelectOutline={setOutlineSelection}
                     onChangeEnclosureShape={handleChangeEnclosureShape}
                     enclosureColors={enclosureColors}
                     onChangeEnclosureColors={handleChangeEnclosureColors}

@@ -71,10 +71,21 @@ import {
   KeepOutZone,
   ManualBusbarLink,
   OutlinePoint,
+  OutlineSelection,
   SectionAxis,
 } from '../types/pack';
 import { getLayerStepMm } from '../utils/packMath';
 import { clipPolygonAxis, domeRect, lidHeightAt, normalizeLid, stepRiserSpan } from '../utils/lid';
+import { rectOutline } from '../utils/outline';
+import {
+  edgeLength,
+  edgeOutwardNormal,
+  isValidDragOutline,
+  moveVertex,
+  outlineSelectionLabel,
+  snapOutlineValue,
+  translateEdge,
+} from '../utils/outlineDrag';
 
 export interface PackViewportProps {
   cells: CellInstance[];
@@ -121,6 +132,18 @@ export interface PackViewportProps {
   onMoveComponent: (id: string, surfaceId: string, u: number, v: number, commit: boolean) => void;
   onResizeEnclosure: (dims: EnclosureDims, commit: boolean) => void;
   onDragFeedback: (text: string | null, status?: 'ok' | 'warn') => void;
+  /** 3D 箱体拖拽（enclosure 模式） */
+  outlineEditActive?: boolean;
+  outlineSelection?: OutlineSelection;
+  outlineSnap?: boolean;
+  onOutlineSelect?: (sel: OutlineSelection) => void;
+  onOutlineDrag?: (
+    outline: OutlinePoint[],
+    enclosure: EnclosureDims,
+    phase: 'start' | 'move' | 'commit' | 'revert',
+    valid: boolean,
+  ) => void;
+  onInsertOutlineVertex?: (edgeIndex: number) => void;
 }
 
 // Pre-allocated math helpers (zero GC in render loop)
@@ -197,6 +220,7 @@ export function PackViewport3D(props: PackViewportProps) {
   const rebuildCutoutsRef = useRef<() => void>(() => {});
   const rebuildWrapRef = useRef<() => void>(() => {});
   const rebuildDimLinesRef = useRef<() => void>(() => {});
+  const rebuildOutlineHandlesRef = useRef<() => void>(() => {});
   const applyExplodeRef = useRef<() => void>(() => {});
   const applyCameraPresetRef = useRef<(preset: CameraViewPreset['id']) => void>(() => {});
   const updateCursorRef = useRef<() => void>(() => {});
@@ -449,6 +473,21 @@ export function PackViewport3D(props: PackViewportProps) {
         roughness: 0.35,
         depthWrite: false,
       }),
+      outlineVertexMat: new THREE.MeshStandardMaterial({
+        color: 0x2563eb, metalness: 0.15, roughness: 0.35, emissive: 0x1d4ed8, emissiveIntensity: 0.25,
+      }),
+      outlineEdgeMat: new THREE.MeshStandardMaterial({
+        color: 0xf59e0b, metalness: 0.15, roughness: 0.35, emissive: 0xd97706, emissiveIntensity: 0.25,
+      }),
+      outlineHeightMat: new THREE.MeshStandardMaterial({
+        color: 0x438768, metalness: 0.15, roughness: 0.35, emissive: 0x2f6b4f, emissiveIntensity: 0.3,
+      }),
+      outlineActiveMat: new THREE.MeshStandardMaterial({
+        color: 0xf97316, metalness: 0.15, roughness: 0.3, emissive: 0xea580c, emissiveIntensity: 0.55,
+      }),
+      outlineInvalidMat: new THREE.MeshStandardMaterial({
+        color: 0xdc2626, metalness: 0.1, roughness: 0.4, emissive: 0xb91c1c, emissiveIntensity: 0.5,
+      }),
       ghostInvalidMat: new THREE.MeshStandardMaterial({
         color: 0xdc2626,
         transparent: true,
@@ -482,6 +521,7 @@ export function PackViewport3D(props: PackViewportProps) {
     const cutoutsLayer = new THREE.Group();
     const wrapLayer = new THREE.Group();
     const handlesLayer = new THREE.Group();
+    const outlineLayer = new THREE.Group();
     const dimLinesLayer = new THREE.Group();
     const flowLayer = new THREE.Group();
 
@@ -503,6 +543,7 @@ export function PackViewport3D(props: PackViewportProps) {
       surfaceProxyLayer,
       cutoutsLayer,
       handlesLayer,
+      outlineLayer,
       dimLinesLayer,
       flowLayer,
     );
@@ -542,6 +583,18 @@ export function PackViewport3D(props: PackViewportProps) {
     const cellGroupsById = new Map<string, THREE.Group>();
     const cellRingById = new Map<string, THREE.Mesh>();
     let resizeHandles: Array<{ axis: 'x' | 'z' | 'y'; mesh: THREE.Mesh; baseMat: THREE.Material }> = [];
+    let outlineHandles: Array<{
+      key: string;
+      sel: OutlineSelection;
+      mesh: THREE.Mesh;
+      pick: THREE.Mesh;
+      baseMat: THREE.Material;
+      world: THREE.Vector3;
+    }> = [];
+    let hoveredOutlineKey: string | null = null;
+    let lastEdgeClick: { index: number; time: number; x: number; y: number } | null = null;
+    let previewOutline: OutlinePoint[] | null = null;
+    let previewInvalid = false;
 
     // Smooth transition state
     let currentExplode = propsRef.current.explodeAmount;
@@ -572,6 +625,36 @@ export function PackViewport3D(props: PackViewportProps) {
 
     // Interaction state
     let hoveredCellId: string | null = null;
+    let outlineApplyTimer: number | null = null;
+    let pendingOutlineApply: (() => void) | null = null;
+    let lastOutlineApplyMs = 0;
+    function applyOutlineThrottled(fn: () => void) {
+      const now = performance.now();
+      if (now - lastOutlineApplyMs >= 33) {
+        lastOutlineApplyMs = now;
+        fn();
+        return;
+      }
+      pendingOutlineApply = fn;
+      if (outlineApplyTimer === null) {
+        outlineApplyTimer = window.setTimeout(() => {
+          outlineApplyTimer = null;
+          lastOutlineApplyMs = performance.now();
+          const f = pendingOutlineApply;
+          pendingOutlineApply = null;
+          f?.();
+        }, 33);
+      }
+    }
+    function flushOutlineApply() {
+      if (outlineApplyTimer !== null) {
+        clearTimeout(outlineApplyTimer);
+        outlineApplyTimer = null;
+      }
+      const f = pendingOutlineApply;
+      pendingOutlineApply = null;
+      f?.();
+    }
     let hoveredAxis: 'x' | 'z' | 'y' | null = null;
     let activeDrag:
       | {
@@ -603,6 +686,21 @@ export function PackViewport3D(props: PackViewportProps) {
           startPoint: THREE.Vector3;
           startPointerY: number;
           currentDims: EnclosureDims;
+          pointerId: number;
+        }
+      | {
+          kind: 'outline_drag';
+          sel: Exclude<OutlineSelection, null>;
+          startOutline: OutlinePoint[];
+          startEnclosure: EnclosureDims;
+          grabDx: number;
+          grabDz: number;
+          startHitX: number;
+          startHitZ: number;
+          startPointerY: number;
+          currentOutline: OutlinePoint[];
+          currentEnclosure: EnclosureDims;
+          valid: boolean;
           pointerId: number;
         }
       | {
@@ -647,6 +745,23 @@ export function PackViewport3D(props: PackViewportProps) {
           y: Math.round(y),
           visible,
           tone: a.tone,
+        });
+      }
+
+      if (propsRef.current.outlineEditActive && outlineHandles.length > 0) {
+        const hs = outlineHandles.map((handle) => {
+          _vec3.copy(handle.world).project(camera);
+          return {
+            key: handle.key,
+            x: Math.round(((_vec3.x + 1) / 2) * w),
+            y: Math.round(((-_vec3.y + 1) / 2) * h),
+          };
+        });
+        container!.dataset.outlineHandles = JSON.stringify(hs);
+        container!.dataset.outlineState = JSON.stringify({
+          outline: effectiveOutlineNow(),
+          innerH: propsRef.current.enclosure.innerH,
+          invalid: previewInvalid,
         });
       }
 
@@ -731,7 +846,14 @@ export function PackViewport3D(props: PackViewportProps) {
       }
       cutoutsLayer.position.y = -e * 0.45;
       flowLayer.position.y = baseFloorY + stackH + 0.065 + e * 0.56;
-      handlesLayer.visible = e < 0.08 && propsRef.current.enclosureMode !== 'hidden';
+      handlesLayer.visible =
+        e < 0.08 &&
+        propsRef.current.enclosureMode !== 'hidden' &&
+        propsRef.current.interactionMode !== 'enclosure';
+      outlineLayer.visible =
+        e < 0.08 &&
+        propsRef.current.enclosureMode !== 'hidden' &&
+        !!propsRef.current.outlineEditActive;
       dimLinesLayer.visible = propsRef.current.visibility.dimensions || (activeDrag?.kind === 'resize');
     }
 
@@ -1789,6 +1911,7 @@ export function PackViewport3D(props: PackViewportProps) {
       rebuildDimLines();
       rebuildComponents();
       rebuildCutouts();
+      rebuildOutlineHandles();
       requestRender();
     }
     rebuildEnclosureRef.current = rebuildEnclosure;
@@ -1860,6 +1983,142 @@ export function PackViewport3D(props: PackViewportProps) {
           surf.id === surfaceId ? opacity : 0;
       }
     }
+
+
+    // 3D 箱体拖拽手柄层：顶点球 / 边条 / 高度锥 + 轮廓环线。
+    // 只在 enclosure 模式显示，不进导出/分享/演示（App 以 outlineEditActive 控制）。
+    function effectiveOutlineNow(): OutlinePoint[] {
+      const p = propsRef.current;
+      return previewOutline ?? p.outline ?? rectOutline(p.enclosure);
+    }
+    function rebuildOutlineHandles() {
+      disposeGroup(outlineLayer);
+      outlineHandles = [];
+      const p = propsRef.current;
+      const active = !!p.outlineEditActive && p.enclosureMode !== 'hidden';
+      outlineLayer.visible = active && currentExplode < 0.08;
+      if (!active) {
+        container?.removeAttribute('data-outline-handles');
+        return;
+      }
+      const outline = effectiveOutlineNow();
+      const wallMm = Math.max(2, p.enclosure.wallT);
+      const topY = (wallMm + p.enclosure.innerH) * MM;
+      const sel = p.outlineSelection ?? null;
+      const isSel = (kind: string, index: number) =>
+        !!sel && sel.kind === kind && (kind === 'height' || (sel as { index: number }).index === index);
+      const matFor = (kind: string, index: number, base: THREE.Material) => {
+        if (previewInvalid) return sharedMats.outlineInvalidMat;
+        if (isSel(kind, index)) return sharedMats.outlineActiveMat;
+        return base;
+      };
+
+      // 轮廓环线（自交/非法时变红）
+      const loopPts = outline.map(
+        (pt) => new THREE.Vector3(pt.x * MM, topY + 0.035, pt.z * MM),
+      );
+      if (loopPts.length > 1) loopPts.push(loopPts[0].clone());
+      const loop = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(loopPts),
+        new THREE.LineBasicMaterial({
+          color: previewInvalid ? 0xdc2626 : 0x2563eb,
+          transparent: true,
+          opacity: 0.95,
+          depthTest: false,
+        }),
+      );
+      loop.renderOrder = 20;
+      outlineLayer.add(loop);
+
+      // 顶点球手柄
+      outline.forEach((pt, i) => {
+        const key = `vertex:${i}`;
+        const r = isSel('vertex', i) || hoveredOutlineKey === key ? 0.075 : 0.058;
+        const m = new THREE.Mesh(
+          new THREE.SphereGeometry(r, 24, 18),
+          matFor('vertex', i, sharedMats.outlineVertexMat),
+        );
+        m.position.set(pt.x * MM, topY + 0.1, pt.z * MM);
+        m.renderOrder = 21;
+        m.userData.outlineSel = { kind: 'vertex', index: i } satisfies OutlineSelection;
+        outlineLayer.add(m);
+        outlineHandles.push({
+          key,
+          sel: { kind: 'vertex', index: i },
+          mesh: m,
+          pick: m,
+          baseMat: sharedMats.outlineVertexMat,
+          world: m.position.clone(),
+        });
+      });
+
+      // 边条形手柄（侧壁中点外侧，沿边方向）
+      outline.forEach((pt, i) => {
+        const q = outline[(i + 1) % outline.length];
+        const key = `edge:${i}`;
+        const lenMm = edgeLength(outline, i);
+        const n = edgeOutwardNormal(outline, i);
+        const pillLen = Math.min(0.36, Math.max(0.14, lenMm * MM * 0.45));
+        const r = isSel('edge', i) || hoveredOutlineKey === key ? 0.052 : 0.042;
+        const m = new THREE.Mesh(
+          new THREE.CylinderGeometry(r, r, pillLen, 18),
+          matFor('edge', i, sharedMats.outlineEdgeMat),
+        );
+        const dir = new THREE.Vector3(q.x - pt.x, 0, q.z - pt.z).normalize();
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        m.position.set(
+          ((pt.x + q.x) / 2 + n.x * 22) * MM,
+          (wallMm + p.enclosure.innerH * 0.55) * MM,
+          ((pt.z + q.z) / 2 + n.z * 22) * MM,
+        );
+        m.renderOrder = 21;
+        m.userData.outlineSel = { kind: 'edge', index: i } satisfies OutlineSelection;
+        outlineLayer.add(m);
+        // 隐形大命中代理：橙条本身细，双击/拖拽都要好点中
+        const pick = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.13, 0.13, pillLen + 0.16, 10),
+          new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+        );
+        pick.quaternion.copy(m.quaternion);
+        pick.position.copy(m.position);
+        pick.userData.outlineSel = m.userData.outlineSel;
+        outlineLayer.add(pick);
+        outlineHandles.push({
+          key,
+          sel: { kind: 'edge', index: i },
+          mesh: m,
+          pick,
+          baseMat: sharedMats.outlineEdgeMat,
+          world: m.position.clone(),
+        });
+      });
+
+      // 高度手柄（包围盒右前角上方，锥+球）
+      const xs = outline.map((pt) => pt.x);
+      const zs = outline.map((pt) => pt.z);
+      const hx = (Math.max(...xs) + 55) * MM;
+      const hz = (Math.max(...zs) + 55) * MM;
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(0.075, 0.17, 24),
+        matFor('height', 0, sharedMats.outlineHeightMat),
+      );
+      cone.position.set(hx, topY + 0.2, hz);
+      cone.renderOrder = 21;
+      cone.userData.outlineSel = { kind: 'height' } satisfies OutlineSelection;
+      outlineLayer.add(cone);
+      outlineHandles.push({
+        key: 'height',
+        sel: { kind: 'height' },
+        mesh: cone,
+        pick: cone,
+        baseMat: sharedMats.outlineHeightMat,
+        world: cone.position.clone(),
+      });
+      // 重建后立即更新矩阵：紧接着的指针射线（双击第二下）不等下一帧渲染
+      outlineLayer.updateMatrixWorld(true);
+      requestRender();
+    }
+    rebuildOutlineHandlesRef.current = rebuildOutlineHandles;
 
     // Helper: build all surface-mounted enclosure components with live LCD
     function rebuildComponents() {
@@ -2037,6 +2296,10 @@ export function PackViewport3D(props: PackViewportProps) {
         renderer.domElement.style.cursor = hoveredAxis === 'y' ? 'ns-resize' : 'ew-resize';
         return;
       }
+      if (mode === 'enclosure' && hoveredOutlineKey) {
+        renderer.domElement.style.cursor = hoveredOutlineKey === 'height' ? 'ns-resize' : 'grab';
+        return;
+      }
       if (hoveredCellId) {
         if (mode === 'copy' || mode === 'batchCopy') renderer.domElement.style.cursor = 'copy';
         else if (mode === 'move') renderer.domElement.style.cursor = 'grab';
@@ -2158,6 +2421,85 @@ export function PackViewport3D(props: PackViewportProps) {
       _raycaster.setFromCamera(_pointer, camera);
 
       const p = propsRef.current;
+
+      // 0. 3D 箱体拖拽手柄（enclosure 模式优先，模式互斥）
+      if (p.interactionMode === 'enclosure' && p.outlineEditActive && outlineHandles.length > 0) {
+        const hits = _raycaster.intersectObjects(
+          outlineHandles.map((h) => h.pick),
+          false,
+        );
+        if (hits.length > 0) {
+          const sel = hits[0].object.userData.outlineSel as Exclude<OutlineSelection, null>;
+          container!.dataset.outlineLastHit = `${sel.kind}:${sel.kind === 'height' ? '' : sel.index}@${Math.round(performance.now())}`;
+          // 双击边条加顶点（手动检测，指针捕获下 dblclick 不可靠）
+          if (sel.kind === 'edge') {
+            const now = performance.now();
+            const last = lastEdgeClick;
+            if (
+              last &&
+              last.index === sel.index &&
+              now - last.time < 900 &&
+              Math.hypot(e.clientX - last.x, e.clientY - last.y) < 8
+            ) {
+              lastEdgeClick = null;
+              p.onInsertOutlineVertex?.(sel.index);
+              return;
+            }
+            lastEdgeClick = { index: sel.index, time: now, x: e.clientX, y: e.clientY };
+          }
+          const startOutline = (p.outline ?? rectOutline(p.enclosure)).map((pt) => ({ ...pt }));
+          const wallMm = Math.max(2, p.enclosure.wallT);
+          const planeY =
+            sel.kind === 'edge'
+              ? (wallMm + p.enclosure.innerH * 0.55) * MM
+              : (wallMm + p.enclosure.innerH) * MM + 0.1;
+          _dragPlane.set(new THREE.Vector3(0, 1, 0), -planeY);
+          let grabDx = 0;
+          let grabDz = 0;
+          let startHitX = hits[0].point.x / MM;
+          let startHitZ = hits[0].point.z / MM;
+          if (_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
+            startHitX = _hitPoint.x / MM;
+            startHitZ = _hitPoint.z / MM;
+            if (sel.kind === 'vertex') {
+              grabDx = startOutline[sel.index].x - startHitX;
+              grabDz = startOutline[sel.index].z - startHitZ;
+            }
+          }
+          activeDrag = {
+            kind: 'outline_drag',
+            sel,
+            startOutline,
+            startEnclosure: { ...p.enclosure },
+            grabDx,
+            grabDz,
+            startHitX,
+            startHitZ,
+            startPointerY: e.clientY,
+            currentOutline: startOutline,
+            currentEnclosure: { ...p.enclosure },
+            valid: true,
+            pointerId: e.pointerId,
+          };
+          p.onOutlineSelect?.(sel);
+          p.onSelectCell(null);
+          p.onSelectComponent(null);
+          p.onOutlineDrag?.(startOutline, { ...p.enclosure }, 'start', true);
+          controls.enabled = false;
+          renderer.domElement.setPointerCapture(e.pointerId);
+          updateCursor();
+          p.onDragFeedback(
+            sel.kind === 'height'
+              ? `拖动改箱高：内高 ${Math.round(p.enclosure.innerH)} mm`
+              : `拖动${sel.kind === 'vertex' ? '顶点' : '侧壁'}：${outlineSelectionLabel(startOutline, sel, p.enclosure.innerH)}`,
+            'ok',
+          );
+          requestRender();
+          return;
+        }
+        // 点空白清选中（仍可旋转视角）
+        p.onOutlineSelect?.(null);
+      }
 
       // 1. Check 3D enclosure resize handles first
       if (handlesLayer.visible && resizeHandles.length > 0) {
@@ -2324,6 +2666,64 @@ export function PackViewport3D(props: PackViewportProps) {
       _raycaster.setFromCamera(_pointer, camera);
 
       if (activeDrag) {
+        if (activeDrag.kind === 'outline_drag') {
+          const d = activeDrag;
+          const snapOn = p.outlineSnap !== false;
+          let candidate = d.currentOutline;
+          let nextEnclosure = d.currentEnclosure;
+          let readout = '';
+          if (d.sel.kind === 'height') {
+            const deltaPx = d.startPointerY - e.clientY;
+            const rawH = d.startEnclosure.innerH + deltaPx * 0.65;
+            const snappedH = snapOn ? Math.round(rawH / 5) * 5 : Math.round(rawH);
+            const innerH = Math.max(p.spec.heightMm + 16, Math.min(420, snappedH));
+            nextEnclosure = { ...d.startEnclosure, innerH };
+            candidate = d.startOutline;
+            readout = `箱体内高 H = ${innerH} mm`;
+          } else if (_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
+            const hitX = _hitPoint.x / MM;
+            const hitZ = _hitPoint.z / MM;
+            if (d.sel.kind === 'vertex') {
+              candidate = moveVertex(
+                d.startOutline,
+                d.sel.index,
+                { x: hitX + d.grabDx, z: hitZ + d.grabDz },
+                snapOn,
+              );
+              readout = outlineSelectionLabel(candidate, d.sel, p.enclosure.innerH);
+            } else {
+              const n = edgeOutwardNormal(d.startOutline, d.sel.index);
+              const delta = (hitX - d.startHitX) * n.x + (hitZ - d.startHitZ) * n.z;
+              const res = translateEdge(d.startOutline, d.sel.index, delta, snapOn);
+              candidate = res.outline;
+              readout = `${outlineSelectionLabel(candidate, d.sel, p.enclosure.innerH)} · 偏移 ${res.appliedDeltaMm >= 0 ? '+' : ''}${res.appliedDeltaMm} mm`;
+            }
+          } else {
+            return;
+          }
+          const valid = isValidDragOutline(candidate);
+          d.currentOutline = candidate;
+          d.currentEnclosure = nextEnclosure;
+          d.valid = valid;
+          previewOutline = candidate;
+          previewInvalid = !valid;
+          rebuildOutlineHandles();
+          if (valid) {
+            const out = candidate;
+            const enc = nextEnclosure;
+            applyOutlineThrottled(() => propsRef.current.onOutlineDrag?.(out, enc, 'move', true));
+            const outCount = p.clearance.outOfBoundsCellIds.size;
+            p.onDragFeedback(
+              outCount > 0 ? `${readout} · ${outCount} 支电芯越界（松手后可重新填充）` : readout,
+              outCount > 0 ? 'warn' : 'ok',
+            );
+          } else {
+            p.onDragFeedback('轮廓自交或边太短，松手将回退', 'warn');
+          }
+          requestRender();
+          return;
+        }
+
         if (activeDrag.kind === 'component_drag') {
           const proxyHits = _raycaster.intersectObjects(
             surfaceProxies.map((x) => x.mesh),
@@ -2547,6 +2947,22 @@ export function PackViewport3D(props: PackViewportProps) {
       if (now - lastHoverRaycast < 32) return;
       lastHoverRaycast = now;
 
+      if (p.interactionMode === 'enclosure' && p.outlineEditActive && outlineHandles.length > 0) {
+        const hits = _raycaster.intersectObjects(
+          outlineHandles.map((h) => h.pick),
+          false,
+        );
+        const key = hits.length > 0
+          ? outlineHandles.find((h) => h.pick === hits[0].object)?.key ?? null
+          : null;
+        if (key !== hoveredOutlineKey) {
+          hoveredOutlineKey = key;
+          rebuildOutlineHandles();
+          updateCursor();
+        }
+        return;
+      }
+
       let nextAxis: 'x' | 'z' | 'y' | null = null;
       if (handlesLayer.visible && resizeHandles.length > 0) {
         const hHits = _raycaster.intersectObjects(
@@ -2608,7 +3024,29 @@ export function PackViewport3D(props: PackViewportProps) {
       propsRef.current.onDragFeedback(null);
       updateCursor();
 
-      if (dInfo.kind === 'component_drag') {
+      if (dInfo.kind === 'outline_drag') {
+        flushOutlineApply();
+        previewOutline = null;
+        previewInvalid = false;
+        if (dInfo.valid) {
+          propsRef.current.onOutlineDrag?.(
+            dInfo.currentOutline,
+            dInfo.currentEnclosure,
+            'commit',
+            true,
+          );
+        } else {
+          propsRef.current.onOutlineDrag?.(
+            dInfo.startOutline,
+            dInfo.startEnclosure,
+            'revert',
+            false,
+          );
+          propsRef.current.onDragFeedback('轮廓不合法，已回退到拖动前', 'warn');
+          window.setTimeout(() => propsRef.current.onDragFeedback(null), 1600);
+        }
+        rebuildOutlineHandles();
+      } else if (dInfo.kind === 'component_drag') {
         setProxyHighlight(null, 0);
         propsRef.current.onMoveComponent(
           dInfo.compId,
@@ -2670,6 +3108,7 @@ export function PackViewport3D(props: PackViewportProps) {
     rebuildWrap();
     rebuildEnclosure();
     rebuildCutouts();
+    rebuildOutlineHandles();
     applyCameraPreset('iso');
 
     return () => {
@@ -2785,7 +3224,9 @@ export function PackViewport3D(props: PackViewportProps) {
 
   useEffect(() => {
     updateCursorRef.current();
-  }, [props.interactionMode]);
+    rebuildOutlineHandlesRef.current();
+    applyExplodeRef.current();
+  }, [props.interactionMode, props.outlineEditActive, props.outlineSelection, props.outlineSnap]);
 
   useEffect(() => {
     if (props.cameraRequest) {

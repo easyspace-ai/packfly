@@ -34,6 +34,7 @@ import {
   GridPattern,
   LidConfig,
   ManualBusbarLink,
+  OutlineSelection,
   PackStats,
   VisibilityConfig,
 } from '../types/pack';
@@ -52,6 +53,8 @@ import {
 } from '../utils/surfaces';
 import { ThermalBusbarEstimate } from '../utils/packEngineering';
 import { normalizeLid } from '../utils/lid';
+import { edgeLength, outlineSelectionLabel } from '../utils/outlineDrag';
+import { rectOutline } from '../utils/outline';
 import {
   componentAutoCutoutEnabled,
   describeComponentCutouts,
@@ -92,6 +95,15 @@ interface InspectorDrawerProps {
   onChangeLid?: (lid: LidConfig) => void;
   keepOutCount?: number;
   onOpenOutlineEditor?: () => void;
+  outlineSelection?: OutlineSelection;
+  outlineSnap?: boolean;
+  onToggleOutlineSnap?: () => void;
+  onEnterEnclosureMode?: () => void;
+  enclosureModeActive?: boolean;
+  onOutlineNumericVertex?: (index: number, x: number, z: number) => void;
+  onOutlineNumericEdge?: (index: number, lenMm: number) => void;
+  onDeleteOutlineVertex?: (index: number) => void;
+  onSelectOutline?: (sel: OutlineSelection) => void;
   onChangeEnclosureShape: (s: EnclosureShape) => void;
   enclosureColors: EnclosureColors;
   onChangeEnclosureColors: (c: EnclosureColors) => void;
@@ -176,6 +188,40 @@ const CELL_FORM_LABELS: Record<CellForm, string> = {
   blade: '刀片',
   pouch: '软包',
 };
+
+function OutlineNumberInput({
+  label,
+  value,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  onCommit: (v: number) => void;
+}) {
+  const [text, setText] = useState(String(Math.round(value)));
+  useEffect(() => setText(String(Math.round(value))), [value]);
+  const commit = () => {
+    const v = Number(text);
+    if (Number.isFinite(v) && Math.round(v) !== Math.round(value)) onCommit(v);
+    else setText(String(Math.round(value)));
+  };
+  return (
+    <label className="flex flex-1 items-center gap-1.5 text-xs text-[#475569]">
+      <span className="shrink-0">{label}</span>
+      <input
+        type="number"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        }}
+        className="w-full min-w-0 rounded-md border border-[#d1dae5] bg-white px-2 py-1 font-mono-num text-[12.5px] text-[#111827] outline-none focus:border-[#1d4ed8]"
+      />
+      <span className="shrink-0 text-[#94a3b8]">mm</span>
+    </label>
+  );
+}
 
 export function InspectorDrawer(props: InspectorDrawerProps) {
   const [localTab, setLocalTab] = useState<InspectorTabId>('box');
@@ -311,6 +357,85 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                 打开自由多边形编辑器（L/T/U/任意形状 + 禁布区）
               </button>
               <p className="text-[11.5px] leading-relaxed text-[#94a3b8]">俯视拖顶点改形状，可一键按轮廓自动填充排布；越界与压禁布区会在体检中报警并可点击定位。</p>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={props.onEnterEnclosureMode}
+                  className={`flex-1 rounded-lg border px-3 py-2 text-[12.5px] font-semibold transition-colors ${
+                    props.enclosureModeActive
+                      ? 'border-[#f59e0b] bg-[#fffbeb] text-[#b45309]'
+                      : 'border-[#d1dae5] bg-white text-[#334155] hover:border-[#f59e0b] hover:text-[#b45309]'
+                  }`}
+                >
+                  {props.enclosureModeActive ? '3D 箱体拖拽中（7）' : '在 3D 里拖拽改形（7）'}
+                </button>
+                <button
+                  type="button"
+                  onClick={props.onToggleOutlineSnap}
+                  title="拖拽吸附步长"
+                  className={`rounded-lg border px-2.5 py-2 text-[12px] font-medium transition-colors ${
+                    props.outlineSnap !== false
+                      ? 'border-[#067647] bg-[#ecfdf3] text-[#067647]'
+                      : 'border-[#d1dae5] bg-white text-[#475569]'
+                  }`}
+                >
+                  吸附 5mm{props.outlineSnap !== false ? '：开' : '：关'}
+                </button>
+              </div>
+              <p className="text-[11.5px] leading-relaxed text-[#94a3b8]">
+                蓝球拖顶点 · 橙条拖侧壁改宽 · 绿锥拖箱高；双击橙条加顶点，选中蓝球按 Delete 删除。自交松手自动回退，Ctrl+Z 撤销。
+              </p>
+              {props.outlineSelection &&
+                (() => {
+                  const outline = props.outline ?? rectOutline(props.enclosure);
+                  const sel = props.outlineSelection;
+                  return (
+                    <div className="space-y-2 rounded-lg border border-[#fde68a] bg-[#fffbeb] px-3 py-2.5">
+                      <div className="text-[12.5px] font-semibold text-[#92400e]">
+                        {outlineSelectionLabel(outline, sel, props.enclosure.innerH)}
+                      </div>
+                      {sel.kind === 'vertex' && outline[sel.index] && (
+                        <>
+                          <div className="flex gap-2">
+                            <OutlineNumberInput
+                              label="X"
+                              value={outline[sel.index].x}
+                              onCommit={(v) =>
+                                props.onOutlineNumericVertex?.(sel.index, v, outline[sel.index].z)
+                              }
+                            />
+                            <OutlineNumberInput
+                              label="Z"
+                              value={outline[sel.index].z}
+                              onCommit={(v) =>
+                                props.onOutlineNumericVertex?.(sel.index, outline[sel.index].x, v)
+                              }
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => props.onDeleteOutlineVertex?.(sel.index)}
+                            className="flex items-center gap-1 text-[12px] font-medium text-[#dc2626] hover:underline"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> 删除此顶点（Delete）
+                          </button>
+                        </>
+                      )}
+                      {sel.kind === 'edge' && (
+                        <div className="flex gap-2">
+                          <OutlineNumberInput
+                            label="边长"
+                            value={edgeLength(outline, sel.index)}
+                            onCommit={(v) => props.onOutlineNumericEdge?.(sel.index, v)}
+                          />
+                        </div>
+                      )}
+                      {sel.kind === 'height' && (
+                        <p className="text-[11.5px] text-[#92400e]">拖绿锥或用下方内高滑杆精确调整。</p>
+                      )}
+                    </div>
+                  );
+                })()}
             </div>
 
 
