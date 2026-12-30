@@ -33,6 +33,7 @@ import {
 import { CELL_SPECS, getCellFootprintMm } from '../utils/packMath';
 import { exportStep, exportStlZip, exportUnfoldDxf, downloadBlob } from '../export/delivery';
 import { busbarFlatDxf, exportDeliveryPack, holderDxf, samplingSvg } from '../export/deliveryPack';
+import { unfoldMode } from '../export/unfoldDxf';
 
 /* ---------- 1. Intake Desk (Reverse-engineer Pack from Requirements) ---------- */
 interface IntakeDeskProps {
@@ -452,7 +453,7 @@ export function WorkshopDesk({
               icon: FileCode2,
               color: 'text-[#b45309]',
               title: '钣金展开图 (.dxf)',
-              desc: '六面展开+折弯线+开孔',
+              desc: unfoldMode(snapshot.outline) === 'one-piece' ? '一体式净展开：底板连翻边，角部缺口' : unfoldMode(snapshot.outline) === 'two-piece' ? '两件式：底/盖板+侧壁条（凹轮廓）' : '六面展开+折弯线+开孔',
               onClick: () => {
                 exportUnfoldDxf(snapshot, packLabel);
                 onNotify('已导出钣金展开 DXF');

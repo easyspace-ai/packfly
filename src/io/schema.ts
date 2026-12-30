@@ -8,7 +8,9 @@ import type {
   EnclosureFace,
   EnclosureShape,
   GridPattern,
+  KeepOutZone,
   ManualBusbarLink,
+  OutlinePoint,
   PackSnapshot,
   Polarity,
 } from '../types/pack';
@@ -29,6 +31,9 @@ const MAX_COMPONENTS = 200;
 const MAX_CUTOUTS = 200;
 const MAX_MANUAL_LINKS = 2000;
 const MAX_WAYPOINTS = 64;
+const MAX_OUTLINE_POINTS = 1024;
+const MAX_KEEP_OUTS = 200;
+const MAX_OUTLINE_COORD_MM = 5000;
 const MAX_COORD_MM = 10000;
 const MAX_ENCLOSURE_MM = 5000;
 
@@ -236,6 +241,42 @@ function parseManualLink(c: Checker, v: unknown, i: number): ManualBusbarLink | 
   return link;
 }
 
+function parseOutlinePoint(c: Checker, v: unknown, i: number): OutlinePoint | undefined {
+  const path = `outline[${i}]`;
+  if (!isObj(v)) {
+    c.err(path, '必须是对象');
+    return undefined;
+  }
+  const x = c.num(`${path}.x`, v.x, -MAX_OUTLINE_COORD_MM, MAX_OUTLINE_COORD_MM);
+  const z = c.num(`${path}.z`, v.z, -MAX_OUTLINE_COORD_MM, MAX_OUTLINE_COORD_MM);
+  if (x === undefined || z === undefined) return undefined;
+  return { x, z };
+}
+
+function parseKeepOut(c: Checker, v: unknown, i: number): KeepOutZone | undefined {
+  const path = `keepOuts[${i}]`;
+  if (!isObj(v)) {
+    c.err(path, '必须是对象');
+    return undefined;
+  }
+  const id = c.str(`${path}.id`, v.id, 128);
+  const shape = c.enum(`${path}.shape`, v.shape, ['rect', 'circle'] as const);
+  const x = c.num(`${path}.x`, v.x, -MAX_OUTLINE_COORD_MM, MAX_OUTLINE_COORD_MM);
+  const z = c.num(`${path}.z`, v.z, -MAX_OUTLINE_COORD_MM, MAX_OUTLINE_COORD_MM);
+  const w = c.num(`${path}.w`, v.w, 0, MAX_OUTLINE_COORD_MM * 2, true);
+  const d = c.num(`${path}.d`, v.d, 0, MAX_OUTLINE_COORD_MM * 2, true);
+  const label = v.label === undefined ? undefined : c.str(`${path}.label`, v.label, 128, true);
+  if (
+    id === undefined || shape === undefined || x === undefined || z === undefined ||
+    w === undefined || d === undefined || (v.label !== undefined && label === undefined)
+  ) {
+    return undefined;
+  }
+  const zone: KeepOutZone = { id, shape, x, z, w, d };
+  if (label !== undefined) zone.label = label;
+  return zone;
+}
+
 function parseArray<T>(
   c: Checker,
   path: string,
@@ -331,6 +372,18 @@ export function parsePackSnapshot(input: unknown): ParsePackSnapshotResult {
     input.manualLinks === undefined
       ? undefined
       : parseArray(c, 'manualLinks', input.manualLinks, MAX_MANUAL_LINKS, parseManualLink);
+  let outline: OutlinePoint[] | undefined;
+  if (input.outline !== undefined) {
+    if (!Array.isArray(input.outline) || input.outline.length < 3) {
+      c.err('outline', '必须是至少 3 个顶点的数组');
+    } else {
+      outline = parseArray(c, 'outline', input.outline, MAX_OUTLINE_POINTS, parseOutlinePoint);
+    }
+  }
+  const keepOuts =
+    input.keepOuts === undefined
+      ? undefined
+      : parseArray(c, 'keepOuts', input.keepOuts, MAX_KEEP_OUTS, parseKeepOut);
 
   // 参数化配置（可选）：customCell / bms / holder / wrap
   let customCell: PackSnapshot['customCell'];
@@ -453,5 +506,7 @@ export function parsePackSnapshot(input: unknown): ParsePackSnapshotResult {
   if (bms !== undefined) snapshot.bms = bms;
   if (holder !== undefined) snapshot.holder = holder;
   if (wrap !== undefined) snapshot.wrap = wrap;
+  if (outline !== undefined) snapshot.outline = outline;
+  if (keepOuts !== undefined) snapshot.keepOuts = keepOuts;
   return { ok: true, snapshot };
 }

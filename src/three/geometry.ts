@@ -287,3 +287,92 @@ export function createMountingFlangeGeometry(widthUnit: number, depthUnit: numbe
   geo.computeVertexNormals();
   return geo;
 }
+
+/** Offset a simple polygon outward by d mm (miter, clamped). Points in mm. */
+export function offsetPolygonMm(
+  pts: Array<{ x: number; z: number }>,
+  d: number,
+): Array<{ x: number; z: number }> {
+  const n = pts.length;
+  if (n < 3 || d === 0) return pts.map((p) => ({ ...p }));
+  // signed area to know winding; outward normal depends on it
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    area += a.x * b.z - b.x * a.z;
+  }
+  const sign = area >= 0 ? 1 : -1;
+  return pts.map((p, i) => {
+    const prev = pts[(i - 1 + n) % n];
+    const next = pts[(i + 1) % n];
+    const e1 = norm(p.x - prev.x, p.z - prev.z);
+    const e2 = norm(next.x - p.x, next.z - p.z);
+    // outward normals (rotate edge by -90deg * sign in x/z plane)
+    const n1 = { x: e1.z * sign, z: -e1.x * sign };
+    const n2 = { x: e2.z * sign, z: -e2.x * sign };
+    let mx = n1.x + n2.x;
+    let mz = n1.z + n2.z;
+    const ml = Math.hypot(mx, mz) || 1;
+    mx /= ml;
+    mz /= ml;
+    const cosHalf = Math.max(0.35, mx * n1.x + mz * n1.z);
+    const len = Math.min(d / cosHalf, d * 3);
+    return { x: p.x + mx * len, z: p.z + mz * len };
+  });
+  function norm(x: number, z: number) {
+    const l = Math.hypot(x, z) || 1;
+    return { x: x / l, z: z / l };
+  }
+}
+
+function outlineShape(ptsMm: Array<{ x: number; z: number }>): THREE.Shape {
+  const shape = new THREE.Shape();
+  ptsMm.forEach((p, i) => {
+    const sx = p.x * MM;
+    const sy = -p.z * MM; // rotateX(-90deg) maps shape +y to world -z
+    if (i === 0) shape.moveTo(sx, sy);
+    else shape.lineTo(sx, sy);
+  });
+  shape.closePath();
+  return shape;
+}
+
+/** Solid plate following a free-polygon outline (mm), bottom at y=0. */
+export function createOutlinePlateGeometry(
+  ptsMm: Array<{ x: number; z: number }>,
+  height: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.ExtrudeGeometry(outlineShape(ptsMm), {
+    depth: Math.max(0.004, height),
+    bevelEnabled: false,
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Hollow wall frame: outer outline with inner outline hole, bottom at y=0. */
+export function createOutlineFrameGeometry(
+  outerMm: Array<{ x: number; z: number }>,
+  innerMm: Array<{ x: number; z: number }>,
+  height: number,
+): THREE.BufferGeometry {
+  const shape = outlineShape(outerMm);
+  const hole = new THREE.Path();
+  innerMm.forEach((p, i) => {
+    const sx = p.x * MM;
+    const sy = -p.z * MM;
+    if (i === 0) hole.moveTo(sx, sy);
+    else hole.lineTo(sx, sy);
+  });
+  hole.closePath();
+  shape.holes.push(hole);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: Math.max(0.005, height),
+    bevelEnabled: false,
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.computeVertexNormals();
+  return geo;
+}

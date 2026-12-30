@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { crc32, makeZip } from '../src/export/zipStore';
 import { boxStl, cylinderStl } from '../src/export/stl';
-import { buildUnfoldDxf } from '../src/export/unfoldDxf';
+import { buildUnfoldDxf, irregularUnfoldLayout, isConvexOutline, unfoldMode } from '../src/export/unfoldDxf';
 import { buildStepFaceted } from '../src/export/stepFaceted';
 import { decodeShare, encodeShare } from '../src/export/shareCodec';
 import { encodeGif } from '../src/export/gif';
@@ -69,6 +69,75 @@ describe('unfoldDxf', () => {
     expect(dxf).toContain('CIRCLE');
     expect(dxf.match(/\n8\nCUT\n/g)?.length).toBe(3);
     expect(dxf.trimEnd().endsWith('EOF')).toBe(true);
+  });
+});
+
+
+describe('irregular unfoldDxf', () => {
+  // L shape: 400x200 inner, upper-right notch (same shape as the L preset).
+  const outline = [
+    { x: -200, z: -100 },
+    { x: 200, z: -100 },
+    { x: 200, z: 0 },
+    { x: 0, z: 0 },
+    { x: 0, z: 100 },
+    { x: -200, z: 100 },
+  ];
+  const dims = { innerW: 400, innerD: 200, innerH: 150, wallT: 2 };
+
+  test('layout: outer perimeter, segment lengths sum, reflex vertex is 270', () => {
+    const layout = irregularUnfoldLayout(outline, 2);
+    expect(layout.segments.length).toBe(6);
+    expect(layout.perimeterMm).toBeCloseTo(1216, 6);
+    const sum = layout.segments.reduce((a, seg) => a + seg.lengthMm, 0);
+    expect(sum).toBeCloseTo(layout.perimeterMm, 9);
+    expect(layout.segments[0].lengthMm).toBeCloseTo(404, 6); // bottom edge + 2*wall
+    const angles = layout.segments.map((seg) => Math.round(seg.endInteriorAngleDeg));
+    expect(angles).toEqual([90, 90, 270, 90, 90, 90]);
+    expect(layout.bbox.width).toBeCloseTo(404, 6);
+    expect(layout.bbox.depth).toBeCloseTo(204, 6);
+  });
+
+  test('dxf: sidewall strip with per-vertex bends, plates, seam, labels', () => {
+    const dxf = buildUnfoldDxf(dims, [], { outline });
+    for (const label of ['SIDEWALL', 'BOTTOM', 'TOP', 'SEAM V1', 'IRREGULAR UNFOLD']) {
+      expect(dxf).toContain(label);
+    }
+    expect(dxf.match(/LINE\n8\nBEND\n/g)?.length).toBe(5); // 6 vertices, seam not bent
+    expect(dxf).toContain('V4 270'); // reflex bend labelled with its interior angle
+    expect(dxf).toContain('S1 404.000');
+    expect(dxf.trimEnd().endsWith('EOF')).toBe(true);
+  });
+
+  test('side cutouts map to a facing segment or warn, never silently drop', () => {
+    const mapped = buildUnfoldDxf(
+      dims,
+      [{ id: 'a', label: 'port', face: 'front', shape: 'circle', widthMm: 30, heightMm: 30, u: -100, v: 0 }],
+      { outline },
+    );
+    expect(mapped).toContain('CIRCLE');
+    expect(mapped).not.toContain('NOT MAPPED');
+    // u=+100 on the front face is over the L notch: no segment faces it there.
+    const unmapped = buildUnfoldDxf(
+      dims,
+      [{ id: 'b', label: 'port', face: 'front', shape: 'circle', widthMm: 30, heightMm: 30, u: 100, v: 0 }],
+      { outline },
+    );
+    expect(unmapped).toContain('WARNING SIDE CUTOUTS NOT MAPPED: 1');
+    expect(unmapped).not.toContain('CIRCLE');
+  });
+
+  test('invalid outline falls back to rectangle with a do-not-cut warning', () => {
+    const dxf = buildUnfoldDxf(dims, [], {
+      outline: [
+        { x: -200, z: -100 },
+        { x: 200, z: 100 },
+        { x: 200, z: -100 },
+        { x: -200, z: 100 },
+      ],
+    });
+    expect(dxf).toContain('WARNING OUTLINE INVALID');
+    expect(dxf).toContain('FRONT');
   });
 });
 
@@ -147,5 +216,50 @@ describe('gif', () => {
   test('rejects empty and mismatched frames', () => {
     expect(() => encodeGif([])).toThrow();
     expect(() => encodeGif([frame(8, 8, 0, 10), frame(16, 8, 0, 10)])).toThrow();
+  });
+});
+
+describe('one-piece net unfold', () => {
+  const dims = { innerW: 400, innerD: 200, innerH: 150, wallT: 2 };
+  const chamfer = [
+    { x: -164, z: -100 }, { x: 164, z: -100 }, { x: 200, z: -64 }, { x: 200, z: 64 },
+    { x: 164, z: 100 }, { x: -164, z: 100 }, { x: -200, z: 64 }, { x: -200, z: -64 },
+  ];
+  const lShape = [
+    { x: -200, z: -100 }, { x: 200, z: -100 }, { x: 200, z: 0 },
+    { x: 0, z: 0 }, { x: 0, z: 100 }, { x: -200, z: 100 },
+  ];
+
+  test('convexity and mode selection', () => {
+    expect(isConvexOutline(chamfer)).toBe(true);
+    expect(isConvexOutline(lShape)).toBe(false);
+    expect(unfoldMode(chamfer)).toBe('one-piece');
+    expect(unfoldMode(lShape)).toBe('two-piece');
+    expect(unfoldMode(undefined)).toBe('rect-cross');
+  });
+
+  test('convex outline exports one-piece net: bend per edge, lid separate', () => {
+    const dxf = buildUnfoldDxf(dims, [], { outline: chamfer });
+    expect(dxf).toContain('ONE-PIECE NET UNFOLD');
+    expect(dxf).toContain('BOTTOM');
+    expect(dxf).toContain('TOP');
+    expect(dxf).not.toContain('SIDEWALL');
+    expect(dxf.match(/LINE\n8\nBEND\n/g)?.length).toBe(8);
+  });
+
+  test('concave outline still exports two-piece', () => {
+    const dxf = buildUnfoldDxf(dims, [], { outline: lShape });
+    expect(dxf).toContain('2-PIECE REFERENCE');
+    expect(dxf).not.toContain('ONE-PIECE');
+  });
+
+  test('side cutout maps onto flap', () => {
+    const dxf = buildUnfoldDxf(
+      dims,
+      [{ id: 'a', label: 'port', face: 'front', shape: 'circle', widthMm: 30, heightMm: 30, u: 0, v: 0 }],
+      { outline: chamfer },
+    );
+    expect(dxf).toContain('CIRCLE');
+    expect(dxf).not.toContain('NOT MAPPED');
   });
 });

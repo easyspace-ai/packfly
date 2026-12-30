@@ -54,11 +54,16 @@ import {
   createCellHolderGeometry,
   createHollowFrameGeometry,
   createMountingFlangeGeometry,
+  createOutlineFrameGeometry,
+  createOutlinePlateGeometry,
+  offsetPolygonMm,
 } from './geometry';
 import { ProceduralTextureSet, createProceduralTextures } from './textures';
 import {
   EnclosureCutout,
+  KeepOutZone,
   ManualBusbarLink,
+  OutlinePoint,
   SectionAxis,
 } from '../types/pack';
 import { getLayerStepMm } from '../utils/packMath';
@@ -75,6 +80,8 @@ export interface PackViewportProps {
   enclosureColors: EnclosureColors;
   logoText?: string;
   cutouts?: EnclosureCutout[];
+  outline?: OutlinePoint[];
+  keepOuts?: KeepOutZone[];
   manualLinks?: ManualBusbarLink[];
   sectionAxis: SectionAxis;
   sectionPct: number;
@@ -1399,15 +1406,22 @@ export function PackViewport3D(props: PackViewportProps) {
         clippingPlanes: isCutaway ? [cutawayPlane] : [],
       });
 
+      const outline = propsRef.current.outline;
+      const outerOutline = outline ? offsetPolygonMm(outline, Math.max(2, enclosure.wallT)) : null;
       // Tray base plate
-      const baseGeo = createBeveledPlateGeometry(outW, outD, wall, rOut, 0.006, isChamfered);
+      const baseGeo = outerOutline
+        ? createOutlinePlateGeometry(outerOutline, wall)
+        : createBeveledPlateGeometry(outW, outD, wall, rOut, 0.006, isChamfered);
       const baseMesh = new THREE.Mesh(baseGeo, shellMat);
       baseMesh.receiveShadow = true;
       baseMesh.castShadow = !isXray && !isSoftwareGl;
       trayLayer.add(baseMesh);
 
       // Hollow tray perimeter walls
-      const wallsGeo = createHollowFrameGeometry(outW, outD, inW, inD, inH, rOut, rIn, 0.006, isChamfered);
+      const wallsGeo =
+        outerOutline && outline
+          ? createOutlineFrameGeometry(outerOutline, outline, inH)
+          : createHollowFrameGeometry(outW, outD, inW, inD, inH, rOut, rIn, 0.006, isChamfered);
       const wallsMesh = new THREE.Mesh(wallsGeo, shellMat);
       wallsMesh.position.y = wall;
       wallsMesh.receiveShadow = true;
@@ -1422,21 +1436,27 @@ export function PackViewport3D(props: PackViewportProps) {
       trayLayer.add(edges);
 
       // Top rim machined flange lip
-      const flangeLipGeo = createHollowFrameGeometry(
-        outW + 0.14,
-        outD + 0.14,
-        inW,
-        inD,
-        0.045,
-        rOut + 0.04,
-        rIn,
-        0.006,
-        isChamfered,
-      );
+      const flangeLipGeo =
+        outline
+          ? createOutlineFrameGeometry(offsetPolygonMm(outline, Math.max(2, enclosure.wallT) + 7), outline, 0.045)
+          : createHollowFrameGeometry(outW + 0.14, outD + 0.14, inW, inD, 0.045, rOut + 0.04, rIn, 0.006, isChamfered);
       const flangeLip = new THREE.Mesh(flangeLipGeo, shellMat);
       flangeLip.position.y = wall + inH - 0.045;
       flangeLip.castShadow = !isXray && !isSoftwareGl;
       trayLayer.add(flangeLip);
+
+      // Keep-out zones (wheel arch / harness channel) as red translucent volumes
+      for (const ko of propsRef.current.keepOuts ?? []) {
+        const koMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, transparent: true, opacity: 0.22, depthWrite: false });
+        const koGeo =
+          ko.shape === 'circle'
+            ? new THREE.CylinderGeometry((ko.w / 2) * MM, (ko.w / 2) * MM, inH, 32)
+            : new THREE.BoxGeometry(ko.w * MM, inH, ko.d * MM);
+        const koMesh = new THREE.Mesh(koGeo, koMat);
+        koMesh.position.set(ko.x * MM, wall + inH / 2, ko.z * MM);
+        koMesh.renderOrder = 4;
+        trayLayer.add(koMesh);
+      }
 
       // Secondary mechanical details based on selected EnclosureShape
       if (!isXray) {
@@ -1513,30 +1533,17 @@ export function PackViewport3D(props: PackViewportProps) {
       }
 
       // Internal FR4 epoxy fiberglass insulation liner board
-      const linerGeo = createBeveledPlateGeometry(
-        inW - 0.03,
-        inD - 0.03,
-        0.024,
-        Math.max(0.02, rIn - 0.01),
-        0.002,
-        isChamfered,
-      );
+      const linerGeo = outline
+        ? createOutlinePlateGeometry(offsetPolygonMm(outline, -1.5), 0.024)
+        : createBeveledPlateGeometry(inW - 0.03, inD - 0.03, 0.024, Math.max(0.02, rIn - 0.01), 0.002, isChamfered);
       const linerMesh = new THREE.Mesh(linerGeo, sharedMats.epoxyMat);
       linerMesh.receiveShadow = true;
       linerLayer.add(linerMesh);
 
       // Colored silicone sealing gasket around top flange
-      const gasketGeo = createHollowFrameGeometry(
-        outW + 0.06,
-        outD + 0.06,
-        inW + 0.02,
-        inD + 0.02,
-        0.022,
-        rOut + 0.02,
-        rIn,
-        0.003,
-        isChamfered,
-      );
+      const gasketGeo = outline
+        ? createOutlineFrameGeometry(offsetPolygonMm(outline, Math.max(2, enclosure.wallT) + 3), offsetPolygonMm(outline, 1), 0.022)
+        : createHollowFrameGeometry(outW + 0.06, outD + 0.06, inW + 0.02, inD + 0.02, 0.022, rOut + 0.02, rIn, 0.003, isChamfered);
       sharedMats.gasketMat.clippingPlanes = isCutaway ? [cutawayPlane] : [];
       sharedMats.gasketMat.needsUpdate = true;
       const gasketMesh = new THREE.Mesh(gasketGeo, sharedMats.gasketMat);
@@ -1562,7 +1569,9 @@ export function PackViewport3D(props: PackViewportProps) {
             side: isCutaway ? THREE.DoubleSide : THREE.FrontSide,
           });
 
-      const lidPlateGeo = createBeveledPlateGeometry(outW + 0.14, outD + 0.14, 0.045, rOut + 0.04, 0.008, isChamfered);
+      const lidPlateGeo = outline
+        ? createOutlinePlateGeometry(offsetPolygonMm(outline, Math.max(2, enclosure.wallT) + 7), 0.045)
+        : createBeveledPlateGeometry(outW + 0.14, outD + 0.14, 0.045, rOut + 0.04, 0.008, isChamfered);
       const lidPlate = new THREE.Mesh(lidPlateGeo, lidMat);
       lidPlate.castShadow = !isXray && !isSoftwareGl;
       lidPlate.receiveShadow = true;
@@ -2491,6 +2500,8 @@ export function PackViewport3D(props: PackViewportProps) {
     rebuildEnclosureRef.current();
   }, [
     props.enclosure,
+    props.outline,
+    props.keepOuts,
     props.enclosureMode,
     props.enclosureFinish,
     props.enclosureShape,

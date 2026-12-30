@@ -6,11 +6,14 @@ import {
   ClearanceReport,
   EnclosureDims,
   GridPattern,
+  KeepOutZone,
+  OutlinePoint,
   PackSnapshot,
   PackStats,
   Polarity,
 } from '../types/pack';
 import { EXTRA_CELL_SPECS } from '../data/cellLibrary';
+import { cellFitsOutline } from './outline';
 
 export const CELL_SPECS: Record<CellModelId, CellSpec> = {
   '32140': {
@@ -302,6 +305,8 @@ export function evaluateClearances(
   cells: CellInstance[],
   spec: CellSpec,
   enclosure: EnclosureDims,
+  outline?: OutlinePoint[],
+  keepOuts?: KeepOutZone[],
 ): ClearanceReport {
   const fp = getCellFootprintMm(spec);
   const hw = fp.w / 2;
@@ -327,7 +332,11 @@ export function evaluateClearances(
     if (a.z - hd < minZ) minZ = a.z - hd;
     if (a.z + hd > maxZ) maxZ = a.z + hd;
 
-    if (
+    if (outline) {
+      if (!cellFitsOutline(a, spec, outline, keepOuts ?? [], 0)) {
+        outOfBoundsCellIds.add(a.id);
+      }
+    } else if (
       a.x - hw < -halfW + 0.2 ||
       a.x + hw > halfW - 0.2 ||
       a.z - hd < -halfD + 0.2 ||
