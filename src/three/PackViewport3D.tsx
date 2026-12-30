@@ -54,6 +54,8 @@ import {
   createEnclosureLogoTexture,
 } from './extraMeshes';
 import { buildNumberStickers } from './numberStickers';
+import { buildInstancedCells, type InstancedCells } from './cellInstances';
+import { perfSettings, perfTierLabel, type PerfMode } from '../utils/perfTier';
 import { numberStickerEntries } from '../utils/numberStickers';
 import {
   MM,
@@ -234,6 +236,16 @@ export function PackViewport3D(props: PackViewportProps) {
   propsRef.current = props;
 
   const [contextLost, setContextLost] = useState(false);
+  const [perfMode, setPerfMode] = useState<PerfMode>(() => {
+    try {
+      const v = localStorage.getItem('openpack_perf_mode');
+      return v === 'quality' || v === 'fluid' ? v : 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  const perfModeRef = useRef(perfMode);
+  perfModeRef.current = perfMode;
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const labelsRef = useRef<ProjectedLabel[]>([]);
 
@@ -252,6 +264,7 @@ export function PackViewport3D(props: PackViewportProps) {
   const applyCameraPresetRef = useRef<(preset: CameraViewPreset['id']) => void>(() => {});
   const updateCursorRef = useRef<() => void>(() => {});
   const requestRenderRef = useRef<() => void>(() => {});
+  const updateRingsRef = useRef<() => void>(() => {});
   const applyThemeRef = useRef<(dark: boolean) => void>(() => {});
 
   // 1. Mount Three.js scene once
@@ -651,6 +664,69 @@ export function PackViewport3D(props: PackViewportProps) {
     let screenTexCache: THREE.CanvasTexture | null = null;
     const cellGroupsById = new Map<string, THREE.Group>();
     const cellRingById = new Map<string, THREE.Mesh>();
+    // 大阵列实例化电芯（>240 支）；小阵列走逐支建模保持视觉不变
+    let instancedCells: InstancedCells | null = null;
+    const perf = () => perfSettings(propsRef.current.cells.length, perfModeRef.current);
+    let appliedShadowSize = 0;
+    let appliedPixelRatio = 0;
+    function applyPerfRendererSettings() {
+      const ps = perf();
+      if (!isSoftwareGl && appliedShadowSize !== ps.shadowMapSize) {
+        appliedShadowSize = ps.shadowMapSize;
+        keyLight.shadow.mapSize.set(ps.shadowMapSize, ps.shadowMapSize);
+        if (keyLight.shadow.map) {
+          keyLight.shadow.map.dispose();
+          keyLight.shadow.map = null;
+        }
+      }
+      const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, ps.maxPixelRatio);
+      if (Math.abs(appliedPixelRatio - pr) > 0.01) {
+        appliedPixelRatio = pr;
+        renderer.setPixelRatio(pr);
+        renderer.setSize(container?.clientWidth || window.innerWidth, container?.clientHeight || window.innerHeight);
+      }
+    }
+    /**
+     * 大阵列快速拾取：InstancedMesh.raycast 会逐实例做三角形求交（1000 支
+     * 每次 pointermove 都卡），改射线投到电芯顶/中平面取最近中心，
+     * 1000 次简单距离计算远快于三角形求交。低角度侧面点击靠中平面兜底。
+     */
+    function pickCellIdFast(): string | null {
+      const p = propsRef.current;
+      if (!instancedCells || p.cells.length === 0) return null;
+      const baseY = (p.enclosure.wallT + 4) * MM + 0.018;
+      const cellH = p.spec.heightMm * MM;
+      const fp = p.spec.form === 'cylindrical'
+        ? { w: p.spec.diameterMm, d: p.spec.diameterMm }
+        : { w: p.spec.widthMm ?? p.spec.diameterMm, d: p.spec.depthMm ?? p.spec.diameterMm };
+      const maxDist = Math.max(fp.w, fp.d) * 0.75;
+      let best: string | null = null;
+      let bestDist = Infinity;
+      for (const planeY of [baseY + cellH, baseY + cellH * 0.5]) {
+        _dragPlane.set(new THREE.Vector3(0, 1, 0), -planeY);
+        if (!_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) continue;
+        const mx = _hitPoint.x / MM;
+        const mz = _hitPoint.z / MM;
+        for (const c of p.cells) {
+          if ((c.layerIndex ?? 0) > 0 && planeY < baseY + cellH) continue;
+          const dx = c.x - mx;
+          const dz = c.z - mz;
+          const dist = Math.hypot(dx, dz);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = c.id;
+          }
+        }
+        if (bestDist <= maxDist) return best;
+      }
+      return bestDist <= maxDist * 1.6 ? best : null;
+    }
+    function cellIdFromHit(hit: THREE.Intersection): string | null {
+      if (instancedCells && hit.object === instancedCells.pickMesh) {
+        return hit.instanceId !== undefined ? (instancedCells.cellIds[hit.instanceId] ?? null) : null;
+      }
+      return (hit.object.userData.cellId as string) ?? null;
+    }
     let resizeHandles: Array<{ axis: 'x' | 'z' | 'y'; mesh: THREE.Mesh; baseMat: THREE.Material }> = [];
     let outlineHandles: Array<{
       key: string;
@@ -993,6 +1069,7 @@ export function PackViewport3D(props: PackViewportProps) {
           restoreDemoMaterials();
           // 恢复电芯组位置/显隐与层显隐（下一次 updateLayerOffsets+rebuild 口径）
           for (const g of cellGroupsById.values()) g.visible = true;
+          instancedCells?.setDemoOffsets(null);
           updateLayerOffsets();
         }
         return;
@@ -1040,15 +1117,29 @@ export function PackViewport3D(props: PackViewportProps) {
       const groupIds = Array.from(new Set(p.cells.map((c) => c.seriesGroup))).sort((a, b) => a - b);
       const rank = new Map(groupIds.map((g, i) => [g, i]));
       const layerStepY = getLayerStepMm(p.spec) * MM;
-      for (const cell of p.cells) {
-        const g = cellGroupsById.get(cell.id);
-        if (!g) continue;
-        const r = rank.get(cell.seriesGroup) ?? 0;
-        const local =
-          groupIds.length === 0 ? 1 : Math.max(0, Math.min(1, frame.cellReveal * groupIds.length - r));
-        g.visible = visible.has('cells') && local > 0;
-        const baseY = (cell.layerIndex ?? 0) * layerStepY;
-        g.position.y = baseY + (1 - local) * (1 - local) * 1.1;
+      if (instancedCells) {
+        const offsets = new Map<string, { dy: number; visible: boolean }>();
+        for (const cell of p.cells) {
+          const r = rank.get(cell.seriesGroup) ?? 0;
+          const local =
+            groupIds.length === 0 ? 1 : Math.max(0, Math.min(1, frame.cellReveal * groupIds.length - r));
+          offsets.set(cell.id, {
+            dy: (1 - local) * (1 - local) * 1.1,
+            visible: visible.has('cells') && local > 0,
+          });
+        }
+        instancedCells.setDemoOffsets(offsets);
+      } else {
+        for (const cell of p.cells) {
+          const g = cellGroupsById.get(cell.id);
+          if (!g) continue;
+          const r = rank.get(cell.seriesGroup) ?? 0;
+          const local =
+            groupIds.length === 0 ? 1 : Math.max(0, Math.min(1, frame.cellReveal * groupIds.length - r));
+          g.visible = visible.has('cells') && local > 0;
+          const baseY = (cell.layerIndex ?? 0) * layerStepY;
+          g.position.y = baseY + (1 - local) * (1 - local) * 1.1;
+        }
       }
       numbersLayer.visible = visible.has('cells') && frame.cellReveal >= 0.999 && p.visibility.numbers;
       // 演示相机：球坐标机位平滑跟随（用户拖动时 App 关闭 demoCameraActive）
@@ -1219,6 +1310,13 @@ export function PackViewport3D(props: PackViewportProps) {
 
         controls.update();
         renderer.render(scene, camera);
+        // 性能诊断钩子（draw call / 三角面），供基准与排障读取
+        (window as unknown as { __packflyPerf?: unknown }).__packflyPerf = {
+          drawCalls: renderer.info.render.calls,
+          triangles: renderer.info.render.triangles,
+          cells: propsRef.current.cells.length,
+          tier: perf().tier,
+        };
         projectLabelsNow();
         drawAxisGizmo();
 
@@ -1248,12 +1346,52 @@ export function PackViewport3D(props: PackViewportProps) {
       cellPickTargets = [];
       cellGroupsById.clear();
       cellRingById.clear();
+      instancedCells = null;
+      applyPerfRendererSettings();
 
       const { cells, spec, cellColorMode, selectedCellId, wiringSourceId, clearance, visibility } = propsRef.current;
       const r = (spec.diameterMm / 2) * MM;
       const h = spec.heightMm * MM;
       const layerStepY = getLayerStepMm(spec) * MM;
       const isCyl = spec.form === 'cylindrical';
+
+      const ps = perf();
+      if (ps.instanced && cells.length > 0) {
+        instancedCells = buildInstancedCells(cells, spec, {
+          colorMode: cellColorMode,
+          segments: ps.cellSegments,
+          castShadow: !isSoftwareGl,
+          shared: sharedMats,
+        });
+        cellsLayer.add(instancedCells.group);
+        if (instancedCells.pickMesh) cellPickTargets.push(instancedCells.pickMesh);
+        if (visibility.numbers) {
+          const entries = numberStickerEntries(cells);
+          const footprintMm = isCyl
+            ? spec.diameterMm
+            : Math.min(spec.widthMm ?? spec.diameterMm, spec.depthMm ?? spec.diameterMm);
+          const sRadius = Math.max(0.07, Math.min(0.16, (footprintMm / 2) * MM * 0.66));
+          const stickers = buildNumberStickers(entries, sRadius);
+          if (stickers) {
+            const isCut = propsRef.current.enclosureMode === 'cutaway';
+            (stickers.material as THREE.MeshBasicMaterial).clippingPlanes = isCut ? [cutawayPlane] : [];
+            numbersLayer.add(stickers);
+          }
+        }
+        const maxLayerI = cells.reduce((m, c) => Math.max(m, c.layerIndex ?? 0), 0);
+        if (maxLayerI > 0) {
+          const enc = propsRef.current.enclosure;
+          const plateGeo = new THREE.BoxGeometry(enc.innerW * MM - 0.08, 0.022, enc.innerD * MM - 0.08);
+          for (let l = 1; l <= maxLayerI; l++) {
+            const plate = new THREE.Mesh(plateGeo, sharedMats.epoxyMat);
+            plate.position.y = l * layerStepY - 0.04;
+            cellsLayer.add(plate);
+          }
+        }
+        updateSelectionRings();
+        requestRender();
+        return;
+      }
 
       const sleeveGeo = new THREE.CylinderGeometry(r, r, h - 0.03, 28, 1);
       const rimGeo = new THREE.CylinderGeometry(r * 0.99, r * 0.99, 0.022, 28, 1);
@@ -1407,6 +1545,26 @@ export function PackViewport3D(props: PackViewportProps) {
       if (!show) return;
 
       const baseCells = cells.filter((c) => (c.layerIndex ?? 0) === 0);
+      if (perf().holder === 'frame') {
+        // 大阵列支架降级：无孔框板（1000 孔挤出三角化是重建瓶颈），
+        // 孔位制造以支架孔位 DXF 为准，3D 只表达支架占位。
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (const c of baseCells) {
+          minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
+          minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
+        }
+        const pad = spec.diameterMm / 2 + 4.5;
+        const frameGeo = new THREE.BoxGeometry((maxX - minX + pad * 2) * MM, 0.12, (maxZ - minZ + pad * 2) * MM);
+        for (const layer of [topHolderLayer, bottomHolderLayer]) {
+          const m = new THREE.Mesh(frameGeo, sharedMats.holderMat);
+          m.position.set(((minX + maxX) / 2) * MM, 0, ((minZ + maxZ) / 2) * MM);
+          m.castShadow = !isSoftwareGl;
+          m.receiveShadow = true;
+          layer.add(m);
+        }
+        requestRender();
+        return;
+      }
       const geo = createCellHolderGeometry(baseCells, spec.diameterMm / 2, 12, 4.5);
       if (!geo) return;
       const topMesh = new THREE.Mesh(geo, sharedMats.holderMat);
@@ -1525,6 +1683,27 @@ export function PackViewport3D(props: PackViewportProps) {
       const thickMm = Math.max(0.4, busbarConfig.thicknessMm);
 
       const orderedFlowPts: THREE.Vector3[] = [];
+      // 大阵列汇流排链节实例化：单位胶囊几何 + 逐实例缩放/旋转，
+      // 避免每链节一个 ExtrudeGeometry（1000 支 ≈ 2000 个几何重建）。
+      const useInstancedBusbar = perf().instanced;
+      const busbarLinks: Array<{
+        group: THREE.Group; x1: number; z1: number; x2: number; z2: number;
+        widthMm: number; thickMm: number; y: number;
+      }> = [];
+      const addBusbarLink = (
+        group: THREE.Group, x1: number, z1: number, x2: number, z2: number,
+        widthMm: number, thick: number, y: number,
+      ) => {
+        if (useInstancedBusbar) {
+          busbarLinks.push({ group, x1, z1, x2, z2, widthMm, thickMm: thick, y });
+          return;
+        }
+        const mesh = new THREE.Mesh(createBusbarCapsuleGeometry(x1, z1, x2, z2, widthMm, thick), busbarMat);
+        mesh.position.y = y;
+        mesh.castShadow = !isSoftwareGl;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      };
 
       const maxLayer = cells.reduce((m, c) => Math.max(m, c.layerIndex ?? 0), 0);
 
@@ -1537,18 +1716,12 @@ export function PackViewport3D(props: PackViewportProps) {
           for (let i = 0; i < seg.points.length - 1; i++) {
             const p1 = seg.points[i];
             const p2 = seg.points[i + 1];
-            const geo = createBusbarCapsuleGeometry(p1.x, p1.z, p2.x, p2.z, parallelWidthMm, thickMm);
-            const mesh = new THREE.Mesh(geo, busbarMat);
-            mesh.castShadow = !isSoftwareGl;
-            mesh.receiveShadow = true;
-            targetGroup.add(mesh);
+            addBusbarLink(targetGroup, p1.x, p1.z, p2.x, p2.z, parallelWidthMm, thickMm, 0);
           }
           // Ensure lone single cell in a group still gets a contact pad!
           if (seg.points.length === 1) {
             const p = seg.points[0];
-            const padGeo = createBusbarCapsuleGeometry(p.x, p.z, p.x, p.z, parallelWidthMm, thickMm);
-            const mesh = new THREE.Mesh(padGeo, busbarMat);
-            targetGroup.add(mesh);
+            addBusbarLink(targetGroup, p.x, p.z, p.x, p.z, parallelWidthMm, thickMm, 0);
           }
           for (const wp of seg.weldPoints) {
             const y = thickMm * MM + 0.003;
@@ -1557,13 +1730,8 @@ export function PackViewport3D(props: PackViewportProps) {
           }
         } else if (seg.kind === 'series_bridge' && seg.points.length === 2) {
           const [p1, p2] = seg.points;
-          const geo = createBusbarCapsuleGeometry(p1.x, p1.z, p2.x, p2.z, bridgeWidthMm, thickMm * 1.15);
-          const mesh = new THREE.Mesh(geo, busbarMat);
           // Lift bridge slightly so it seats cleanly atop parallel bars without Z-fighting
-          mesh.position.y = 0.004;
-          mesh.castShadow = !isSoftwareGl;
-          mesh.receiveShadow = true;
-          targetGroup.add(mesh);
+          addBusbarLink(targetGroup, p1.x, p1.z, p2.x, p2.z, bridgeWidthMm, thickMm * 1.15, 0.004);
 
           if (seg.layer === 'top') {
             orderedFlowPts.push(new THREE.Vector3(p1.x * MM, 0.02, p1.z * MM));
@@ -1572,10 +1740,7 @@ export function PackViewport3D(props: PackViewportProps) {
         } else if ((seg.kind === 'terminal_pos' || seg.kind === 'terminal_neg') && seg.points.length === 2) {
           const [p1, p2] = seg.points;
           const isPos = seg.kind === 'terminal_pos';
-          const tabGeo = createBusbarCapsuleGeometry(p1.x, p1.z, p2.x, p2.z, spec.diameterMm * 0.56, 2.2);
-          const tabMesh = new THREE.Mesh(tabGeo, busbarMat);
-          tabMesh.position.y = 0.006;
-          targetGroup.add(tabMesh);
+          addBusbarLink(targetGroup, p1.x, p1.z, p2.x, p2.z, spec.diameterMm * 0.56, 2.2, 0.006);
 
           // Insulated terminal base + M8 brass power stud
           const bootGeo = new THREE.CylinderGeometry(0.11, 0.125, 0.045, 24);
@@ -1597,7 +1762,7 @@ export function PackViewport3D(props: PackViewportProps) {
       }
 
       // Instanced spot-weld dimples (2 points per cell terminal)
-      if (busbarConfig.showWelds && weldPositionsTop.length > 0) {
+      if (busbarConfig.showWelds && perf().tier !== 'fluid' && weldPositionsTop.length > 0) {
         const weldGeo = new THREE.CylinderGeometry(0.014, 0.018, 0.006, 10);
         const topWelds = new THREE.InstancedMesh(weldGeo, sharedMats.weldMat, weldPositionsTop.length * 2);
         const botWelds = new THREE.InstancedMesh(weldGeo, sharedMats.weldMat, weldPositionsBot.length * 2);
@@ -1623,6 +1788,48 @@ export function PackViewport3D(props: PackViewportProps) {
         bottomBusbarLayer.add(botWelds);
       }
 
+      if (busbarLinks.length > 0) {
+        // 单位胶囊：长 1（x 0..1）宽 1 厚 1，实例矩阵缩放/旋转贴合链节
+        const unitShape = new THREE.Shape();
+        unitShape.absarc(0, 0, 0.5, Math.PI / 2, (Math.PI * 3) / 2, false);
+        unitShape.lineTo(1, -0.5);
+        unitShape.absarc(1, 0, 0.5, -Math.PI / 2, Math.PI / 2, false);
+        unitShape.lineTo(0, 0.5);
+        const unitGeo = new THREE.ExtrudeGeometry(unitShape, {
+          depth: 1, bevelEnabled: false, curveSegments: perf().tier === 'fluid' ? 5 : 10,
+        });
+        unitGeo.rotateX(-Math.PI / 2);
+        const byGroup = new Map<THREE.Group, typeof busbarLinks>();
+        for (const l of busbarLinks) {
+          const arr = byGroup.get(l.group) ?? [];
+          arr.push(l);
+          byGroup.set(l.group, arr);
+        }
+        const _q = new THREE.Quaternion();
+        const _e = new THREE.Euler();
+        for (const [group, links] of byGroup) {
+          const inst = new THREE.InstancedMesh(unitGeo, busbarMat, links.length);
+          inst.castShadow = !isSoftwareGl;
+          inst.receiveShadow = true;
+          inst.frustumCulled = false;
+          links.forEach((l, i) => {
+            const dx = (l.x2 - l.x1) * MM;
+            const dz = (l.z2 - l.z1) * MM;
+            const dist = Math.max(0.001, Math.hypot(dx, dz));
+            _e.set(0, Math.atan2(-dz, dx), 0);
+            _q.setFromEuler(_e);
+            _mat4.compose(
+              _vec3.set(l.x1 * MM, l.y, l.z1 * MM),
+              _q,
+              _vec3b.set(dist, Math.max(0.004, l.thickMm * MM), l.widthMm * MM),
+            );
+            inst.setMatrixAt(i, _mat4);
+          });
+          inst.instanceMatrix.needsUpdate = true;
+          group.add(inst);
+        }
+      }
+
       // Build serpentine current-flow curve across top view
       if (cells.length >= 2) {
         const groups = new Map<number, CellInstance[]>();
@@ -1644,7 +1851,11 @@ export function PackViewport3D(props: PackViewportProps) {
           const curve = new THREE.CatmullRomCurve3(pathPts, false, 'catmullrom', 0.2);
           flowCurves.push(curve);
 
-          const tubeGeo = new THREE.TubeGeometry(curve, Math.max(24, pathPts.length * 6), 0.01, 8, false);
+          const tubeGeo = new THREE.TubeGeometry(
+            curve,
+            Math.min(perf().flowTubeMaxSegments, Math.max(24, pathPts.length * 6)),
+            0.01, 8, false,
+          );
           const tubeMat = new THREE.MeshBasicMaterial({
             color: 0x0284c7,
             transparent: true,
@@ -1684,11 +1895,18 @@ export function PackViewport3D(props: PackViewportProps) {
           const wMm = ml.widthMm ?? Math.max(10, spec.diameterMm * 0.42);
           const tMm = ml.thicknessMm ?? Math.max(1.2, busbarConfig.thicknessMm);
           for (let i = 0; i < pts.length - 1; i++) {
-            const mGeo = createBusbarCapsuleGeometry(pts[i].x, pts[i].z, pts[i + 1].x, pts[i + 1].z, wMm, tMm);
-            const mMesh = new THREE.Mesh(mGeo, manualMat);
-            mMesh.position.y = 0.016;
-            mMesh.castShadow = !isSoftwareGl;
-            topBusbarLayer.add(mMesh);
+            if (useInstancedBusbar) {
+              busbarLinks.push({
+                group: topBusbarLayer, x1: pts[i].x, z1: pts[i].z,
+                x2: pts[i + 1].x, z2: pts[i + 1].z, widthMm: wMm, thickMm: tMm, y: 0.016,
+              });
+            } else {
+              const mGeo = createBusbarCapsuleGeometry(pts[i].x, pts[i].z, pts[i + 1].x, pts[i + 1].z, wMm, tMm);
+              const mMesh = new THREE.Mesh(mGeo, manualMat);
+              mMesh.position.y = 0.016;
+              mMesh.castShadow = !isSoftwareGl;
+              topBusbarLayer.add(mMesh);
+            }
           }
         }
       }
@@ -2632,6 +2850,20 @@ export function PackViewport3D(props: PackViewportProps) {
 
     function updateSelectionRings() {
       const { selectedCellId, clearance } = propsRef.current;
+      if (instancedCells) {
+        const flagged = new Map<string, string>();
+        for (const id of clearance.collidingCellIds) flagged.set(id, '#dc2626');
+        for (const id of clearance.outOfBoundsCellIds) flagged.set(id, '#dc2626');
+        if (hoveredCellId && !flagged.has(hoveredCellId)) flagged.set(hoveredCellId, '#0ea5e9');
+        const sel = selectedCellId ?? propsRef.current.wiringSourceId;
+        if (sel && !flagged.has(sel)) flagged.set(sel, '#2563eb');
+        for (const id of propsRef.current.highlightCellIds ?? []) {
+          if (!flagged.has(id)) flagged.set(id, '#2563eb');
+        }
+        instancedCells.updateRings(flagged);
+        requestRender();
+        return;
+      }
       cellRingById.forEach((ring, id) => {
         const isCollision =
           clearance.collidingCellIds.has(id) || clearance.outOfBoundsCellIds.has(id);
@@ -2646,6 +2878,8 @@ export function PackViewport3D(props: PackViewportProps) {
       });
       requestRender();
     }
+
+    updateRingsRef.current = updateSelectionRings;
 
     function updateCursor() {
       const mode = propsRef.current.interactionMode;
@@ -2983,10 +3217,12 @@ export function PackViewport3D(props: PackViewportProps) {
         }
       }
 
-      // 2. Check cell hit
-      const cHits = _raycaster.intersectObjects(cellPickTargets, false);
-      if (cHits.length > 0) {
-        const cellId = cHits[0].object.userData.cellId as string;
+      // 2. Check cell hit（大阵列走快速拾取，避免逐实例三角形求交）
+      const fastCellId = instancedCells ? pickCellIdFast() : null;
+      const cHits = instancedCells ? [] : _raycaster.intersectObjects(cellPickTargets, false);
+      if (fastCellId || cHits.length > 0) {
+        const cellId = fastCellId ?? cellIdFromHit(cHits[0]);
+        if (!cellId) return;
         const cell = p.cells.find((c) => c.id === cellId);
         if (!cell) return;
 
@@ -3465,8 +3701,12 @@ export function PackViewport3D(props: PackViewportProps) {
       }
 
       if (!nextAxis) {
-        const cHits = _raycaster.intersectObjects(cellPickTargets, false);
-        const nextCell = cHits.length > 0 ? (cHits[0].object.userData.cellId as string) : null;
+        const nextCell = instancedCells
+          ? pickCellIdFast()
+          : (() => {
+              const cHits = _raycaster.intersectObjects(cellPickTargets, false);
+              return cHits.length > 0 ? cellIdFromHit(cHits[0]) : null;
+            })();
         if (nextCell !== hoveredCellId) {
           hoveredCellId = nextCell;
           updateSelectionRings();
@@ -3633,7 +3873,11 @@ export function PackViewport3D(props: PackViewportProps) {
     rebuildWrapRef.current();
     rebuildDimLinesRef.current();
     applyExplodeRef.current();
-  }, [props.cells, props.spec, props.cellColorMode, props.selectedCellId, props.wiringSourceId, props.highlightCellIds, props.clearance, props.visibility.numbers]);
+  }, [props.cells, props.spec, props.cellColorMode, props.visibility.numbers, perfMode]);
+
+  useEffect(() => {
+    updateRingsRef.current();
+  }, [props.selectedCellId, props.wiringSourceId, props.highlightCellIds, props.clearance]);
 
   useEffect(() => {
     rebuildBusbarsRef.current();
@@ -3739,6 +3983,34 @@ export function PackViewport3D(props: PackViewportProps) {
         aria-hidden="true"
         className="pointer-events-none absolute bottom-3.5 left-3.5 z-10 h-[66px] w-[66px] opacity-95"
       />
+
+      {/* 大阵列性能档位提示 + 手动覆盖（自动降级不丢数据，画质可强制） */}
+      {props.cells.length > 240 && (
+        <div className="absolute bottom-3.5 right-3.5 z-10 flex items-center gap-2 rounded-lg border border-(--border) bg-(--surface)/92 px-2.5 py-1.5 text-[11px] text-(--ink-soft) shadow-xs">
+          <span>
+            {props.cells.length} 支 · 性能档位 {perfTierLabel(perfSettings(props.cells.length, perfMode).tier)}
+            {perfMode === 'auto' ? '（自动降级）' : ''}
+          </span>
+          <select
+            aria-label="性能档位"
+            className="rounded border border-(--border) bg-(--surface) px-1 py-0.5 text-[11px]"
+            value={perfMode}
+            onChange={(e) => {
+              const v = e.target.value as PerfMode;
+              setPerfMode(v);
+              try {
+                localStorage.setItem('openpack_perf_mode', v);
+              } catch {
+                // 本地偏好存不了不影响使用
+              }
+            }}
+          >
+            <option value="auto">自动</option>
+            <option value="fluid">流畅优先</option>
+            <option value="quality">画质优先</option>
+          </select>
+        </div>
+      )}
 
       {/* Clean projected CAD dimension & terminal labels positioned outside the cell cluster */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">

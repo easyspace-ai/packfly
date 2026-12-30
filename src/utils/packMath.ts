@@ -145,6 +145,52 @@ export function getCellFootprintMm(spec: CellSpec): { w: number; d: number } {
   };
 }
 
+/**
+ * 空间网格索引找碰撞对：格宽 = 最大占面 + 0.25，只查同层 3×3 邻格，
+ * 与 O(n²) 两两判定等价（碰撞阈值 ≤ 格宽，邻格外不可能碰撞）。
+ * 返回碰撞电芯 id 集合。1000 支时从 ~50 万对降到每支查个位数邻居。
+ */
+export function findCollidingCellIds(cells: CellInstance[], spec: CellSpec): Set<string> {
+  const fp = getCellFootprintMm(spec);
+  const cellSize = Math.max(fp.w, fp.d) + 0.25;
+  const grid = new Map<number, CellInstance[]>();
+  const colliding = new Set<string>();
+  // 数值键（字符串键在 1000 支时反而更慢）；格坐标偏移后打包，范围 ±32768 格足够
+  const key = (layer: number, gx: number, gz: number) =>
+    (layer * 65536 + (gx + 32768)) * 65536 + (gz + 32768);
+  for (const c of cells) {
+    const layer = c.layerIndex ?? 0;
+    const gx = Math.floor(c.x / cellSize);
+    const gz = Math.floor(c.z / cellSize);
+    for (let ix = gx - 1; ix <= gx + 1; ix++) {
+      for (let iz = gz - 1; iz <= gz + 1; iz++) {
+        const bucket = grid.get(key(layer, ix, iz));
+        if (!bucket) continue;
+        for (const b of bucket) {
+          let hit: boolean;
+          if (spec.form === 'cylindrical') {
+            const minDist = spec.diameterMm + 0.25;
+            const dx = c.x - b.x;
+            const dz = c.z - b.z;
+            hit = dx * dx + dz * dz < minDist * minDist;
+          } else {
+            hit = Math.abs(c.x - b.x) < fp.w + 0.25 && Math.abs(c.z - b.z) < fp.d + 0.25;
+          }
+          if (hit) {
+            colliding.add(c.id);
+            colliding.add(b.id);
+          }
+        }
+      }
+    }
+    const k = key(layer, gx, gz);
+    const own = grid.get(k);
+    if (own) own.push(c);
+    else grid.set(k, [c]);
+  }
+  return colliding;
+}
+
 /** Vertical spacing between stacked layers including holder + busbar + epoxy separator (mm) */
 export function getLayerStepMm(spec: CellSpec): number {
   return spec.heightMm + 18;
@@ -348,27 +394,9 @@ export function evaluateClearances(
       outOfBoundsCellIds.add(a.id);
     }
 
-    for (let j = i + 1; j < cells.length; j++) {
-      const b = cells[j];
-      if ((b.layerIndex ?? 0) !== al) continue;
-      if (spec.form === 'cylindrical') {
-        const minCenterDist = spec.diameterMm + 0.25;
-        const dx = a.x - b.x;
-        const dz = a.z - b.z;
-        if (dx * dx + dz * dz < minCenterDist * minCenterDist) {
-          collidingCellIds.add(a.id);
-          collidingCellIds.add(b.id);
-        }
-      } else {
-        const overlapX = Math.abs(a.x - b.x) < fp.w + 0.25;
-        const overlapZ = Math.abs(a.z - b.z) < fp.d + 0.25;
-        if (overlapX && overlapZ) {
-          collidingCellIds.add(a.id);
-          collidingCellIds.add(b.id);
-        }
-      }
-    }
   }
+  // 碰撞判定走空间网格索引（与两两判定等价，大阵列不 O(n²)）
+  for (const id of findCollidingCellIds(cells, spec)) collidingCellIds.add(id);
 
   // Account for bottom liner (4mm) + multi-layer stack + top holder & busbar clearance.
   // 盖型净高按区域判定：每支电芯取其占面四角盖面高度的最小值（阶梯低区/凸盖外更紧）。
