@@ -14,7 +14,9 @@ import {
   FolderOpen,
   LayoutGrid,
   Layers,
+  Captions,
   Maximize2,
+  Minus,
   Monitor,
   Moon,
   Move,
@@ -161,11 +163,25 @@ import {
   DEMO_DURATIONS,
   EXPORT_ASPECTS,
   assemblyStepStartProgress,
+  clampDemoZoom,
   demoFrameAt,
+  demoZoomFromPinch,
+  demoZoomFromWheel,
   fillDemoDetail,
   type DemoScriptId,
   type ExportAspectId,
 } from './utils/demoTimeline';
+import {
+  DEFAULT_SUBTITLE_STYLE,
+  SUBTITLE_COLOR_PRESETS,
+  hexToRgba,
+  loadSubtitleStyle,
+  saveSubtitleStyle,
+  subtitleLayout,
+  subtitlePreviewPx,
+  type SubtitlePosition,
+  type SubtitleStyle,
+} from './utils/subtitleStyle';
 import { ACTIVE_PROJECT_KEY, PROJECTS_KEY, formatTimeNow, loadSavedProjects } from './utils/projectStore';
 
 type DeskId = 'design' | 'intake' | 'quote' | 'demo' | 'workshop';
@@ -317,6 +333,18 @@ export default function App() {
   const [demoAspect, setDemoAspect] = useState<ExportAspectId>('vertical');
   const [demoSubtitles, setDemoSubtitles] = useState(true);
   const [demoCameraActive, setDemoCameraActive] = useState(true);
+  // 演示缩放倍率：叠加在脚本相机距离上，播放时滚轮/捏合/按钮都不被冲掉
+  const [demoZoom, setDemoZoom] = useState(1);
+  const [demoZoomCommand, setDemoZoomCommand] = useState<{ factor: number; nonce: number } | null>(
+    null,
+  );
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(() => loadSubtitleStyle());
+  const [subtitlePanelOpen, setSubtitlePanelOpen] = useState(false);
+  const demoZoomRef = useRef(1);
+  demoZoomRef.current = demoZoom;
+  const demoCameraActiveRef = useRef(true);
+  demoCameraActiveRef.current = demoCameraActive;
+  const viewportBoxRef = useRef<HTMLDivElement | null>(null);
   const demoSubtitleRef = useRef<{ title: string; detail: string }>({ title: '', detail: '' });
   const [isRecording, setIsRecording] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
@@ -2141,6 +2169,93 @@ export default function App() {
     applyDemoFrame(0, demoScript);
   }, [isRecording, stopRecording, applyDemoFrame, demoScript]);
 
+  // 字幕样式持久化
+  useEffect(() => {
+    saveSubtitleStyle(subtitleStyle);
+  }, [subtitleStyle]);
+
+  /** 缩放按钮：脚本相机接管时改倍率（播放不冲掉）；手动视角时推拉相机 */
+  const handleDemoZoomStep = useCallback((factor: number) => {
+    if (demoCameraActiveRef.current) {
+      setDemoZoom((z) => clampDemoZoom(z * factor));
+    } else {
+      setDemoZoomCommand({ factor, nonce: Date.now() + Math.random() });
+    }
+  }, []);
+
+  const handleDemoZoomReset = useCallback(() => {
+    setDemoZoom(1);
+    setDemoCameraActive(true);
+    showToast('演示缩放已复位（100%），脚本相机接管');
+  }, [showToast]);
+
+  /**
+   * 演示滚轮/捏合缩放（捕获阶段拦截）：
+   * 根因修复——滚轮不触发 pointerdown，旧口径下脚本相机每帧把 OrbitControls
+   * 的缩放冲掉，看起来「不能缩放」。现在接管时滚轮改缩放倍率叠加到脚本相机；
+   * 手动视角时不拦截，OrbitControls 滚轮照常。
+   */
+  useEffect(() => {
+    const box = viewportBoxRef.current;
+    if (!box || !isDemoDesk) return;
+    const onWheel = (e: WheelEvent) => {
+      // 只拦截画布上的滚轮（面板/滑杆上的滚轮照常）
+      if (!demoCameraActiveRef.current || !(e.target instanceof HTMLCanvasElement)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDemoZoom((z) => demoZoomFromWheel(z, e.deltaY, e.deltaMode, e.ctrlKey));
+    };
+    const pointers = new Map<number, { x: number; y: number; downX: number; downY: number }>();
+    let pinchDist = 0;
+    const distOf = () => {
+      const pts = Array.from(pointers.values());
+      return pts.length >= 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' || !(e.target instanceof HTMLCanvasElement)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, downX: e.clientX, downY: e.clientY });
+      if (pointers.size === 2) pinchDist = distOf();
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' || !pointers.has(e.pointerId)) return;
+      const prev = pointers.get(e.pointerId)!;
+      pointers.set(e.pointerId, { ...prev, x: e.clientX, y: e.clientY });
+      // 单指拖动超阈值 = 旋转，让出脚本相机；双指 = 捏合缩放，不让出
+      if (
+        pointers.size === 1 &&
+        demoCameraActiveRef.current &&
+        Math.hypot(e.clientX - prev.downX, e.clientY - prev.downY) > 8
+      ) {
+        setDemoCameraActive(false);
+      }
+      if (pointers.size >= 2 && demoCameraActiveRef.current) {
+        const next = distOf();
+        if (pinchDist > 0 && next > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          setDemoZoom((z) => demoZoomFromPinch(z, pinchDist, next));
+        }
+        pinchDist = next;
+      }
+    };
+    const onPointerEnd = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinchDist = 0;
+    };
+    box.addEventListener('wheel', onWheel, { capture: true, passive: false });
+    box.addEventListener('pointerdown', onPointerDown, { capture: true });
+    box.addEventListener('pointermove', onPointerMove, { capture: true, passive: false });
+    box.addEventListener('pointerup', onPointerEnd, { capture: true });
+    box.addEventListener('pointercancel', onPointerEnd, { capture: true });
+    return () => {
+      box.removeEventListener('wheel', onWheel, { capture: true });
+      box.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      box.removeEventListener('pointermove', onPointerMove, { capture: true });
+      box.removeEventListener('pointerup', onPointerEnd, { capture: true });
+      box.removeEventListener('pointercancel', onPointerEnd, { capture: true });
+    };
+  }, [isDemoDesk]);
+
   /** 合成画布：3D 画面 cover 裁切 + 字幕条 + 参数卡（导出成片口径） */
   const drawCompositeFrame = useCallback(
     (ctx: CanvasRenderingContext2D, W: number, H: number) => {
@@ -2148,43 +2263,78 @@ export default function App() {
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(0, 0, W, H);
       if (src && src.width > 0) {
-        const scale = Math.max(W / src.width, H / src.height);
-        const dw = src.width * scale;
-        const dh = src.height * scale;
+        // 背景：cover 铺满 + 压暗；主体：contain 完整放入，竖版不裁掉箱体两侧
+        // （旧 cover 裁切在竖版只剩中间约三成宽，是「竖版不起作用」的主因）
+        const cover = Math.max(W / src.width, H / src.height);
+        ctx.drawImage(
+          src,
+          (W - src.width * cover) / 2,
+          (H - src.height * cover) / 2,
+          src.width * cover,
+          src.height * cover,
+        );
+        ctx.fillStyle = 'rgba(15,23,42,0.78)';
+        ctx.fillRect(0, 0, W, H);
+        const contain = Math.min(W / src.width, H / src.height);
+        const dw = src.width * contain;
+        const dh = src.height * contain;
         ctx.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
       }
       const pad = Math.round(W * 0.045);
-      // 顶部参数卡
-      ctx.fillStyle = 'rgba(15,23,42,0.72)';
-      const cardW = Math.min(W - pad * 2, Math.round(W * 0.62));
+      const st = subtitleStyle;
+      // 顶部参数卡：底条透明度与粗体跟随字幕设置，文字色独立（白/浅蓝保可读）
+      ctx.fillStyle = `rgba(15,23,42,${Math.max(0.35, st.bgOpacity)})`;
+      const cardW = Math.min(W - pad * 2, Math.round(W * 0.78));
       const cardH = Math.round(H * 0.085);
       ctx.beginPath();
       ctx.roundRect(pad, pad, cardW, cardH, 16);
       ctx.fill();
+      ctx.textAlign = 'left';
       ctx.fillStyle = '#ffffff';
-      ctx.font = `700 ${Math.round(cardH * 0.34)}px sans-serif`;
+      ctx.font = `${st.bold ? 800 : 600} ${Math.round(cardH * 0.36)}px "PingFang SC","Microsoft YaHei",sans-serif`;
       ctx.fillText(projectName, pad + 18, pad + cardH * 0.44);
       ctx.fillStyle = '#bfdbfe';
-      ctx.font = `500 ${Math.round(cardH * 0.28)}px sans-serif`;
+      ctx.font = `${st.bold ? 700 : 500} ${Math.round(cardH * 0.3)}px "PingFang SC","Microsoft YaHei",sans-serif`;
       ctx.fillText(
         `${parallelLabel} · ${stats.nominalVoltage}V · ${stats.capacityAh}Ah · ${stats.energyKwh}kWh`,
         pad + 18,
-        pad + cardH * 0.8,
+        pad + cardH * 0.82,
       );
       if (demoSubtitles) {
         const sub = demoSubtitleRef.current;
-        const barH = Math.round(H * 0.11);
-        ctx.fillStyle = 'rgba(15,23,42,0.78)';
-        ctx.fillRect(0, H - barH, W, barH);
-        ctx.fillStyle = '#fbbf24';
-        ctx.font = `700 ${Math.round(barH * 0.34)}px sans-serif`;
-        ctx.fillText(sub.title, pad, H - barH + barH * 0.42);
-        ctx.fillStyle = '#e2e8f0';
-        ctx.font = `500 ${Math.round(barH * 0.27)}px sans-serif`;
-        ctx.fillText(sub.detail, pad, H - barH + barH * 0.78);
+        const lay = subtitleLayout(st, W, H);
+        if (st.bgOpacity > 0.01) {
+          ctx.fillStyle = `rgba(15,23,42,${st.bgOpacity})`;
+          ctx.beginPath();
+          ctx.roundRect(pad, lay.barY, W - pad * 2, lay.barH, 18);
+          ctx.fill();
+        }
+        ctx.textAlign = 'center';
+        ctx.lineJoin = 'round';
+        const drawLine = (text: string, y: number, px: number, alpha: number) => {
+          ctx.font = `${st.bold ? 800 : 500} ${px}px "PingFang SC","Microsoft YaHei",sans-serif`;
+          if (lay.strokePx > 0) {
+            ctx.strokeStyle = hexToRgba(st.strokeColor, 0.92);
+            ctx.lineWidth = lay.strokePx;
+            ctx.strokeText(text, W / 2, y);
+          }
+          ctx.fillStyle = hexToRgba(st.color, alpha);
+          ctx.fillText(text, W / 2, y);
+        };
+        drawLine(sub.title, lay.titleY, lay.titlePx, 1);
+        drawLine(sub.detail, lay.detailY, lay.detailPx, 0.92);
+        ctx.textAlign = 'left';
       }
     },
-    [projectName, parallelLabel, stats.nominalVoltage, stats.capacityAh, stats.energyKwh, demoSubtitles],
+    [
+      projectName,
+      parallelLabel,
+      stats.nominalVoltage,
+      stats.capacityAh,
+      stats.energyKwh,
+      demoSubtitles,
+      subtitleStyle,
+    ],
   );
 
   const handleExportSnapshotPng = useCallback(() => {
@@ -2471,9 +2621,20 @@ export default function App() {
 
       {/* 3D Canvas Container */}
       <div
+        ref={viewportBoxRef}
         className="relative min-h-0 flex-1 overflow-hidden bg-(--muted-bg)"
-        onPointerDownCapture={() => {
-          if (isDemo && demoCameraActive && !isRecording) setDemoCameraActive(false);
+        onPointerDownCapture={(e) => {
+          // 仅画布上的鼠标/笔拖动旋转让出脚本相机（点播放坞/面板按钮不让出）；
+          // 触摸等双指捏合判定（捏合缩放不让出）
+          if (
+            isDemo &&
+            demoCameraActive &&
+            !isRecording &&
+            e.pointerType !== 'touch' &&
+            e.target instanceof HTMLCanvasElement
+          ) {
+            setDemoCameraActive(false);
+          }
         }}
       >
         {interactionMode === 'wiring' && (
@@ -2515,6 +2676,9 @@ export default function App() {
           explodeAmount={explodeAmount}
           demoFrame={isDemo ? demoFrame : null}
           demoCameraActive={isDemo && demoCameraActive}
+          demoZoomScale={demoZoom}
+          demoAspect={demoAspect}
+          demoZoomCommand={demoZoomCommand}
           autoRotate={false}
           autoRotateSpeed={2.0 * demoSpeed}
           selectedCellId={selectedCellId}
@@ -2710,19 +2874,226 @@ export default function App() {
               </label>
             </div>
 
-            {/* 竖版取景框参考（导出 9:16 裁切范围） */}
-            {demoAspect === 'vertical' && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute left-1/2 top-1/2 z-[5] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-dashed border-(--accent)/50"
-                style={{ height: '92%', aspectRatio: '9 / 16' }}
-              />
-            )}
-            {/* 底部字幕条（与导出合成一致） */}
-            {demoSubtitles && demoFrame && (
-              <div className="pointer-events-none absolute bottom-[152px] left-1/2 z-10 w-[min(720px,calc(100%-180px))] -translate-x-1/2 rounded-xl bg-[#0f172a]/85 px-5 py-3 text-center shadow-lg">
-                <div className="text-[15px] font-bold text-(--warn)">{demoFrame.title}</div>
-                <div className="mt-0.5 text-[12.5px] text-(--ink-soft)">{demoDetail}</div>
+            {/* 导出画幅取景框：框外遮罩压暗 + 实线框 + 尺寸标注，框内即导出成片范围；
+                竖版时脚本相机同步退远构图（demoAspectDistFactor），切换立即可见 */}
+            <div
+              aria-hidden="true"
+              data-testid="demo-aspect-frame"
+              className="pointer-events-none absolute left-1/2 top-1/2 z-[5] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-(--accent)"
+              style={{
+                ...(demoAspect === 'vertical'
+                  ? { height: '94%', aspectRatio: '9 / 16', maxWidth: '94%' }
+                  : { width: '94%', aspectRatio: '16 / 9', maxHeight: '94%' }),
+                boxShadow: '0 0 0 9999px rgba(15,23,42,0.42)',
+              }}
+            >
+              <span className="absolute left-2 top-2 rounded-md bg-(--accent-bg) px-2 py-0.5 text-[11px] font-bold text-white">
+                {EXPORT_ASPECTS[demoAspect].label} · {EXPORT_ASPECTS[demoAspect].width}×
+                {EXPORT_ASPECTS[demoAspect].height} 导出范围
+              </span>
+            </div>
+            {/* 字幕条预览（样式与导出合成同口径，设置面板可调） */}
+            {demoSubtitles &&
+              demoFrame &&
+              (() => {
+                const px = subtitlePreviewPx(subtitleStyle);
+                const posCls =
+                  subtitleStyle.position === 'top'
+                    ? 'top-[128px]'
+                    : subtitleStyle.position === 'middle'
+                      ? 'top-1/2 -translate-y-1/2'
+                      : 'bottom-[152px]';
+                const stroke =
+                  subtitleStyle.strokeWidth > 0
+                    ? `${Math.max(1, subtitleStyle.strokeWidth * 0.45)}px ${subtitleStyle.strokeColor}`
+                    : undefined;
+                return (
+                  <div
+                    data-testid="demo-subtitle"
+                    className={`pointer-events-none absolute left-1/2 z-10 w-[min(720px,calc(100%-180px))] -translate-x-1/2 rounded-xl px-5 py-3 text-center ${posCls}`}
+                    style={{
+                      backgroundColor:
+                        subtitleStyle.bgOpacity > 0.01
+                          ? `rgba(15,23,42,${subtitleStyle.bgOpacity})`
+                          : 'transparent',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: px.titlePx,
+                        lineHeight: 1.25,
+                        fontWeight: subtitleStyle.bold ? 800 : 500,
+                        color: subtitleStyle.color,
+                        WebkitTextStroke: stroke,
+                        paintOrder: 'stroke fill',
+                        textShadow: '0 2px 10px rgba(15,23,42,0.55)',
+                      }}
+                    >
+                      {demoFrame.title}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: px.detailPx,
+                        lineHeight: 1.3,
+                        fontWeight: subtitleStyle.bold ? 700 : 400,
+                        color: hexToRgba(subtitleStyle.color, 0.92),
+                        WebkitTextStroke: stroke,
+                        paintOrder: 'stroke fill',
+                        textShadow: '0 2px 10px rgba(15,23,42,0.55)',
+                      }}
+                    >
+                      {demoDetail}
+                    </div>
+                  </div>
+                );
+              })()}
+
+            {/* 字幕样式设置面板（预览与导出同口径，持久化） */}
+            {subtitlePanelOpen && (
+              <div className="studio-panel absolute bottom-[92px] right-3.5 z-20 flex w-[264px] flex-col gap-3 rounded-xl p-4 shadow-[0_10px_36px_rgba(15,23,42,0.18)]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[13px] font-bold text-(--ink)">字幕样式</span>
+                  <button
+                    type="button"
+                    onClick={() => setSubtitleStyle({ ...DEFAULT_SUBTITLE_STYLE })}
+                    className="text-[11.5px] font-medium text-(--accent) hover:underline"
+                  >
+                    恢复默认
+                  </button>
+                </div>
+                <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
+                  <span>字体大小</span>
+                  <span className="flex items-center gap-2">
+                    <input
+                      aria-label="字幕字体大小"
+                      type="range"
+                      min={24}
+                      max={64}
+                      step={1}
+                      value={subtitleStyle.fontSize}
+                      onChange={(e) =>
+                        setSubtitleStyle((s) => ({ ...s, fontSize: Number(e.target.value) }))
+                      }
+                      className="cad-slider w-24"
+                    />
+                    <span className="w-7 text-right font-mono-num">{subtitleStyle.fontSize}</span>
+                  </span>
+                </label>
+                <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
+                  <span>颜色</span>
+                  <span className="flex items-center gap-1.5">
+                    {SUBTITLE_COLOR_PRESETS.map((c) => (
+                      <button
+                        key={c.value}
+                        type="button"
+                        title={c.label}
+                        aria-label={`字幕颜色${c.label}`}
+                        onClick={() => setSubtitleStyle((s) => ({ ...s, color: c.value }))}
+                        className={`h-5 w-5 rounded-full border-2 ${
+                          subtitleStyle.color === c.value
+                            ? 'border-(--accent)'
+                            : 'border-(--border-strong)'
+                        }`}
+                        style={{ backgroundColor: c.value }}
+                      />
+                    ))}
+                    <input
+                      aria-label="字幕自定义颜色"
+                      type="color"
+                      value={subtitleStyle.color}
+                      onChange={(e) => setSubtitleStyle((s) => ({ ...s, color: e.target.value }))}
+                      className="h-6 w-8 cursor-pointer rounded border border-(--border) bg-transparent p-0"
+                    />
+                  </span>
+                </div>
+                <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
+                  <span>描边粗细</span>
+                  <span className="flex items-center gap-2">
+                    <input
+                      aria-label="字幕描边粗细"
+                      type="range"
+                      min={0}
+                      max={12}
+                      step={0.5}
+                      value={subtitleStyle.strokeWidth}
+                      onChange={(e) =>
+                        setSubtitleStyle((s) => ({ ...s, strokeWidth: Number(e.target.value) }))
+                      }
+                      className="cad-slider w-24"
+                    />
+                    <span className="w-7 text-right font-mono-num">{subtitleStyle.strokeWidth}</span>
+                  </span>
+                </label>
+                <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
+                  <span>描边颜色</span>
+                  <input
+                    aria-label="字幕描边颜色"
+                    type="color"
+                    value={subtitleStyle.strokeColor}
+                    onChange={(e) =>
+                      setSubtitleStyle((s) => ({ ...s, strokeColor: e.target.value }))
+                    }
+                    className="h-6 w-8 cursor-pointer rounded border border-(--border) bg-transparent p-0"
+                  />
+                </div>
+                <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
+                  <span>背景条透明度</span>
+                  <span className="flex items-center gap-2">
+                    <input
+                      aria-label="字幕背景条透明度"
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={subtitleStyle.bgOpacity}
+                      onChange={(e) =>
+                        setSubtitleStyle((s) => ({ ...s, bgOpacity: Number(e.target.value) }))
+                      }
+                      className="cad-slider w-24"
+                    />
+                    <span className="w-7 text-right font-mono-num">
+                      {Math.round(subtitleStyle.bgOpacity * 100)}%
+                    </span>
+                  </span>
+                </label>
+                <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
+                  <span>位置</span>
+                  <span className="flex items-center rounded-lg border border-(--border) bg-(--muted-bg) p-0.5">
+                    {(
+                      [
+                        { id: 'top', label: '上' },
+                        { id: 'middle', label: '中' },
+                        { id: 'bottom', label: '下' },
+                      ] as Array<{ id: SubtitlePosition; label: string }>
+                    ).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setSubtitleStyle((s) => ({ ...s, position: p.id }))}
+                        className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                          subtitleStyle.position === p.id
+                            ? 'bg-(--surface) text-(--accent) shadow-xs'
+                            : 'text-(--ink-2) hover:text-(--ink)'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </span>
+                </div>
+                <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
+                  <span>粗体</span>
+                  <input
+                    aria-label="字幕粗体"
+                    type="checkbox"
+                    checked={subtitleStyle.bold}
+                    onChange={(e) => setSubtitleStyle((s) => ({ ...s, bold: e.target.checked }))}
+                    className="h-4 w-4 accent-(--accent-bg)"
+                  />
+                </label>
+                <p className="text-[11px] leading-relaxed text-(--muted)">
+                  预览与导出视频/截图/GIF 同口径；顶部参数卡跟随底条透明度与粗体。
+                </p>
               </div>
             )}
 
@@ -2849,7 +3220,10 @@ export default function App() {
                   <button
                     key={a.id}
                     type="button"
-                    onClick={() => setDemoAspect(a.id)}
+                    onClick={() => {
+                      setDemoAspect(a.id);
+                      showToast(`已切到${a.label}，导出 ${a.width}×${a.height}，取景框内为成片范围`);
+                    }}
                     className={`rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors ${
                       demoAspect === a.id ? 'bg-(--surface) text-(--accent) shadow-xs' : 'text-(--ink-2) hover:text-(--ink)'
                     }`}
@@ -2870,6 +3244,50 @@ export default function App() {
               >
                 字幕
               </button>
+              <button
+                type="button"
+                onClick={() => setSubtitlePanelOpen((v) => !v)}
+                title="字幕样式设置（字号/颜色/描边/底条/位置，导出同步）"
+                className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11.5px] font-semibold whitespace-nowrap ${
+                  subtitlePanelOpen
+                    ? 'border-(--accent-border) bg-(--accent-soft) text-(--accent)'
+                    : 'border-(--border) bg-(--surface) text-(--ink-2) hover:text-(--ink)'
+                }`}
+              >
+                <Captions className="h-3.5 w-3.5" />
+                字幕样式
+              </button>
+
+              {/* 缩放：滚轮/双指捏合同口径；百分比点击复位并恢复脚本相机 */}
+              <div
+                className="flex items-center rounded-lg border border-(--border) bg-(--muted-bg) p-0.5 text-[12px]"
+                title="演示缩放（滚轮 / 双指捏合 / 按钮，播放时不被冲掉）"
+              >
+                <button
+                  type="button"
+                  aria-label="缩小演示画面"
+                  onClick={() => handleDemoZoomStep(1 / 1.25)}
+                  className="rounded-md px-1.5 py-1 text-(--ink-2) transition-colors hover:bg-(--surface) hover:text-(--ink)"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDemoZoomReset}
+                  title="缩放复位 100% 并恢复脚本相机"
+                  className="min-w-[46px] rounded-md px-1 py-1 font-mono-num text-[11.5px] font-semibold text-(--ink-2) transition-colors hover:bg-(--surface) hover:text-(--ink)"
+                >
+                  {Math.round(demoZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  aria-label="放大演示画面"
+                  onClick={() => handleDemoZoomStep(1.25)}
+                  className="rounded-md px-1.5 py-1 text-(--ink-2) transition-colors hover:bg-(--surface) hover:text-(--ink)"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
 
               <span className="h-5 w-px bg-(--chip)" aria-hidden="true" />
 

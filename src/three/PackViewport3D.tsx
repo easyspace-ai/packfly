@@ -79,7 +79,12 @@ import {
   SectionAxis,
 } from '../types/pack';
 import { getLayerStepMm } from '../utils/packMath';
-import type { DemoFrame, DemoLayerId } from '../utils/demoTimeline';
+import {
+  demoAspectDistFactor,
+  type DemoFrame,
+  type DemoLayerId,
+  type ExportAspectId,
+} from '../utils/demoTimeline';
 import { clipPolygonAxis, domeRect, lidHeightAt, normalizeLid, stepRiserSpan } from '../utils/lid';
 import { rectOutline } from '../utils/outline';
 import {
@@ -136,6 +141,12 @@ export interface PackViewportProps {
   demoFrame?: DemoFrame | null;
   /** 演示相机是否接管（播放/拖进度时 true，用户拖动视角后 App 侧关闭） */
   demoCameraActive?: boolean;
+  /** 演示用户缩放倍率（>1 更近），叠加在脚本相机距离上，播放时不被冲掉 */
+  demoZoomScale?: number;
+  /** 演示导出画幅：竖版时脚本相机退远构图，与取景框/导出裁切一致 */
+  demoAspect?: ExportAspectId;
+  /** 手动视角（相机未接管）下的缩放按钮命令：沿视线推拉相机 */
+  demoZoomCommand?: { factor: number; nonce: number } | null;
   autoRotate?: boolean;
   autoRotateSpeed?: number;
   selectedCellId: string | null;
@@ -217,6 +228,7 @@ export function PackViewport3D(props: PackViewportProps) {
   const rebuildOutlineHandlesRef = useRef<() => void>(() => {});
   const applyExplodeRef = useRef<() => void>(() => {});
   const applyCameraPresetRef = useRef<(preset: CameraViewPreset['id']) => void>(() => {});
+  const applyDemoZoomRef = useRef<(factor: number) => void>(() => {});
   const updateCursorRef = useRef<() => void>(() => {});
   const requestRenderRef = useRef<() => void>(() => {});
   const updateRingsRef = useRef<() => void>(() => {});
@@ -1104,7 +1116,9 @@ export function PackViewport3D(props: PackViewportProps) {
         const outD = (enc.innerD + enc.wallT * 2) * MM;
         const outH = (enc.innerH + enc.wallT * 2) * MM;
         const maxSpan = Math.max(outW, outD, outH * 1.4, 2.2);
-        const dist = maxSpan * 1.65 * frame.camera.distScale;
+        const zoom = Math.max(0.2, propsRef.current.demoZoomScale ?? 1);
+        const aspectFactor = demoAspectDistFactor(propsRef.current.demoAspect ?? 'landscape');
+        const dist = (maxSpan * 1.65 * frame.camera.distScale * aspectFactor) / zoom;
         const az = THREE.MathUtils.degToRad(frame.camera.azimuthDeg);
         const el = THREE.MathUtils.degToRad(frame.camera.elevationDeg);
         const targetY = outH * 0.44;
@@ -1271,6 +1285,9 @@ export function PackViewport3D(props: PackViewportProps) {
           triangles: renderer.info.render.triangles,
           cells: propsRef.current.cells.length,
           tier: perf().tier,
+          cameraDistance: camera.position.distanceTo(controls.target),
+          demoZoom: propsRef.current.demoZoomScale ?? 1,
+          demoAspect: propsRef.current.demoAspect ?? null,
         };
         projectLabelsNow();
         drawAxisGizmo();
@@ -2890,6 +2907,18 @@ export function PackViewport3D(props: PackViewportProps) {
     }
     applyCameraPresetRef.current = applyCameraPreset;
 
+    // 演示手动视角缩放按钮：沿视线推拉（脚本相机接管时 App 侧改 demoZoomScale）
+    applyDemoZoomRef.current = (factor: number) => {
+      if (!Number.isFinite(factor) || factor <= 0) return;
+      cameraAnim.active = false;
+      _vec3.copy(camera.position).sub(controls.target);
+      const len = _vec3.length();
+      if (len < 1e-6) return;
+      const next = Math.max(controls.minDistance, Math.min(controls.maxDistance, len / factor));
+      camera.position.copy(controls.target).addScaledVector(_vec3.normalize(), next);
+      requestRender();
+    };
+
     function updatePointerNDC(e: PointerEvent) {
       const rect = renderer.domElement.getBoundingClientRect();
       _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -3913,6 +3942,16 @@ export function PackViewport3D(props: PackViewportProps) {
       applyCameraPresetRef.current(props.cameraRequest.preset);
     }
   }, [props.cameraRequest]);
+
+  useEffect(() => {
+    if (props.demoZoomCommand) {
+      applyDemoZoomRef.current(props.demoZoomCommand.factor);
+    }
+  }, [props.demoZoomCommand]);
+
+  useEffect(() => {
+    requestRenderRef.current();
+  }, [props.demoZoomScale, props.demoAspect]);
 
   if (contextLost) {
     return (

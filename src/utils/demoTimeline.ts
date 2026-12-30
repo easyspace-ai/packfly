@@ -308,3 +308,38 @@ export const EXPORT_ASPECTS = {
   landscape: { id: 'landscape', label: '横版 16:9', width: 1280, height: 720 },
 } as const;
 export type ExportAspectId = keyof typeof EXPORT_ASPECTS;
+
+/**
+ * 演示缩放：用户缩放作为距离倍率叠加在脚本相机上（zoom>1 更近），
+ * 播放/相机接管时不被冲掉；拖动旋转仍让出相机控制（App 侧口径）。
+ */
+export const DEMO_ZOOM_MIN = 0.45;
+export const DEMO_ZOOM_MAX = 2.6;
+
+export function clampDemoZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.max(DEMO_ZOOM_MIN, Math.min(DEMO_ZOOM_MAX, zoom));
+}
+
+/** 滚轮 → 新缩放倍率（deltaMode: 0=px 1=行 2=页；ctrl=触控板捏合，步进更细） */
+export function demoZoomFromWheel(
+  current: number,
+  deltaY: number,
+  deltaMode: number,
+  ctrlKey: boolean,
+): number {
+  const unit = deltaMode === 1 ? 33 : deltaMode === 2 ? 400 : 1;
+  const step = ctrlKey ? 0.01 : 0.0016;
+  return clampDemoZoom(current * Math.exp(-deltaY * unit * step));
+}
+
+/** 双指捏合：按两指距离比缩放 */
+export function demoZoomFromPinch(current: number, prevDist: number, nextDist: number): number {
+  if (prevDist <= 0 || nextDist <= 0) return clampDemoZoom(current);
+  return clampDemoZoom(current * (nextDist / prevDist));
+}
+
+/** 竖版取景时脚本相机距离补偿（窄画幅要退远才装得下整包） */
+export function demoAspectDistFactor(aspect: ExportAspectId): number {
+  return aspect === 'vertical' ? 1.65 : 1;
+}
