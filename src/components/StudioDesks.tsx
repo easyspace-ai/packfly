@@ -452,7 +452,7 @@ export function WorkshopDesk({
               icon: FileCode2,
               color: 'text-[#b45309]',
               title: '钣金展开图 (.dxf)',
-              desc: '六面展开+折弯线+开孔',
+              desc: snapshot.outline ? '异形仓：底/盖板+侧壁条逐段展开' : '六面展开+折弯线+开孔',
               onClick: () => {
                 exportUnfoldDxf(snapshot, packLabel);
                 onNotify('已导出钣金展开 DXF');

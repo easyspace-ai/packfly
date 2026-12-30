@@ -114,6 +114,7 @@ export function exportUnfoldDxf(snap: PackSnapshot, label: string): void {
   const dxf = buildUnfoldDxf(snap.enclosure, snap.cutouts ?? [], {
     bendRadiusMm: Math.max(1, snap.enclosure.wallT),
     kFactor: 0.44,
+    outline: snap.outline,
   });
   downloadBlob(dxf, `OpenPack_钣金展开_${label}.dxf`, 'application/dxf');
 }

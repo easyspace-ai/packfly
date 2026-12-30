@@ -39,6 +39,8 @@ import {
   loadDockLayout,
 } from './components/DockWorkspace';
 import { InspectorDrawer, InspectorTabId } from './components/InspectorDrawer';
+import { OutlineEditor } from './components/OutlineEditor';
+import { fillOutlineCells } from './utils/outline';
 import { NewProjectModal, NewProjectPayload } from './components/NewProjectModal';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { IntakeDesk, QuoteDesk, WorkshopDesk } from './components/StudioDesks';
@@ -200,6 +202,7 @@ export default function App() {
   const [cellsLocked, setCellsLocked] = useState(false);
   const [readOnlyShare, setReadOnlyShare] = useState(false);
   const [highlightCellIds, setHighlightCellIds] = useState<string[]>([]);
+  const [outlineEditorOpen, setOutlineEditorOpen] = useState(false);
   const [prices, setPrices] = useState<PriceOverrides>(() => loadPriceOverrides());
 
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('copy');
@@ -271,8 +274,8 @@ export default function App() {
   );
 
   const clearance = useMemo(
-    () => evaluateClearances(snapshot.cells, spec, snapshot.enclosure),
-    [snapshot.cells, spec, snapshot.enclosure],
+    () => evaluateClearances(snapshot.cells, spec, snapshot.enclosure, snapshot.outline, snapshot.keepOuts),
+    [snapshot.cells, spec, snapshot.enclosure, snapshot.outline, snapshot.keepOuts],
   );
 
   const stats = useMemo(
@@ -304,6 +307,8 @@ export default function App() {
         componentValidations,
         stats,
         bmsSeries: snapshot.bms?.series,
+        outline: snapshot.outline,
+        keepOuts: snapshot.keepOuts,
       }),
     [
       snapshot.cells,
@@ -1767,6 +1772,8 @@ export default function App() {
           enclosureMode={enclosureMode}
           enclosureFinish={enclosureFinish}
           enclosureShape={enclosureShape}
+          outline={snapshot.outline}
+          keepOuts={snapshot.keepOuts}
           enclosureColors={enclosureColors}
           logoText={logoText}
           cutouts={validatedCutouts}
@@ -2416,6 +2423,9 @@ export default function App() {
                     enclosure={snapshot.enclosure}
                     onChangeEnclosure={(dims) => setSnapshot((prev) => ({ ...prev, enclosure: dims }))}
                     enclosureShape={enclosureShape}
+                    outline={snapshot.outline}
+                    keepOutCount={snapshot.keepOuts?.length ?? 0}
+                    onOpenOutlineEditor={() => setOutlineEditorOpen(true)}
                     onChangeEnclosureShape={handleChangeEnclosureShape}
                     enclosureColors={enclosureColors}
                     onChangeEnclosureColors={handleChangeEnclosureColors}
@@ -2561,6 +2571,39 @@ export default function App() {
           </span>
         </div>
       </footer>
+
+      {outlineEditorOpen && (
+        <OutlineEditor
+          open
+          enclosure={snapshot.enclosure}
+          outline={snapshot.outline}
+          keepOuts={snapshot.keepOuts}
+          cells={snapshot.cells}
+          spec={spec}
+          onClose={() => setOutlineEditorOpen(false)}
+          onApply={(outline, keepOuts) => {
+            commitSnapshot({ ...snapshot, outline, keepOuts });
+            showToast(outline ? `异形仓轮廓已应用（${outline.length} 顶点，禁布区 ${keepOuts.length}）` : '已恢复矩形仓');
+          }}
+          onFill={(outline, keepOuts) => {
+            const cells = fillOutlineCells({
+              outline,
+              keepOuts,
+              spec,
+              gapMm: snapshot.gapMm,
+              series: stats.seriesCount || 12,
+              parallel: Math.max(1, stats.maxParallel || 1),
+              layers: snapshot.layers ?? 1,
+            });
+            const p = Math.max(1, stats.maxParallel || 1);
+            const balanced = cells.slice(0, Math.floor(cells.length / p) * p);
+            commitSnapshot({ ...snapshot, outline, keepOuts, cells: balanced });
+            showToast(
+              `已按轮廓自动填充 ${balanced.length} 支电芯（${balanced.length / p}S${p}P${cells.length > balanced.length ? `，轮廓可放 ${cells.length} 支` : ''}）`,
+            );
+          }}
+        />
+      )}
 
       <BomAuditModal
         open={bomModalOpen}

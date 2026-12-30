@@ -73,6 +73,9 @@ interface InspectorDrawerProps {
   enclosure: EnclosureDims;
   onChangeEnclosure: (dims: EnclosureDims) => void;
   enclosureShape: EnclosureShape;
+  outline?: import('../types/pack').OutlinePoint[];
+  keepOutCount?: number;
+  onOpenOutlineEditor?: () => void;
   onChangeEnclosureShape: (s: EnclosureShape) => void;
   enclosureColors: EnclosureColors;
   onChangeEnclosureColors: (c: EnclosureColors) => void;
@@ -265,6 +268,24 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                   );
                 })}
               </div>
+            </div>
+
+            {/* Irregular outline */}
+            <div className="space-y-2 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">异形仓轮廓</span>
+                <span className="text-[11.5px] text-[#64748b]">
+                  {props.outline ? `${props.outline.length} 顶点 · 禁布区 ${props.keepOutCount ?? 0}` : '矩形仓'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={props.onOpenOutlineEditor}
+                className="w-full rounded-lg border border-[#1d4ed8] px-3 py-2 text-[12.5px] font-semibold text-[#1d4ed8] transition-colors hover:bg-[#eef4ff]"
+              >
+                打开自由多边形编辑器（L/T/U/任意形状 + 禁布区）
+              </button>
+              <p className="text-[11.5px] leading-relaxed text-[#94a3b8]">俯视拖顶点改形状，可一键按轮廓自动填充排布；越界与压禁布区会在体检中报警并可点击定位。</p>
             </div>
 
             {/* Inner dimensions + Auto-fit */}
@@ -1365,7 +1386,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
             <div className="space-y-1">
               <div className="font-semibold text-[#111827]">4. 制造导出</div>
               <p>
-                在「体检·BOM」弹窗可导出分件 STL（zip）、STEP 装配（faceted 壳）、钣金六面展开 DXF（含折弯线与开孔轮廓）、报价单
+                在「体检·BOM」弹窗可导出分件 STL（zip）、STEP 装配（faceted 壳）、钣金展开 DXF（矩形六面 / 异形仓底盖板+侧壁条逐段，含折弯线与开孔轮廓）、报价单
                 PDF。STL/STEP 为包络几何，开孔未做布尔切除，加工以展开 DXF 的 CUT 图层为准。
               </p>
             </div>

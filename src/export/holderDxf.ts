@@ -36,6 +36,7 @@ export function buildHolderDxf(
   spec: CellSpec,
   enclosure: EnclosureDims,
   holder?: HolderConfig,
+  outline?: Array<{ x: number; z: number }>,
 ): string {
   const wall = holder?.wallMm ?? 1.2;
   const height = holder?.heightMm ?? 12;
@@ -65,12 +66,17 @@ export function buildHolderDxf(
   out += pair(0, 'ENDTAB') + pair(0, 'ENDSEC');
   out += pair(0, 'SECTION') + pair(2, 'ENTITIES');
 
-  out += polyline('CUT', [
-    [0, 0],
-    [enclosure.innerW, 0],
-    [enclosure.innerW, enclosure.innerD],
-    [0, enclosure.innerD],
-  ]);
+  out += polyline(
+    'CUT',
+    outline && outline.length >= 3
+      ? outline.map((p) => [p.x + enclosure.innerW / 2, p.z + enclosure.innerD / 2] as [number, number])
+      : [
+          [0, 0],
+          [enclosure.innerW, 0],
+          [enclosure.innerW, enclosure.innerD],
+          [0, enclosure.innerD],
+        ],
+  );
 
   for (const c of positions) {
     const cx = c.x + enclosure.innerW / 2;

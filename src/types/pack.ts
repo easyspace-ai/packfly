@@ -196,6 +196,26 @@ export interface VisibilityConfig {
   numbers: boolean;
 }
 
+/** Irregular enclosure footprint vertex, mm relative to enclosure center (x right, z toward viewer) */
+export interface OutlinePoint {
+  x: number;
+  z: number;
+}
+
+/** Keep-out zone inside the enclosure (wheel arch, harness channel, rib...) */
+export interface KeepOutZone {
+  id: string;
+  shape: 'rect' | 'circle';
+  /** Center, mm relative to enclosure center */
+  x: number;
+  z: number;
+  /** Width (x) / diameter for circle */
+  w: number;
+  /** Depth (z) */
+  d: number;
+  label?: string;
+}
+
 export interface PackSnapshot {
   cellModelId: CellModelId;
   gridPattern: GridPattern;
@@ -215,6 +235,9 @@ export interface PackSnapshot {
   bms?: BmsConfig;
   holder?: HolderConfig;
   wrap?: WrapConfig;
+  /** Free-polygon footprint; absent = rectangle from enclosure dims */
+  outline?: OutlinePoint[];
+  keepOuts?: KeepOutZone[];
 }
 
 export interface BusbarSegment {

@@ -7,11 +7,14 @@ import {
   EnclosureComponentInstance,
   EnclosureComponentValidation,
   EnclosureDims,
+  KeepOutZone,
+  OutlinePoint,
   PackSnapshot,
   PackStats,
 } from '../types/pack';
 import { COMPONENT_SPECS } from './enclosureComponents';
-import { computeBusbarSegments, getSeriesColor, round2 } from './packMath';
+import { computeBusbarSegments, getCellFootprintMm, getSeriesColor, round2 } from './packMath';
+import { cellFitsOutline, isSimplePolygon, polygonArea } from './outline';
 import type { PriceOverrides } from '../data/prices';
 
 export interface DfmCheckItem {
@@ -132,6 +135,9 @@ export function runDfmAudit(params: {
   swellingPct?: number;
   /** BMS 额定串数；提供时校验采样线序 */
   bmsSeries?: number;
+  /** 自由多边形异形仓轮廓；提供时新增轮廓/禁布区检查 */
+  outline?: OutlinePoint[];
+  keepOuts?: KeepOutZone[];
 }): DfmCheckItem[] {
   const {
     cells,
@@ -303,6 +309,44 @@ export function runDfmAudit(params: {
         : `BMS 额定 ${params.bmsSeries}S 与方案 ${stats.seriesCount}S 不匹配：采样线 B0–B${params.bmsSeries} 与串组电位节点错位，接线将导致采样电压错序、烧板甚至起火风险，必须更换 ${stats.seriesCount}S 保护板。`,
       status: match ? 'pass' : 'fail',
     });
+  }
+
+  // 9. Irregular outline / keep-out clearance
+  if (params.outline) {
+    const outline = params.outline;
+    if (!isSimplePolygon(outline)) {
+      items.push({
+        id: 'outline_clearance',
+        category: '箱体与开孔',
+        title: '异形仓轮廓与禁布区',
+        detail: '仓体轮廓存在自交、重复顶点或退化边，无法可靠判定电芯落位与下料边界，请先修正轮廓。',
+        status: 'fail',
+      });
+    } else {
+      const badCells = cells.filter(
+        (cell) => !cellFitsOutline(cell, spec, outline, params.keepOuts ?? [], 0),
+      );
+      const outlineArea = polygonArea(outline);
+      const fp = getCellFootprintMm(spec);
+      const footprintArea =
+        spec.form === 'cylindrical'
+          ? Math.PI * (spec.diameterMm / 2) ** 2
+          : fp.w * fp.d;
+      const layerCount = Math.max(1, ...cells.map((cell) => (cell.layerIndex ?? 0) + 1));
+      const utilization =
+        outlineArea > 0 ? (footprintArea * cells.length) / (outlineArea * layerCount) : 0;
+      items.push({
+        id: 'outline_clearance',
+        category: '箱体与开孔',
+        title: '异形仓轮廓与禁布区',
+        detail:
+          badCells.length > 0
+            ? `发现 ${badCells.length} 支电芯超出异形轮廓或压入禁布区，请点击本项定位并移入可用区域。`
+            : `全部 ${cells.length} 支电芯均在异形轮廓内且避开禁布区；单层面积利用率约 ${(utilization * 100).toFixed(1)}%（电芯 footprint 总面积/轮廓面积${layerCount > 1 ? `，按 ${layerCount} 层摊算` : ''}）。`,
+        status: badCells.length > 0 ? 'fail' : 'pass',
+        cellIds: badCells.length > 0 ? badCells.map((cell) => cell.id) : undefined,
+      });
+    }
   }
 
   return items;

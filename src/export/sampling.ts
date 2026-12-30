@@ -59,6 +59,7 @@ export function buildSamplingSvg(
   cells: CellInstance[],
   spec: CellSpec,
   enclosure: EnclosureDims,
+  outline?: Array<{ x: number; z: number }>,
 ): string {
   const pins = buildSamplingPins(cells, spec);
   const W = 980;
@@ -77,7 +78,10 @@ export function buildSamplingSvg(
   const fpD = spec.form === 'cylindrical' ? spec.diameterMm : (spec.depthMm ?? spec.diameterMm);
 
   let body = '';
-  body += `<rect x="${ox}" y="${oy}" width="${enclosure.innerW * scale}" height="${enclosure.innerD * scale}" fill="#f8fafc" stroke="#334155" stroke-width="1.5"/>`;
+  body +=
+    outline && outline.length >= 3
+      ? `<polygon points="${outline.map((p) => `${px(p.x)},${py(p.z)}`).join(' ')}" fill="#f8fafc" stroke="#334155" stroke-width="1.5"/>`
+      : `<rect x="${ox}" y="${oy}" width="${enclosure.innerW * scale}" height="${enclosure.innerD * scale}" fill="#f8fafc" stroke="#334155" stroke-width="1.5"/>`;
   cells.forEach((c, i) => {
     const cx = px(c.x);
     const cy = py(c.z);
