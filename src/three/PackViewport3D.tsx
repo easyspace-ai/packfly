@@ -1105,13 +1105,13 @@ export function PackViewport3D(props: PackViewportProps) {
     // Helper: build 6-face sheet-metal cutout previews (with red conflict state)
     function rebuildCutouts() {
       disposeGroup(cutoutsLayer);
-      const { cutouts, enclosure, enclosureMode } = propsRef.current;
+      const { cutouts, enclosure, enclosureMode, outline } = propsRef.current;
       cutoutsLayer.visible = enclosureMode !== 'hidden' && Boolean(cutouts && cutouts.length > 0);
       if (!cutoutsLayer.visible || !cutouts) {
         requestRender();
         return;
       }
-      cutoutsLayer.add(buildCutoutsGroup(cutouts, enclosure));
+      cutoutsLayer.add(buildCutoutsGroup(cutouts, enclosure, outline));
       requestRender();
     }
     rebuildCutoutsRef.current = rebuildCutouts;
@@ -2673,7 +2673,7 @@ export function PackViewport3D(props: PackViewportProps) {
 
   useEffect(() => {
     rebuildCutoutsRef.current();
-  }, [props.cutouts, props.enclosure, props.enclosureMode]);
+  }, [props.cutouts, props.enclosure, props.enclosureMode, props.outline]);
 
   useEffect(() => {
     rebuildEnclosureRef.current();

@@ -48,7 +48,7 @@ interface BomAuditModalProps {
   stats: PackStats;
   packLabel: string;
   onNotify: (msg: string) => void;
-  onLocate?: (cellIds: string[] | undefined, title: string) => void;
+  onLocate?: (cellIds: string[] | undefined, title: string, componentIds?: string[]) => void;
 }
 
 export function BomAuditModal({
@@ -245,9 +245,9 @@ export function BomAuditModal({
                   return (
                     <div
                       key={item.id}
-                      className={`flex items-start gap-3 px-4 py-3 ${item.cellIds?.length ? 'cursor-pointer hover:bg-[#f7f9fb]' : ''}`}
-                      title={item.cellIds?.length ? '点击在 3D 中定位问题电芯' : undefined}
-                      onClick={() => item.cellIds?.length && onLocate?.(item.cellIds, item.title)}
+                      className={`flex items-start gap-3 px-4 py-3 ${item.cellIds?.length || item.componentIds?.length ? 'cursor-pointer hover:bg-[#f7f9fb]' : ''}`}
+                      title={item.cellIds?.length ? '点击在 3D 中定位问题电芯' : item.componentIds?.length ? '点击定位问题组件' : undefined}
+                      onClick={() => (item.cellIds?.length || item.componentIds?.length) && onLocate?.(item.cellIds, item.title, item.componentIds)}
                     >
                       <div className="mt-0.5 shrink-0">
                         {isFail ? (

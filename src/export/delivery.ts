@@ -3,6 +3,8 @@ import { boxStl, cylinderStl } from './stl';
 import { buildStepFaceted } from './stepFaceted';
 import { buildUnfoldDxf } from './unfoldDxf';
 import { makeZip } from './zipStore';
+import { effectiveCutouts } from '../utils/componentCutouts';
+import { normalizeComponents } from '../utils/surfaces';
 
 export function downloadBlob(data: BlobPart, filename: string, type: string): void {
   const url = URL.createObjectURL(new Blob([data], { type }));
@@ -111,7 +113,8 @@ export function exportStep(snap: PackSnapshot, spec: CellSpec, label: string): v
 }
 
 export function exportUnfoldDxf(snap: PackSnapshot, label: string): void {
-  const dxf = buildUnfoldDxf(snap.enclosure, snap.cutouts ?? [], {
+  const comps = normalizeComponents(snap.components ?? [], snap.enclosure, snap.outline);
+  const dxf = buildUnfoldDxf(snap.enclosure, effectiveCutouts(snap, comps), {
     bendRadiusMm: Math.max(1, snap.enclosure.wallT),
     kFactor: 0.44,
     outline: snap.outline,

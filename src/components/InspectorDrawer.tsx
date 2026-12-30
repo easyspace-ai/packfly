@@ -50,6 +50,10 @@ import {
   surfaceLabel,
 } from '../utils/surfaces';
 import { ThermalBusbarEstimate } from '../utils/packEngineering';
+import {
+  componentAutoCutoutEnabled,
+  describeComponentCutouts,
+} from '../utils/componentCutouts';
 import { CELL_SPECS, getSeriesColor } from '../utils/packMath';
 import type { PackSnapshot } from '../types/pack';
 import type { PriceOverrides } from '../data/prices';
@@ -445,7 +449,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
             <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[12.5px] font-semibold text-[#111827]">
-                  6 面开孔 ({props.cutouts.length})
+                  箱体开孔 ({props.cutouts.length} · 自动 {props.cutouts.filter((c) => c.auto).length} / 手动 {props.cutouts.filter((c) => !c.auto).length})
                 </span>
                 <select
                   value={cutoutFace}
@@ -499,8 +503,20 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                           <span className="font-medium text-[#111827]">
                             {c.label || c.shape}
                           </span>
-                          <span className="ml-1.5 text-[11.5px] text-[#64748b]">{faceLabel}</span>
-                          {props.onUpdateCutout && (
+                          <span className="ml-1.5 text-[11.5px] text-[#64748b]">
+                            {c.surfaceId ?? faceLabel}
+                          </span>
+                          {c.auto && (
+                            <span className="ml-1.5 rounded bg-[#eef4ff] px-1 py-px text-[10.5px] font-medium text-[#175cd3]">
+                              组件自动孔
+                            </span>
+                          )}
+                          {c.conflict && c.conflictReason && (
+                            <span className="mt-0.5 block text-[11px] text-[#b42318]">
+                              {c.conflictReason}
+                            </span>
+                          )}
+                          {!c.auto && props.onUpdateCutout && (
                             <span className="mt-1 flex items-center gap-1 text-[11px] text-[#64748b]">
                               {(
                                 [
@@ -528,8 +544,9 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {c.conflict && (
-                            <span className="text-[11.5px] font-semibold text-[#b42318]">越界/重叠</span>
+                            <span className="text-[11.5px] font-semibold text-[#b42318]">冲突</span>
                           )}
+                          {!c.auto && (
                           <button
                             type="button"
                             onClick={() => props.onDeleteCutout(c.id)}
@@ -538,6 +555,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -623,6 +641,40 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                   ))}
                   <span className="text-[11px] text-[#94a3b8]">或在 3D 里拖到任意面</span>
                 </div>
+
+                {(() => {
+                  const holeDesc = describeComponentCutouts(selectedComp);
+                  if (!holeDesc) {
+                    return (
+                      <div className="text-[11.5px] text-[#64748b]">
+                        安装开孔：无（贴装件，不开孔）
+                      </div>
+                    );
+                  }
+                  const enabled = componentAutoCutoutEnabled(selectedComp);
+                  return (
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-[#475569]">
+                        自动开孔
+                        <span className="ml-1.5 text-[11.5px] text-[#64748b]">{holeDesc}</span>
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        title="开启后按规格自动生成安装孔，随组件移动/换规格同步，进展开 DXF"
+                        onClick={() =>
+                          props.onUpdateComponent(selectedComp.id, { autoCutout: !enabled })
+                        }
+                        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${enabled ? 'bg-[#175cd3]' : 'bg-[#cbd5e1]'}`}
+                      >
+                        <span
+                          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${enabled ? 'left-[18px]' : 'left-0.5'}`}
+                        />
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 <div className="grid grid-cols-2 gap-1.5">
                   <button

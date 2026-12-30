@@ -223,6 +223,7 @@ export function adaptBlueflyToSnapshot(
       u: c.uMm,
       v: c.vMm,
       rotDeg: c.rotationDeg ?? 0,
+      autoCutout: false, // 旧版导入不自动补孔，属性里可手动开启
     }));
 
   const enclosure: EnclosureDims = {

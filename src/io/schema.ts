@@ -156,10 +156,14 @@ function parseComponent(c: Checker, v: unknown, i: number): EnclosureComponentIn
     v.surfaceId === undefined ? undefined : c.str(`${path}.surfaceId`, v.surfaceId, 16);
   const variantId =
     v.variantId === undefined ? undefined : c.str(`${path}.variantId`, v.variantId, 64);
+  // autoCutout 缺失 = 旧工程：显式置 false，老方案展开图不突然多孔，
+  // 用户在属性里手动开启后字段落盘，后续导入保持开启。
+  const autoCutout =
+    v.autoCutout === undefined ? false : c.bool(`${path}.autoCutout`, v.autoCutout);
   if (id === undefined || type === undefined || face === undefined || u === undefined || vv === undefined || rotDeg === undefined) {
     return undefined;
   }
-  const comp: EnclosureComponentInstance = { id, type, face, u, v: vv, rotDeg };
+  const comp: EnclosureComponentInstance = { id, type, face, u, v: vv, rotDeg, autoCutout };
   if (surfaceId !== undefined) comp.surfaceId = surfaceId;
   if (variantId !== undefined) comp.variantId = variantId;
   return comp;
@@ -211,6 +215,10 @@ function parseCutout(c: Checker, v: unknown, i: number): EnclosureCutout | undef
   if (typeof v.surfaceId === 'string' && v.surfaceId.length <= 16) {
     cutout.surfaceId = v.surfaceId;
   }
+  if (typeof v.componentId === 'string' && v.componentId.length <= 128) {
+    cutout.componentId = v.componentId;
+  }
+  if (v.auto === true) cutout.auto = true;
   if (cornerRadiusMm !== undefined) cutout.cornerRadiusMm = cornerRadiusMm;
   if (points !== undefined) cutout.points = points;
   if (conflict !== undefined) cutout.conflict = conflict;

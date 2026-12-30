@@ -570,14 +570,14 @@ export function WorkshopDesk({
 
           <div className="studio-panel rounded-xl p-5">
             <div className="mb-3 flex items-center justify-between">
-              <span className="text-[13.5px] font-bold text-[#111827]">钣金 6 面开孔清单 ({cutouts.length})</span>
+              <span className="text-[13.5px] font-bold text-[#111827]">钣金开孔清单 ({cutouts.length} · 自动 {cutouts.filter((c) => c.auto).length} / 手动 {cutouts.filter((c) => !c.auto).length})</span>
               <span className="text-[12px] text-[#64748b] font-mono-num">
                 {Math.round(enclosure.innerW)}×{Math.round(enclosure.innerD)}×{Math.round(enclosure.innerH)} mm
               </span>
             </div>
             {cutouts.length === 0 ? (
               <p className="rounded-lg bg-[#f7f9fb] px-4 py-8 text-center text-[12.5px] text-[#64748b]">
-                当前无额外自定义开孔。可在「设计 → 属性 → 电池箱 → 6 面开孔」中添加。
+                当前无开孔。放置组件会自动生成安装孔，也可在「设计 → 属性 → 电池箱 → 箱体开孔」中手动添加。
               </p>
             ) : (
               <table className="w-full text-left text-[12.5px]">
@@ -593,15 +593,22 @@ export function WorkshopDesk({
                 <tbody className="divide-y divide-[#eef2f6]">
                   {cutouts.map((c) => (
                     <tr key={c.id}>
-                      <td className="py-2.5 font-semibold text-[#111827]">{c.label || c.id}</td>
-                      <td className="py-2.5 text-[#475569]">{c.face}</td>
+                      <td className="py-2.5 font-semibold text-[#111827]">
+                        {c.label || c.id}
+                        {c.auto && (
+                          <span className="ml-1.5 rounded bg-[#eef4ff] px-1 py-px text-[10.5px] font-medium text-[#175cd3]">
+                            自动
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 text-[#475569]">{c.surfaceId ?? c.face}</td>
                       <td className="py-2.5 text-[#475569]">{c.shape}</td>
                       <td className="py-2.5 text-right font-mono-num">
                         {Math.round(c.widthMm)}×{Math.round(c.heightMm)}
                       </td>
                       <td className="py-2.5 text-right">
                         <span className={c.conflict ? 'font-semibold text-[#dc2626]' : 'font-medium text-[#059669]'}>
-                          {c.conflict ? '干涉' : '正常'}
+                          {c.conflict ? (c.conflictReason ?? '干涉') : '正常'}
                         </span>
                       </td>
                     </tr>

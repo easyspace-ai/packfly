@@ -119,6 +119,29 @@ export interface EnclosureCutout {
   points?: Array<{ x: number; y: number }>;
   /** True when overlapping another cutout or out of face margin */
   conflict?: boolean;
+  /** 冲突原因（校验生成，UI/DFM 展示） */
+  conflictReason?: string;
+  /** 组件自动开孔的归属组件 id；手动开孔无此字段 */
+  componentId?: string;
+  /** true = 由组件派生的自动开孔（不落存储，实时派生） */
+  auto?: boolean;
+}
+
+/**
+ * 组件安装开孔规格（相对组件中心，旋转前口径）。
+ * 一个组件可生成多个孔（提手双座孔、连接器主孔+法兰孔）。
+ * 尺寸为行业通用值，待供应商校准（与变体数据同一口径）。
+ */
+export interface ComponentCutoutSpec {
+  shape: Exclude<CutoutShape, 'polygon'>;
+  widthMm: number;
+  heightMm: number;
+  /** 相对组件中心的偏移 mm（缺省 0） */
+  du?: number;
+  dv?: number;
+  cornerRadiusMm?: number;
+  /** 孔用途标注，如「安装孔」「法兰孔」 */
+  label?: string;
 }
 
 export type EnclosureComponentType =
@@ -152,6 +175,8 @@ export interface ComponentVariant {
   priceCny?: number;
   weightKg?: number;
   params?: Record<string, string | number>;
+  /** 该变体的开孔规格（覆盖类型级 cutouts）；空数组 = 无开孔 */
+  cutouts?: ComponentCutoutSpec[];
 }
 
 export interface EnclosureComponentSpec {
@@ -166,6 +191,8 @@ export interface EnclosureComponentSpec {
   description: string;
   /** 规格选型表；缺省 = 单规格 */
   variants?: ComponentVariant[];
+  /** 类型级开孔规格；变体 cutouts 优先。缺省/空 = 无开孔（如贴标） */
+  cutouts?: ComponentCutoutSpec[];
 }
 
 export interface EnclosureComponentInstance {
@@ -186,6 +213,11 @@ export interface EnclosureComponentInstance {
   v: number;
   /** Rotation around face normal in degrees (0, 90, 180, 270) */
   rotDeg: number;
+  /**
+   * 自动生成安装开孔。缺省 = 开（新放置组件）；旧工程导入时由 schema
+   * 显式置 false，避免老方案展开图突然多孔，用户可在属性里手动开启。
+   */
+  autoCutout?: boolean;
 }
 
 export interface EnclosureComponentValidation {

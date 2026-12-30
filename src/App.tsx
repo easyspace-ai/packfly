@@ -54,6 +54,7 @@ import {
 import { WorkflowStrip } from './components/WorkflowStrip';
 import { PackViewport3D } from './three/PackViewport3D';
 import { validateCutouts } from './three/extraMeshes';
+import { effectiveCutouts } from './utils/componentCutouts';
 import { adaptBlueflyToSnapshot, BlueflyDesignInput, BlueflyDesignOutput } from './adapters/blueflyAdapter';
 import {
   BusbarConfig,
@@ -279,9 +280,16 @@ export default function App() {
       ),
     [snapshot.components, snapshot.enclosure, snapshot.outline],
   );
+  // 生效开孔 = 手动开孔 + 组件自动开孔（派生，拖动/换规格实时跟随）
   const validatedCutouts = useMemo<EnclosureCutout[]>(
-    () => validateCutouts(snapshot.cutouts ?? [], snapshot.enclosure),
-    [snapshot.cutouts, snapshot.enclosure],
+    () =>
+      validateCutouts(
+        effectiveCutouts(snapshot, components),
+        snapshot.enclosure,
+        snapshot.outline,
+        components,
+      ),
+    [snapshot, components],
   );
 
   const clearance = useMemo(
@@ -327,6 +335,7 @@ export default function App() {
         bmsSeries: snapshot.bms?.series,
         outline: snapshot.outline,
         keepOuts: snapshot.keepOuts,
+        cutouts: validatedCutouts,
       }),
     [
       snapshot.cells,
@@ -339,6 +348,7 @@ export default function App() {
       components,
       componentValidations,
       stats,
+      validatedCutouts,
     ],
   );
 
@@ -607,6 +617,7 @@ export default function App() {
         u: Math.max(surf.uMin + 40, Math.min(surf.uMax - 40, offsetU)),
         v: Math.max(surf.vMin + 30, Math.min(surf.vMax - 30, offsetV)),
         rotDeg: 0,
+        autoCutout: true,
       };
       commitSnapshot({ ...snapshot, components: [...components, newComp] });
       setSelectedComponentId(newComp.id);
@@ -1268,7 +1279,16 @@ export default function App() {
   );
 
   const handleLocateCells = useCallback(
-    (cellIds: string[] | undefined, title: string) => {
+    (cellIds: string[] | undefined, title: string, componentIds?: string[]) => {
+      if (componentIds && componentIds.length > 0) {
+        setSelectedComponentId(componentIds[0]);
+        setSelectedCellId(null);
+        setInteractionMode('component');
+        setActiveDesk('design');
+        setBomModalOpen(false);
+        showToast(`已定位「${title}」涉及的组件，可拖动调整开孔位置`);
+        return;
+      }
       if (!cellIds || cellIds.length === 0) return;
       setHighlightCellIds(cellIds);
       setSelectedCellId(cellIds[0]);

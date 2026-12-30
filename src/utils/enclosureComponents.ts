@@ -71,6 +71,7 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 18,
     defaultFace: 'front',
     description: '实时显示总压、容量与 SOC 电量格',
+    cutouts: [{ shape: 'round-rect', widthMm: 74, heightMm: 34, cornerRadiusMm: 3, label: '面板安装孔' }],
   },
   power_switch: {
     type: 'power_switch',
@@ -82,12 +83,13 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 26,
     defaultFace: 'front',
     description: '带灯环指示的电源开关，灯色/图标字选型',
+    cutouts: [{ shape: 'rect', widthMm: 28, heightMm: 20, label: '船型开关孔' }],
     variants: [
-      { id: 'lamp-green-power', label: '绿灯环 · 电源', sub: 'Ø22 金属按钮', widthMm: 36, heightMm: 36, protrusionMm: 16, internalDepthMm: 26, priceCny: 22, weightKg: 0.05, params: { lamp: '#22c55e', icon: '⏻' } },
-      { id: 'lamp-blue-start', label: '蓝灯环 · 启动', sub: 'Ø22 金属按钮', widthMm: 36, heightMm: 36, protrusionMm: 16, internalDepthMm: 26, priceCny: 22, weightKg: 0.05, params: { lamp: '#3b82f6', icon: '启' } },
-      { id: 'lamp-amber-on', label: '橙灯环 · ON', sub: 'Ø22 金属按钮', widthMm: 36, heightMm: 36, protrusionMm: 16, internalDepthMm: 26, priceCny: 22, weightKg: 0.05, params: { lamp: '#f59e0b', icon: 'ON' } },
-      { id: 'lamp-red-stop', label: '红灯环 · 停止', sub: 'Ø22 金属按钮', widthMm: 36, heightMm: 36, protrusionMm: 16, internalDepthMm: 26, priceCny: 22, weightKg: 0.05, params: { lamp: '#ef4444', icon: '停' } },
-      { id: 'rocker-red', label: '船型开关 · 红', sub: '大电流翘板', widthMm: 36, heightMm: 26, protrusionMm: 12, internalDepthMm: 26, priceCny: 18, weightKg: 0.05, params: { style: 'rocker' } },
+      { id: 'lamp-green-power', label: '绿灯环 · 电源', sub: 'Ø22 金属按钮', widthMm: 36, heightMm: 36, protrusionMm: 16, internalDepthMm: 26, priceCny: 22, weightKg: 0.05, params: { lamp: '#22c55e', icon: '⏻' }, cutouts: [{ shape: 'circle', widthMm: 22.5, heightMm: 22.5, label: 'Ø22 按钮孔' }] },
+      { id: 'lamp-blue-start', label: '蓝灯环 · 启动', sub: 'Ø22 金属按钮', widthMm: 36, heightMm: 36, protrusionMm: 16, internalDepthMm: 26, priceCny: 22, weightKg: 0.05, params: { lamp: '#3b82f6', icon: '启' }, cutouts: [{ shape: 'circle', widthMm: 22.5, heightMm: 22.5, label: 'Ø22 按钮孔' }] },
+      { id: 'lamp-amber-on', label: '橙灯环 · ON', sub: 'Ø22 金属按钮', widthMm: 36, heightMm: 36, protrusionMm: 16, internalDepthMm: 26, priceCny: 22, weightKg: 0.05, params: { lamp: '#f59e0b', icon: 'ON' }, cutouts: [{ shape: 'circle', widthMm: 22.5, heightMm: 22.5, label: 'Ø22 按钮孔' }] },
+      { id: 'lamp-red-stop', label: '红灯环 · 停止', sub: 'Ø22 金属按钮', widthMm: 36, heightMm: 36, protrusionMm: 16, internalDepthMm: 26, priceCny: 22, weightKg: 0.05, params: { lamp: '#ef4444', icon: '停' }, cutouts: [{ shape: 'circle', widthMm: 22.5, heightMm: 22.5, label: 'Ø22 按钮孔' }] },
+      { id: 'rocker-red', label: '船型开关 · 红', sub: '大电流翘板', widthMm: 36, heightMm: 26, protrusionMm: 12, internalDepthMm: 26, priceCny: 18, weightKg: 0.05, params: { style: 'rocker' }, cutouts: [{ shape: 'rect', widthMm: 28, heightMm: 20, label: '船型开关孔' }] },
     ],
   },
   estop_switch: {
@@ -100,6 +102,7 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 28,
     defaultFace: 'top',
     description: '工业安全急停开关，旋转复位',
+    cutouts: [{ shape: 'circle', widthMm: 22.5, heightMm: 22.5, label: 'Ø22 急停孔' }],
   },
   anderson: {
     type: 'anderson',
@@ -111,6 +114,11 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 24,
     defaultFace: 'front',
     description: '大电流快插放电接口，带法兰安装孔',
+    cutouts: [
+      { shape: 'round-rect', widthMm: 44, heightMm: 30, cornerRadiusMm: 4, label: '插座主孔' },
+      { shape: 'circle', widthMm: 4.5, heightMm: 4.5, du: -24, label: '法兰孔' },
+      { shape: 'circle', widthMm: 4.5, heightMm: 4.5, du: 24, label: '法兰孔' },
+    ],
   },
   charge_port: {
     type: 'charge_port',
@@ -122,6 +130,7 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 22,
     defaultFace: 'front',
     description: 'M23 螺纹密封充电口，带防尘胶盖',
+    cutouts: [{ shape: 'circle', widthMm: 23.5, heightMm: 23.5, label: 'M23 航空口孔' }],
   },
   handle: {
     type: 'handle',
@@ -133,17 +142,22 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 6,
     defaultFace: 'top',
     description: '3505/3507 系列折叠提手，长度/座色/材质选型',
+    // 双座安装槽孔，孔距随变体长度（见各变体 cutouts）；此处为 160 档默认。
+    cutouts: [
+      { shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: -60, label: '提手座孔' },
+      { shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: 60, label: '提手座孔' },
+    ],
     // 变体数据口径：参考视频组件库截图可见系列（3505/3507、长度档、银座/黑座/
     // 镀铬/加厚/304）+ 行业通用尺寸录入，价格为估算，待供应商校准。
     variants: [
-      { id: '3505-145-silver', label: '3505 · 145mm · 银座', sub: '锌合金座 · 标准', widthMm: 145, heightMm: 32, protrusionMm: 38, internalDepthMm: 6, priceCny: 18, weightKg: 0.16, params: { seat: 'silver', grip: 'steel' } },
-      { id: '3505-160-silver', label: '3505 · 160mm · 银座', sub: '锌合金座 · 标准', widthMm: 160, heightMm: 34, protrusionMm: 42, internalDepthMm: 6, priceCny: 20, weightKg: 0.18, params: { seat: 'silver', grip: 'steel' } },
-      { id: '3505-160-black', label: '3505 · 160mm · 黑座', sub: '锌合金座 · 黑色', widthMm: 160, heightMm: 34, protrusionMm: 42, internalDepthMm: 6, priceCny: 21, weightKg: 0.18, params: { seat: 'black', grip: 'steel' } },
-      { id: '3507-200-silver', label: '3507 · 200mm · 银座', sub: '加厚款', widthMm: 200, heightMm: 36, protrusionMm: 46, internalDepthMm: 6, priceCny: 28, weightKg: 0.26, params: { seat: 'silver', grip: 'steel', thick: 1 } },
-      { id: '3507-200-black', label: '3507 · 200mm · 黑座', sub: '加厚款', widthMm: 200, heightMm: 36, protrusionMm: 46, internalDepthMm: 6, priceCny: 29, weightKg: 0.26, params: { seat: 'black', grip: 'steel', thick: 1 } },
-      { id: '3507-240-chrome', label: '3507 · 240mm · 镀铬', sub: '加厚 · 镀铬亮面', widthMm: 240, heightMm: 38, protrusionMm: 50, internalDepthMm: 6, priceCny: 38, weightKg: 0.34, params: { seat: 'chrome', grip: 'chrome', thick: 1 } },
-      { id: '3507-200-304', label: '3507 · 200mm · 304', sub: '304 不锈钢 · 加厚', widthMm: 200, heightMm: 36, protrusionMm: 46, internalDepthMm: 6, priceCny: 45, weightKg: 0.28, params: { seat: 'steel304', grip: 'steel304', thick: 1 } },
-      { id: '3507-240-304', label: '3507 · 240mm · 304', sub: '304 不锈钢 · 加厚', widthMm: 240, heightMm: 38, protrusionMm: 50, internalDepthMm: 6, priceCny: 55, weightKg: 0.36, params: { seat: 'steel304', grip: 'steel304', thick: 1 } },
+      { id: '3505-145-silver', label: '3505 · 145mm · 银座', sub: '锌合金座 · 标准', widthMm: 145, heightMm: 32, protrusionMm: 38, internalDepthMm: 6, priceCny: 18, weightKg: 0.16, params: { seat: 'silver', grip: 'steel' } , cutouts: [{ shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: -52, label: '提手座孔' }, { shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: 52, label: '提手座孔' }] },
+      { id: '3505-160-silver', label: '3505 · 160mm · 银座', sub: '锌合金座 · 标准', widthMm: 160, heightMm: 34, protrusionMm: 42, internalDepthMm: 6, priceCny: 20, weightKg: 0.18, params: { seat: 'silver', grip: 'steel' } , cutouts: [{ shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: -60, label: '提手座孔' }, { shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: 60, label: '提手座孔' }] },
+      { id: '3505-160-black', label: '3505 · 160mm · 黑座', sub: '锌合金座 · 黑色', widthMm: 160, heightMm: 34, protrusionMm: 42, internalDepthMm: 6, priceCny: 21, weightKg: 0.18, params: { seat: 'black', grip: 'steel' } , cutouts: [{ shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: -60, label: '提手座孔' }, { shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: 60, label: '提手座孔' }] },
+      { id: '3507-200-silver', label: '3507 · 200mm · 银座', sub: '加厚款', widthMm: 200, heightMm: 36, protrusionMm: 46, internalDepthMm: 6, priceCny: 28, weightKg: 0.26, params: { seat: 'silver', grip: 'steel', thick: 1 } , cutouts: [{ shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: -80, label: '提手座孔' }, { shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: 80, label: '提手座孔' }] },
+      { id: '3507-200-black', label: '3507 · 200mm · 黑座', sub: '加厚款', widthMm: 200, heightMm: 36, protrusionMm: 46, internalDepthMm: 6, priceCny: 29, weightKg: 0.26, params: { seat: 'black', grip: 'steel', thick: 1 } , cutouts: [{ shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: -80, label: '提手座孔' }, { shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: 80, label: '提手座孔' }] },
+      { id: '3507-240-chrome', label: '3507 · 240mm · 镀铬', sub: '加厚 · 镀铬亮面', widthMm: 240, heightMm: 38, protrusionMm: 50, internalDepthMm: 6, priceCny: 38, weightKg: 0.34, params: { seat: 'chrome', grip: 'chrome', thick: 1 } , cutouts: [{ shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: -100, label: '提手座孔' }, { shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: 100, label: '提手座孔' }] },
+      { id: '3507-200-304', label: '3507 · 200mm · 304', sub: '304 不锈钢 · 加厚', widthMm: 200, heightMm: 36, protrusionMm: 46, internalDepthMm: 6, priceCny: 45, weightKg: 0.28, params: { seat: 'steel304', grip: 'steel304', thick: 1 } , cutouts: [{ shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: -80, label: '提手座孔' }, { shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: 80, label: '提手座孔' }] },
+      { id: '3507-240-304', label: '3507 · 240mm · 304', sub: '304 不锈钢 · 加厚', widthMm: 240, heightMm: 38, protrusionMm: 50, internalDepthMm: 6, priceCny: 55, weightKg: 0.36, params: { seat: 'steel304', grip: 'steel304', thick: 1 } , cutouts: [{ shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: -100, label: '提手座孔' }, { shape: 'round-rect', widthMm: 26, heightMm: 14, cornerRadiusMm: 6, du: 100, label: '提手座孔' }] },
     ],
   },
   breather: {
@@ -156,6 +170,7 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 10,
     defaultFace: 'right',
     description: 'ePTFE 平衡内外压差，防潮防尘',
+    cutouts: [{ shape: 'circle', widthMm: 12.5, heightMm: 12.5, label: 'M12 透气阀孔' }],
   },
   voltmeter: {
     type: 'voltmeter',
@@ -167,6 +182,7 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 30,
     defaultFace: 'front',
     description: 'Ø72 表盘直读总压，金属表圈 + 玻璃面',
+    cutouts: [{ shape: 'circle', widthMm: 67, heightMm: 67, label: '表体安装孔' }],
   },
   waterproof_gland: {
     type: 'waterproof_gland',
@@ -178,14 +194,15 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 12,
     defaultFace: 'front',
     description: '电缆格兰头，规格随线径选型，编织线出线密封',
+    cutouts: [{ shape: 'circle', widthMm: 25.5, heightMm: 25.5, label: 'M25 格兰孔' }],
     // M 规格为行业通用格兰头尺寸（开孔/夹线范围），价格估算待校准。
     variants: [
-      { id: 'm12', label: 'M12×1.5', sub: '夹线 Ø3–6.5 · 开孔 Ø12', widthMm: 22, heightMm: 22, protrusionMm: 26, internalDepthMm: 10, priceCny: 4, weightKg: 0.02, params: { thread: 'M12' } },
-      { id: 'm16', label: 'M16×1.5', sub: '夹线 Ø4–8 · 开孔 Ø16', widthMm: 26, heightMm: 26, protrusionMm: 30, internalDepthMm: 10, priceCny: 5, weightKg: 0.03, params: { thread: 'M16' } },
-      { id: 'm20', label: 'M20×1.5', sub: '夹线 Ø6–12 · 开孔 Ø20', widthMm: 30, heightMm: 30, protrusionMm: 34, internalDepthMm: 12, priceCny: 6, weightKg: 0.04, params: { thread: 'M20' } },
-      { id: 'm25', label: 'M25×1.5', sub: '夹线 Ø9–17 · 开孔 Ø25', widthMm: 34, heightMm: 34, protrusionMm: 38, internalDepthMm: 12, priceCny: 8, weightKg: 0.05, params: { thread: 'M25' } },
-      { id: 'm32', label: 'M32×1.5', sub: '夹线 Ø13–21 · 开孔 Ø32', widthMm: 42, heightMm: 42, protrusionMm: 44, internalDepthMm: 14, priceCny: 11, weightKg: 0.07, params: { thread: 'M32' } },
-      { id: 'm40', label: 'M40×1.5', sub: '夹线 Ø16–28 · 开孔 Ø40', widthMm: 52, heightMm: 52, protrusionMm: 50, internalDepthMm: 16, priceCny: 15, weightKg: 0.1, params: { thread: 'M40' } },
+      { id: 'm12', label: 'M12×1.5', sub: '夹线 Ø3–6.5 · 开孔 Ø12', widthMm: 22, heightMm: 22, protrusionMm: 26, internalDepthMm: 10, priceCny: 4, weightKg: 0.02, params: { thread: 'M12' }, cutouts: [{ shape: 'circle', widthMm: 12.5, heightMm: 12.5, label: 'M12 格兰孔' }] },
+      { id: 'm16', label: 'M16×1.5', sub: '夹线 Ø4–8 · 开孔 Ø16', widthMm: 26, heightMm: 26, protrusionMm: 30, internalDepthMm: 10, priceCny: 5, weightKg: 0.03, params: { thread: 'M16' }, cutouts: [{ shape: 'circle', widthMm: 16.5, heightMm: 16.5, label: 'M16 格兰孔' }] },
+      { id: 'm20', label: 'M20×1.5', sub: '夹线 Ø6–12 · 开孔 Ø20', widthMm: 30, heightMm: 30, protrusionMm: 34, internalDepthMm: 12, priceCny: 6, weightKg: 0.04, params: { thread: 'M20' }, cutouts: [{ shape: 'circle', widthMm: 20.5, heightMm: 20.5, label: 'M20 格兰孔' }] },
+      { id: 'm25', label: 'M25×1.5', sub: '夹线 Ø9–17 · 开孔 Ø25', widthMm: 34, heightMm: 34, protrusionMm: 38, internalDepthMm: 12, priceCny: 8, weightKg: 0.05, params: { thread: 'M25' }, cutouts: [{ shape: 'circle', widthMm: 25.5, heightMm: 25.5, label: 'M25 格兰孔' }] },
+      { id: 'm32', label: 'M32×1.5', sub: '夹线 Ø13–21 · 开孔 Ø32', widthMm: 42, heightMm: 42, protrusionMm: 44, internalDepthMm: 14, priceCny: 11, weightKg: 0.07, params: { thread: 'M32' }, cutouts: [{ shape: 'circle', widthMm: 32.5, heightMm: 32.5, label: 'M32 格兰孔' }] },
+      { id: 'm40', label: 'M40×1.5', sub: '夹线 Ø16–28 · 开孔 Ø40', widthMm: 52, heightMm: 52, protrusionMm: 50, internalDepthMm: 16, priceCny: 15, weightKg: 0.1, params: { thread: 'M40' }, cutouts: [{ shape: 'circle', widthMm: 40.5, heightMm: 40.5, label: 'M40 格兰孔' }] },
     ],
   },
   hv_connector: {
@@ -198,6 +215,13 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 26,
     defaultFace: 'front',
     description: '橙色高压直插座，正负极铜柱',
+    cutouts: [
+      { shape: 'round-rect', widthMm: 54, heightMm: 54, cornerRadiusMm: 6, label: '连接器主孔' },
+      { shape: 'circle', widthMm: 4.5, heightMm: 4.5, du: -26, dv: -26, label: '法兰孔' },
+      { shape: 'circle', widthMm: 4.5, heightMm: 4.5, du: 26, dv: -26, label: '法兰孔' },
+      { shape: 'circle', widthMm: 4.5, heightMm: 4.5, du: -26, dv: 26, label: '法兰孔' },
+      { shape: 'circle', widthMm: 4.5, heightMm: 4.5, du: 26, dv: 26, label: '法兰孔' },
+    ],
   },
   label: {
     type: 'label',
@@ -209,6 +233,7 @@ export const COMPONENT_SPECS: Record<EnclosureComponentType, EnclosureComponentS
     internalDepthMm: 0,
     defaultFace: 'top',
     description: '型号/规格/电量自动填充的成品铭牌贴',
+    cutouts: [], // 贴标无开孔
   },
 };
 
@@ -221,6 +246,7 @@ export function createDefaultComponents(): EnclosureComponentInstance[] {
       u: -96,
       v: 12,
       rotDeg: 0,
+      autoCutout: true,
     },
     {
       id: 'comp_sw_1',
@@ -229,6 +255,7 @@ export function createDefaultComponents(): EnclosureComponentInstance[] {
       u: 28,
       v: 12,
       rotDeg: 0,
+      autoCutout: true,
     },
     {
       id: 'comp_and_1',
@@ -237,6 +264,7 @@ export function createDefaultComponents(): EnclosureComponentInstance[] {
       u: 106,
       v: 12,
       rotDeg: 0,
+      autoCutout: true,
     },
     {
       id: 'comp_chg_1',
@@ -245,6 +273,7 @@ export function createDefaultComponents(): EnclosureComponentInstance[] {
       u: 168,
       v: 12,
       rotDeg: 0,
+      autoCutout: true,
     },
     {
       id: 'comp_handle_l',
@@ -271,6 +300,7 @@ export function createDefaultComponents(): EnclosureComponentInstance[] {
       u: 150,
       v: -48,
       rotDeg: 0,
+      autoCutout: true,
     },
   ];
 }

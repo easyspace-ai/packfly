@@ -9,6 +9,8 @@ import { buildStepFaceted } from './stepFaceted';
 import { boxStl, cylinderStl } from './stl';
 import { buildUnfoldDxf, unfoldMode } from './unfoldDxf';
 import { makeZip } from './zipStore';
+import { cutoutListText, effectiveCutouts, validateCutoutsSurface } from '../utils/componentCutouts';
+import { normalizeComponents } from '../utils/surfaces';
 
 const MATERIAL_LABEL: Record<BusbarConfig['material'], string> = {
   copper: '紫铜排',
@@ -43,6 +45,13 @@ export function exportDeliveryPack(params: {
   label: string;
 }): void {
   const { snapshot: snap, spec, stats, bom, busbar, label } = params;
+  const comps = normalizeComponents(snap.components ?? [], snap.enclosure, snap.outline);
+  const cutouts = validateCutoutsSurface(
+    effectiveCutouts(snap, comps),
+    snap.enclosure,
+    snap.outline,
+    comps,
+  );
   const enc = enclosureBoxes(snap);
   const cellStl = snap.cells
     .map((c) => {
@@ -58,11 +67,12 @@ export function exportDeliveryPack(params: {
       .map((i) => [i.category, i.name, `"${i.spec}"`, i.qty, i.unit, i.unitPriceCny, i.subtotalCny, i.weightKg].join(','))
       .join('\n');
   const files = [
-    { name: '01_钣金展开.dxf', data: buildUnfoldDxf(snap.enclosure, snap.cutouts ?? [], { bendRadiusMm: Math.max(1, snap.enclosure.wallT), kFactor: 0.44, outline: snap.outline }) },
+    { name: '01_钣金展开.dxf', data: buildUnfoldDxf(snap.enclosure, cutouts, { bendRadiusMm: Math.max(1, snap.enclosure.wallT), kFactor: 0.44, outline: snap.outline }) },
     { name: '02_汇流片展开.dxf', data: busbarFlatDxf(snap, spec, busbar) },
     { name: '03_支架孔位.dxf', data: holderDxf(snap, spec) },
     { name: '04_采样落点图.svg', data: samplingSvg(snap, spec) },
     { name: '05_BOM.csv', data: bomCsv },
+    { name: '05b_开孔清单.txt', data: cutoutListText(cutouts, snap.enclosure, snap.outline) },
     { name: '06_箱体.stl', data: enc.map((b, i) => boxStl(`enclosure_${i}`, b.cx, b.cy, b.cz, b.w, b.h, b.d)).join('\n') },
     { name: '07_支架.stl', data: holderBoxes(snap, spec).map((b, i) => boxStl(`holder_${i}`, b.cx, b.cy, b.cz, b.w, b.h, b.d)).join('\n') },
     { name: '08_电芯阵列.stl', data: cellStl },
@@ -85,6 +95,7 @@ export function exportDeliveryPack(params: {
         `02 汇流片展开 DXF：条长=折线长+端部余量，焊点在 WELD 层，折弯件需加折弯余量。\n` +
         `03 支架孔位 DXF：孔径=电芯尺寸+0.5mm 间隙。\n` +
         `04 采样落点图：B0-Bn 期望电压为标称口径，插 BMS 前逐 pin 万用表复测。\n` +
+        `05b 开孔清单：组件自动孔 ${cutouts.filter((c) => c.auto).length} 个 + 手动孔 ${cutouts.filter((c) => !c.auto).length} 个，已随 01 展开 DXF 的 CUT 图层落孔；开孔尺寸为行业通用值，待供应商校准。\n` +
         `STL/STEP 为包络几何，开孔未布尔切除，加工以 DXF 为准。STEP 为 faceted 壳，非 B-rep。\n`,
     },
   ];

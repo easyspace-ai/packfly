@@ -2,10 +2,15 @@ import * as THREE from 'three';
 import {
   CellInstance,
   CellSpec,
+  EnclosureComponentInstance,
   EnclosureCutout,
   EnclosureDims,
+  OutlinePoint,
 } from '../types/pack';
+import { validateCutoutsSurface } from '../utils/componentCutouts';
 import { getCellFootprintMm } from '../utils/packMath';
+import { deriveSurfaces, pointOnSurface } from '../utils/surfaces';
+import { resolveCutoutSurface } from '../utils/componentCutouts';
 import { MM } from './geometry';
 
 /**
@@ -200,32 +205,16 @@ export function createEnclosureLogoTexture(text: string): THREE.CanvasTexture {
 }
 
 /**
- * Evaluates simple 2D cutout overlap & face-margin checks across all 6 faces.
+ * 开孔校验（面片口径，见 utils/componentCutouts）：越界/距边、孔-孔与
+ * 孔-组件重叠。保留此入口兼容旧调用，outline/components 可选。
  */
 export function validateCutouts(
   cutouts: EnclosureCutout[],
   enclosure: EnclosureDims,
+  outline?: OutlinePoint[],
+  components: EnclosureComponentInstance[] = [],
 ): EnclosureCutout[] {
-  const faceSize = (f: EnclosureCutout['face']): [number, number] => {
-    if (f === 'front' || f === 'back') return [enclosure.innerW, enclosure.innerH];
-    if (f === 'left' || f === 'right') return [enclosure.innerD, enclosure.innerH];
-    return [enclosure.innerW, enclosure.innerD];
-  };
-
-  return cutouts.map((c) => {
-    const [fw, fh] = faceSize(c.face);
-    const outOfMargin =
-      Math.abs(c.u) + c.widthMm / 2 > fw / 2 - 4 ||
-      Math.abs(c.v) + c.heightMm / 2 > fh / 2 - 4;
-    const overlaps = cutouts.some((o) => {
-      if (o.id === c.id || o.face !== c.face) return false;
-      return (
-        Math.abs(o.u - c.u) < (o.widthMm + c.widthMm) / 2 &&
-        Math.abs(o.v - c.v) < (o.heightMm + c.heightMm) / 2
-      );
-    });
-    return { ...c, conflict: outOfMargin || overlaps };
-  });
+  return validateCutoutsSurface(cutouts, enclosure, outline, components);
 }
 
 /**
@@ -235,7 +224,9 @@ export function validateCutouts(
 export function buildCutoutsGroup(
   cutouts: EnclosureCutout[],
   enclosure: EnclosureDims,
+  outline?: OutlinePoint[],
 ): THREE.Group {
+  const surfaces = deriveSurfaces(enclosure, outline);
   const group = new THREE.Group();
   const wall = Math.max(2, enclosure.wallT) * MM;
   const outW = enclosure.innerW * MM + wall * 2;
@@ -301,26 +292,39 @@ export function buildCutoutsGroup(
     const cg = new THREE.Group();
     cg.add(plate, outline);
 
-    const u = c.u * MM;
-    const v = c.v * MM;
-    const midY = wall + enclosure.innerH * MM * 0.5;
-    if (c.face === 'front') {
-      cg.position.set(u, midY + v, outD / 2 + 0.012);
-    } else if (c.face === 'back') {
-      cg.position.set(-u, midY + v, -outD / 2 - 0.012);
-      cg.rotation.y = Math.PI;
-    } else if (c.face === 'right') {
-      cg.position.set(outW / 2 + 0.012, midY + v, -u);
-      cg.rotation.y = Math.PI / 2;
-    } else if (c.face === 'left') {
-      cg.position.set(-outW / 2 - 0.012, midY + v, u);
-      cg.rotation.y = -Math.PI / 2;
-    } else if (c.face === 'top') {
-      cg.position.set(u, outH + 0.072, v);
-      cg.rotation.x = -Math.PI / 2;
+    if (c.surfaceId) {
+      // 面片口径（组件自动孔/异形段手动孔）：按面片基摆位，贴外表面外 1.2mm。
+      const surf = resolveCutoutSurface(c, surfaces);
+      const p = pointOnSurface(surf, c.u, c.v, 1.2);
+      cg.position.set(p.x * MM, p.y * MM, p.z * MM);
+      const basis = new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(surf.uAxis.x, surf.uAxis.y, surf.uAxis.z),
+        new THREE.Vector3(surf.vAxis.x, surf.vAxis.y, surf.vAxis.z),
+        new THREE.Vector3(surf.normal.x, surf.normal.y, surf.normal.z),
+      );
+      cg.quaternion.setFromRotationMatrix(basis);
     } else {
-      cg.position.set(u, -0.01, v);
-      cg.rotation.x = Math.PI / 2;
+      const u = c.u * MM;
+      const v = c.v * MM;
+      const midY = wall + enclosure.innerH * MM * 0.5;
+      if (c.face === 'front') {
+        cg.position.set(u, midY + v, outD / 2 + 0.012);
+      } else if (c.face === 'back') {
+        cg.position.set(-u, midY + v, -outD / 2 - 0.012);
+        cg.rotation.y = Math.PI;
+      } else if (c.face === 'right') {
+        cg.position.set(outW / 2 + 0.012, midY + v, -u);
+        cg.rotation.y = Math.PI / 2;
+      } else if (c.face === 'left') {
+        cg.position.set(-outW / 2 - 0.012, midY + v, u);
+        cg.rotation.y = -Math.PI / 2;
+      } else if (c.face === 'top') {
+        cg.position.set(u, outH + 0.072, v);
+        cg.rotation.x = -Math.PI / 2;
+      } else {
+        cg.position.set(u, -0.01, v);
+        cg.rotation.x = Math.PI / 2;
+      }
     }
 
     group.add(cg);

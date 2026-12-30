@@ -95,7 +95,15 @@ function text(layer: string, x: number, y: number, height: number, value: string
 }
 
 function cutoutEntities(cut: EnclosureCutout, panel: Panel): string {
-  return cutoutAt(cut, panel.x + panel.w / 2 + cut.u, panel.y + panel.h / 2 + cut.v, false);
+  return cutoutAt(cut, panel.x + panel.w / 2 + cut.u, panel.y + panel.h / 2 + (panel.face === 'top' ? plateV(cut) : cut.v), false);
+}
+
+/**
+ * 顶/底板落孔的 v 换算：手动孔旧口径 v=z；组件自动孔（surfaceId=TOP）
+ * 为面片口径 v=-z，落板时取反。底面两种口径同为 v=z，不换算。
+ */
+function plateV(cut: EnclosureCutout): number {
+  return cut.surfaceId === 'TOP' ? -cut.v : cut.v;
 }
 
 function cutoutAt(cut: EnclosureCutout, cx: number, cy: number, mirrorX: boolean): string {
@@ -374,7 +382,7 @@ function buildIrregularUnfoldDxf(
     );
     out += text('TEXT', centroid.x + ox, centroid.z + oy, labelH, plate.label);
     for (const cut of cutouts.filter((c) => c.face === plate.face)) {
-      out += cutoutAt(cut, cut.u + ox, cut.v + oy, false);
+      out += cutoutAt(cut, cut.u + ox, plateV(cut) + oy, false);
     }
     if (plate.face === 'bottom') {
       // Match-up labels: vertices V<i> and segment midpoints S<i>, nudged inward.
@@ -579,11 +587,11 @@ function buildOnePieceUnfoldDxf(
   let unmapped = 0;
   for (const cut of cutouts) {
     if (cut.face === 'bottom') {
-      out += cutoutAt(cut, cut.u + ox, cut.v + oy, false);
+      out += cutoutAt(cut, cut.u + ox, plateV(cut) + oy, false);
       continue;
     }
     if (cut.face === 'top') {
-      out += cutoutAt(cut, cut.u - bbox.minX + flap, cut.v - bbox.minZ + lidYBase, false);
+      out += cutoutAt(cut, cut.u - bbox.minX + flap, plateV(cut) - bbox.minZ + lidYBase, false);
       continue;
     }
     if (cut.surfaceId && /^S\d+$/.test(cut.surfaceId)) {

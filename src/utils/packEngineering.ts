@@ -6,6 +6,7 @@ import {
   ClearanceReport,
   EnclosureComponentInstance,
   EnclosureComponentValidation,
+  EnclosureCutout,
   EnclosureDims,
   KeepOutZone,
   OutlinePoint,
@@ -25,6 +26,8 @@ export interface DfmCheckItem {
   status: 'pass' | 'warn' | 'fail';
   /** 问题电芯 id（3D 定位高亮用）；无具体电芯时省略 */
   cellIds?: string[];
+  /** 问题组件 id（点击定位选中组件用）；无具体组件时省略 */
+  componentIds?: string[];
 }
 
 export interface ThermalBusbarEstimate {
@@ -138,6 +141,8 @@ export function runDfmAudit(params: {
   /** 自由多边形异形仓轮廓；提供时新增轮廓/禁布区检查 */
   outline?: OutlinePoint[];
   keepOuts?: KeepOutZone[];
+  /** 生效开孔（手动 + 组件自动孔，已校验 conflict）；提供时新增开孔检查 */
+  cutouts?: EnclosureCutout[];
 }): DfmCheckItem[] {
   const {
     cells,
@@ -269,6 +274,27 @@ export function runDfmAudit(params: {
           : `全部 ${components.length} 个面板组件开孔间距与内部接线深度校验通过。`,
     status: conflictComps.length > 0 ? 'fail' : edgeComps.length > 0 ? 'warn' : 'pass',
   });
+
+  // 6b. Enclosure cutouts (manual + component auto holes)
+  if (params.cutouts) {
+    const cuts = params.cutouts;
+    const bad = cuts.filter((c) => c.conflict);
+    const autoCount = cuts.filter((c) => c.auto).length;
+    const badCompIds = [...new Set(bad.map((c) => c.componentId).filter(Boolean))] as string[];
+    items.push({
+      id: 'enclosure_cutouts',
+      category: '箱体与开孔',
+      title: '箱体开孔校验',
+      detail:
+        bad.length > 0
+          ? `${bad.length} 个开孔冲突：${bad.slice(0, 3).map((c) => `「${c.label}」${c.conflictReason ?? '越界/重叠'}`).join('；')}${bad.length > 3 ? '…' : ''}。开孔尺寸为行业通用值，待供应商校准。`
+          : cuts.length === 0
+            ? '当前无箱体开孔（组件自动开孔未开启或无组件）。'
+            : `全部 ${cuts.length} 个开孔（组件自动孔 ${autoCount} · 手动孔 ${cuts.length - autoCount}）边界与间距校验通过，随展开 DXF 落孔。开孔尺寸为行业通用值，待供应商校准。`,
+      status: bad.length > 0 ? 'fail' : 'pass',
+      componentIds: badCompIds.length > 0 ? badCompIds : undefined,
+    });
+  }
 
   // 7. Swelling clearance (worst-case envelope growth vs inner cavity)
   const defaultSwelling: Record<CellSpec['form'], number> = {
