@@ -15,6 +15,8 @@ import {
   LayoutGrid,
   Layers,
   Maximize2,
+  Monitor,
+  Moon,
   Move,
   MousePointer2,
   Pause,
@@ -28,6 +30,7 @@ import {
   Save,
   SlidersHorizontal,
   Square,
+  Sun,
   Undo2,
   Video,
 } from 'lucide-react';
@@ -78,6 +81,14 @@ import {
 } from './components/StudioPanels';
 import { WorkflowStrip } from './components/WorkflowStrip';
 import { PackViewport3D } from './three/PackViewport3D';
+import {
+  ResolvedTheme,
+  ThemeMode,
+  applyThemeMode,
+  loadThemeMode,
+  nextThemeMode,
+  themeModeLabel,
+} from './utils/theme';
 import { validateCutouts } from './three/extraMeshes';
 import { effectiveCutouts } from './utils/componentCutouts';
 import { adaptBlueflyToSnapshot, BlueflyDesignInput, BlueflyDesignOutput } from './adapters/blueflyAdapter';
@@ -246,6 +257,18 @@ export default function App() {
   const [savedAt, setSavedAt] = useState(() => formatTimeNow());
   const [dockLayout, setDockLayout] = useState<DockLayoutV2>(() => loadDockLayout());
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() =>
+    document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+  );
+  useEffect(() => {
+    setResolvedTheme(applyThemeMode(themeMode));
+    if (themeMode !== 'system') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => setResolvedTheme(applyThemeMode('system'));
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [themeMode]);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [cellsLocked, setCellsLocked] = useState(false);
   const [readOnlyShare, setReadOnlyShare] = useState(false);
@@ -2322,10 +2345,10 @@ export default function App() {
   const renderViewportCard = () => (
     <section className="studio-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl">
       {/* Panel Header Tab */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-3.5">
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-(--divider) bg-(--header) px-3.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="text-[13px] font-semibold text-[#111827] whitespace-nowrap">3D 视口</span>
-          <span className="hidden truncate text-[12px] font-mono-num text-[#64748b] sm:inline">
+          <span className="text-[13px] font-semibold text-(--ink) whitespace-nowrap">3D 视口</span>
+          <span className="hidden truncate text-[12px] font-mono-num text-(--muted) sm:inline">
             {parallelLabel} · {stats.cellCount} 支{stats.layerCount > 1 ? ` · ${stats.layerCount}层` : ''} · {stats.nominalVoltage}V · {stats.capacityAh}Ah
           </span>
         </div>
@@ -2333,7 +2356,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => requestCamera('fit')}
-            className="rounded-md px-2 py-1 font-medium text-[#475569] transition-colors hover:bg-[#e8edf3] hover:text-[#111827] whitespace-nowrap"
+            className="rounded-md px-2 py-1 font-medium text-(--ink-2) transition-colors hover:bg-(--chip) hover:text-(--ink) whitespace-nowrap"
           >
             适配视角
           </button>
@@ -2342,10 +2365,10 @@ export default function App() {
 
       {/* Inline Compact Toolbar + 7-Step Workflow */}
       {!isDemo && (
-        <div className="flex flex-col gap-1.5 border-b border-[#e5ebf2] bg-white px-3 py-2">
+        <div className="flex flex-col gap-1.5 border-b border-(--divider) bg-(--surface) px-3 py-2">
           <div className="flex flex-wrap items-center gap-2">
             {/* Render mode segment */}
-            <div className="flex items-center rounded-lg border border-[#d8e0e8] bg-[#f1f5f9] p-0.5">
+            <div className="flex items-center rounded-lg border border-(--border) bg-(--muted-bg) p-0.5">
               {(
                 [
                   { id: 'xray', label: '透视' },
@@ -2360,8 +2383,8 @@ export default function App() {
                   onClick={() => setEnclosureMode(m.id)}
                   className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-all whitespace-nowrap ${
                     enclosureMode === m.id
-                      ? 'bg-[#1d4ed8] text-white shadow-[0_1px_2px_rgba(29,78,216,0.28)]'
-                      : 'text-[#475569] hover:text-[#111827]'
+                      ? 'bg-(--accent-bg) text-white shadow-[0_1px_2px_rgba(29,78,216,0.28)]'
+                      : 'text-(--ink-2) hover:text-(--ink)'
                   }`}
                 >
                   {m.label}
@@ -2369,7 +2392,7 @@ export default function App() {
               ))}
             </div>
 
-            <span className="h-4 w-px bg-[#e2e8f0]" aria-hidden="true" />
+            <span className="h-4 w-px bg-(--chip)" aria-hidden="true" />
 
             {/* Quick view toggles */}
             {(
@@ -2386,8 +2409,8 @@ export default function App() {
                 onClick={() => handleToggleVisibility(t.key)}
                 className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
                   visibility[t.key]
-                    ? 'border-[#bfdbfe] bg-[#eef4ff] text-[#1d4ed8]'
-                    : 'border-[#d8e0e8] bg-white text-[#475569] hover:bg-[#f4f7fb] hover:text-[#111827]'
+                    ? 'border-(--accent-border) bg-(--accent-soft) text-(--accent)'
+                    : 'border-(--border) bg-(--surface) text-(--ink-2) hover:bg-(--header) hover:text-(--ink)'
                 }`}
               >
                 {t.label}
@@ -2398,15 +2421,15 @@ export default function App() {
               type="button"
               onClick={handleAutoFitEnclosure}
               title="箱体自动贴合当前电芯"
-              className="rounded-md border border-[#d8e0e8] bg-white px-2.5 py-1 text-[12px] font-medium text-[#475569] transition-colors hover:bg-[#f4f7fb] hover:text-[#111827] whitespace-nowrap"
+              className="rounded-md border border-(--border) bg-(--surface) px-2.5 py-1 text-[12px] font-medium text-(--ink-2) transition-colors hover:bg-(--header) hover:text-(--ink) whitespace-nowrap"
             >
               自动贴合
             </button>
 
-            <span className="h-4 w-px bg-[#e2e8f0]" aria-hidden="true" />
+            <span className="h-4 w-px bg-(--chip)" aria-hidden="true" />
 
             {/* Compact Explode Slider */}
-            <label className="flex items-center gap-2 text-[12px] font-medium text-[#475569] whitespace-nowrap">
+            <label className="flex items-center gap-2 text-[12px] font-medium text-(--ink-2) whitespace-nowrap">
               <span>展开</span>
               <input
                 type="range"
@@ -2430,12 +2453,12 @@ export default function App() {
 
             {/* Continuous X/Z cutaway slider when active */}
             {enclosureMode === 'cutaway' && (
-              <div className="flex items-center gap-1.5 rounded-lg border border-[#d8e0e8] bg-[#f7f9fb] px-2.5 py-1 text-[12px]">
+              <div className="flex items-center gap-1.5 rounded-lg border border-(--border) bg-(--header) px-2.5 py-1 text-[12px]">
                 <button
                   type="button"
                   onClick={() => setSectionAxis('z')}
                   className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
-                    sectionAxis === 'z' ? 'bg-[#1d4ed8] text-white' : 'text-[#475569] hover:text-[#111827]'
+                    sectionAxis === 'z' ? 'bg-(--accent-bg) text-white' : 'text-(--ink-2) hover:text-(--ink)'
                   }`}
                 >
                   沿 Z
@@ -2444,7 +2467,7 @@ export default function App() {
                   type="button"
                   onClick={() => setSectionAxis('x')}
                   className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
-                    sectionAxis === 'x' ? 'bg-[#1d4ed8] text-white' : 'text-[#475569] hover:text-[#111827]'
+                    sectionAxis === 'x' ? 'bg-(--accent-bg) text-white' : 'text-(--ink-2) hover:text-(--ink)'
                   }`}
                 >
                   沿 X
@@ -2457,7 +2480,7 @@ export default function App() {
                   onChange={(e) => setSectionPct(Number(e.target.value))}
                   className="cad-slider w-24"
                 />
-                <span className="w-8 text-right font-mono-num font-semibold text-[#111827]">{sectionPct}%</span>
+                <span className="w-8 text-right font-mono-num font-semibold text-(--ink)">{sectionPct}%</span>
               </div>
             )}
           </div>
@@ -2466,13 +2489,13 @@ export default function App() {
 
       {/* 3D Canvas Container */}
       <div
-        className="relative min-h-0 flex-1 overflow-hidden bg-[#f4f6f9]"
+        className="relative min-h-0 flex-1 overflow-hidden bg-(--muted-bg)"
         onPointerDownCapture={() => {
           if (isDemo && demoCameraActive && !isRecording) setDemoCameraActive(false);
         }}
       >
         {interactionMode === 'wiring' && (
-          <div className="absolute left-1/2 top-3 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#111827] px-4 py-1.5 text-[12.5px] font-medium text-white shadow-lg">
+          <div className="absolute left-1/2 top-3 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-(--ink-bg) px-4 py-1.5 text-[12.5px] font-medium text-(--on-ink-bg) shadow-lg">
             {wiringSourceId
               ? '手工走线：起点已选（高亮电芯），再点终点电芯生成跨接排 · 点同一支取消'
               : '手工走线：点击第一支电芯的顶面作为起点'}
@@ -2536,36 +2559,37 @@ export default function App() {
           onInsertOutlineVertex={handleInsertOutlineVertex}
           outlineLocks={outlineLocks}
           onEnclosurePartDrag={handleEnclosurePartDrag}
+          theme={isDemo ? 'light' : resolvedTheme}
         />
 
         {/* Floating ViewCube Pad (top-right inside viewport) */}
         <div
           aria-label="视角方向预设"
-          className="absolute right-3.5 top-3.5 z-10 grid w-[96px] grid-cols-3 gap-0.5 rounded-xl border border-[#d8e0e8] bg-white p-1.5 text-[11.5px] font-medium text-[#475569] shadow-[0_2px_10px_rgba(15,23,42,0.08)]"
+          className="absolute right-3.5 top-3.5 z-10 grid w-[96px] grid-cols-3 gap-0.5 rounded-xl border border-(--border) bg-(--surface) p-1.5 text-[11.5px] font-medium text-(--ink-2) shadow-[0_2px_10px_rgba(15,23,42,0.08)]"
         >
           <span />
-          <button type="button" onClick={() => requestCamera('top')} className="rounded-md py-1 transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]">
+          <button type="button" onClick={() => requestCamera('top')} className="rounded-md py-1 transition-colors hover:bg-(--accent-soft) hover:text-(--accent)">
             顶
           </button>
           <span />
-          <button type="button" onClick={() => requestCamera('left')} className="rounded-md py-1 transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]">
+          <button type="button" onClick={() => requestCamera('left')} className="rounded-md py-1 transition-colors hover:bg-(--accent-soft) hover:text-(--accent)">
             左
           </button>
-          <button type="button" onClick={() => requestCamera('front')} className="rounded-md py-1 transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]">
+          <button type="button" onClick={() => requestCamera('front')} className="rounded-md py-1 transition-colors hover:bg-(--accent-soft) hover:text-(--accent)">
             前
           </button>
-          <button type="button" onClick={() => requestCamera('right')} className="rounded-md py-1 transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]">
+          <button type="button" onClick={() => requestCamera('right')} className="rounded-md py-1 transition-colors hover:bg-(--accent-soft) hover:text-(--accent)">
             右
           </button>
           <span />
-          <button type="button" onClick={() => requestCamera('bottom')} className="rounded-md py-1 transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]">
+          <button type="button" onClick={() => requestCamera('bottom')} className="rounded-md py-1 transition-colors hover:bg-(--accent-soft) hover:text-(--accent)">
             底
           </button>
           <span />
           <button
             type="button"
             onClick={() => requestCamera('iso')}
-            className="col-span-3 mt-1 rounded-md border-t border-[#e8edf3] pt-1 font-semibold text-[#111827] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+            className="col-span-3 mt-1 rounded-md border-t border-(--divider) pt-1 font-semibold text-(--ink) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
           >
             等轴
           </button>
@@ -2576,8 +2600,8 @@ export default function App() {
           <div
             className={`pointer-events-none absolute left-1/2 top-3.5 z-20 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3.5 py-2 text-[12.5px] font-medium shadow-[0_4px_14px_rgba(15,23,42,0.1)] whitespace-nowrap ${
               dragFeedback?.status === 'warn'
-                ? 'border-[#fecaca] bg-[#fef2f2] text-[#dc2626]'
-                : 'border-[#cbd5e1] bg-white text-[#111827]'
+                ? 'border-(--fail-border) bg-(--fail-soft) text-(--fail)'
+                : 'border-(--border-strong) bg-(--surface) text-(--ink)'
             }`}
           >
             {dragFeedback?.status === 'warn' && <AlertTriangle className="h-4 w-4 shrink-0" />}
@@ -2586,20 +2610,20 @@ export default function App() {
         )}
 
         {showRefillPrompt && !isDemo && (
-          <div className="absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-xl border border-[#fecaca] bg-[#fef2f2] px-3.5 py-2 text-[12.5px] font-medium text-[#991b1b] shadow-[0_4px_14px_rgba(15,23,42,0.1)]">
+          <div className="absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-xl border border-(--fail-border) bg-(--fail-soft) px-3.5 py-2 text-[12.5px] font-medium text-(--fail-strong) shadow-[0_4px_14px_rgba(15,23,42,0.1)]">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>轮廓已变，有电芯越界/干涉</span>
             <button
               type="button"
               onClick={handleRefillOutline}
-              className="rounded-md bg-[#1d4ed8] px-2.5 py-1 font-semibold text-white transition-colors hover:bg-[#1e40af]"
+              className="rounded-md bg-(--accent-bg) px-2.5 py-1 font-semibold text-white transition-colors hover:bg-(--accent-bg-hover)"
             >
               按轮廓重新填充
             </button>
             <button
               type="button"
               onClick={() => setShowRefillPrompt(false)}
-              className="rounded-md border border-[#fecaca] bg-white px-2.5 py-1 text-[#991b1b] transition-colors hover:bg-[#fff1f2]"
+              className="rounded-md border border-(--fail-border) bg-(--surface) px-2.5 py-1 text-(--fail-strong) transition-colors hover:bg-(--fail-soft)"
             >
               保留排布
             </button>
@@ -2608,14 +2632,14 @@ export default function App() {
 
         {/* Compact Bottom Spec HUD inside viewport (Design desk only) */}
         {!isDemo && (
-          <div className="absolute bottom-3.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-[#d8e0e8] bg-white px-3.5 py-2 text-[12px] text-[#334155] shadow-[0_2px_10px_rgba(15,23,42,0.08)] whitespace-nowrap">
-            <span className="font-mono-num font-semibold text-[#111827]">
+          <div className="absolute bottom-3.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-(--border) bg-(--surface) px-3.5 py-2 text-[12px] text-(--ink-soft) shadow-[0_2px_10px_rgba(15,23,42,0.08)] whitespace-nowrap">
+            <span className="font-mono-num font-semibold text-(--ink)">
               {Math.round(snapshot.enclosure.innerW)}×{Math.round(snapshot.enclosure.innerD)}×{Math.round(snapshot.enclosure.innerH)} mm
             </span>
-            <span className="text-[#cbd5e1]">|</span>
-            <span className="font-mono-num font-semibold text-[#1d4ed8]">{parallelLabel}</span>
-            <span className="text-[#cbd5e1]">|</span>
-            <span className="font-medium text-[#475569]">
+            <span className="text-(--faint)">|</span>
+            <span className="font-mono-num font-semibold text-(--accent)">{parallelLabel}</span>
+            <span className="text-(--faint)">|</span>
+            <span className="font-medium text-(--ink-2)">
               {cellsLocked
                 ? '电芯已锁定'
                 : interactionMode === 'copy'
@@ -2638,7 +2662,7 @@ export default function App() {
               type="button"
               onClick={() => requestCamera('fit')}
               title="适配视图 (F)"
-              className="rounded-md p-1 text-[#475569] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+              className="rounded-md p-1 text-(--ink-2) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
@@ -2650,39 +2674,39 @@ export default function App() {
           <>
             <div className="studio-panel absolute left-3.5 top-3.5 z-10 flex w-[224px] flex-col gap-2.5 rounded-xl p-4">
               <div className="flex items-center justify-between gap-2">
-                <div className="truncate text-[14px] font-bold text-[#111827]">{projectName}</div>
+                <div className="truncate text-[14px] font-bold text-(--ink)">{projectName}</div>
                 {isRecording && (
-                  <span className="flex shrink-0 items-center gap-1 rounded-md bg-[#fef2f2] px-1.5 py-0.5 text-[11px] font-semibold text-[#dc2626]">
-                    <span className="h-2 w-2 rounded-full bg-[#dc2626]" />
+                  <span className="flex shrink-0 items-center gap-1 rounded-md bg-(--fail-soft) px-1.5 py-0.5 text-[11px] font-semibold text-(--fail)">
+                    <span className="h-2 w-2 rounded-full bg-(--fail)" />
                     录制中
                   </span>
                 )}
               </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px] font-mono-num">
-                <span className="text-[#64748b]">串联组合</span>
-                <span className="text-right font-semibold text-[#111827]">{parallelLabel}</span>
-                <span className="text-[#64748b]">标称电压</span>
-                <span className="text-right font-semibold text-[#111827]">{stats.nominalVoltage} V</span>
-                <span className="text-[#64748b]">总能量</span>
-                <span className="text-right font-semibold text-[#111827]">{stats.energyKwh} kWh</span>
-                <span className="text-[#64748b]">预估重量</span>
-                <span className="text-right font-semibold text-[#111827]">{stats.totalWeightKg} kg</span>
+                <span className="text-(--muted)">串联组合</span>
+                <span className="text-right font-semibold text-(--ink)">{parallelLabel}</span>
+                <span className="text-(--muted)">标称电压</span>
+                <span className="text-right font-semibold text-(--ink)">{stats.nominalVoltage} V</span>
+                <span className="text-(--muted)">总能量</span>
+                <span className="text-right font-semibold text-(--ink)">{stats.energyKwh} kWh</span>
+                <span className="text-(--muted)">预估重量</span>
+                <span className="text-right font-semibold text-(--ink)">{stats.totalWeightKg} kg</span>
               </div>
-              <div className="mt-0.5 flex items-center gap-1 border-t border-[#e8edf3] pt-2.5">
+              <div className="mt-0.5 flex items-center gap-1 border-t border-(--divider) pt-2.5">
                 {(['xray', 'solid', 'cutaway'] as EnclosureMode[]).map((m) => (
                   <button
                     key={m}
                     type="button"
                     onClick={() => setEnclosureMode(m)}
                     className={`flex-1 rounded-md py-1.5 text-[12px] font-medium transition-colors ${
-                      enclosureMode === m ? 'bg-[#1d4ed8] text-white' : 'bg-[#f1f5f9] text-[#475569] hover:text-[#111827]'
+                      enclosureMode === m ? 'bg-(--accent-bg) text-white' : 'bg-(--muted-bg) text-(--ink-2) hover:text-(--ink)'
                     }`}
                   >
                     {m === 'xray' ? '透视' : m === 'solid' ? '实色' : '剖切'}
                   </button>
                 ))}
               </div>
-              <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-[#475569]">
+              <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
                 <span>结构展开</span>
                 <input
                   type="range"
@@ -2708,22 +2732,22 @@ export default function App() {
             {demoAspect === 'vertical' && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute left-1/2 top-1/2 z-[5] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-dashed border-[#2563eb]/50"
+                className="pointer-events-none absolute left-1/2 top-1/2 z-[5] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-dashed border-(--accent)/50"
                 style={{ height: '92%', aspectRatio: '9 / 16' }}
               />
             )}
             {/* 底部字幕条（与导出合成一致） */}
             {demoSubtitles && demoFrame && (
               <div className="pointer-events-none absolute bottom-[152px] left-1/2 z-10 w-[min(720px,calc(100%-180px))] -translate-x-1/2 rounded-xl bg-[#0f172a]/85 px-5 py-3 text-center shadow-lg">
-                <div className="text-[15px] font-bold text-[#fbbf24]">{demoFrame.title}</div>
-                <div className="mt-0.5 text-[12.5px] text-[#e2e8f0]">{demoDetail}</div>
+                <div className="text-[15px] font-bold text-(--warn)">{demoFrame.title}</div>
+                <div className="mt-0.5 text-[12.5px] text-(--ink-soft)">{demoDetail}</div>
               </div>
             )}
 
             {/* Bottom Presentation Timeline & Video Export Dock */}
             <div className="studio-panel absolute bottom-3.5 left-1/2 z-10 flex max-w-[calc(100%-170px)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl px-3.5 py-2.5 shadow-[0_6px_24px_rgba(15,23,42,0.12)]">
               {/* Script Picker */}
-              <div className="flex items-center rounded-lg border border-[#d8e0e8] bg-[#f1f5f9] p-0.5 text-[12px]">
+              <div className="flex items-center rounded-lg border border-(--border) bg-(--muted-bg) p-0.5 text-[12px]">
                 {(
                   [
                     { id: 'assembly', label: '装配叙事' },
@@ -2742,8 +2766,8 @@ export default function App() {
                     }}
                     className={`rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors ${
                       demoScript === s.id
-                        ? 'bg-white text-[#1d4ed8] shadow-xs'
-                        : 'text-[#475569] hover:text-[#111827]'
+                        ? 'bg-(--surface) text-(--accent) shadow-xs'
+                        : 'text-(--ink-2) hover:text-(--ink)'
                     }`}
                   >
                     {s.label}
@@ -2755,7 +2779,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleToggleDemoPlay}
-                className="flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#1e40af] whitespace-nowrap"
+                className="flex items-center gap-1.5 rounded-lg bg-(--accent-bg) px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover) whitespace-nowrap"
               >
                 {demoPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                 <span>{demoPlaying ? '暂停' : '播放动画'}</span>
@@ -2765,7 +2789,7 @@ export default function App() {
                 type="button"
                 onClick={handleResetDemoAnim}
                 title="重置到开头"
-                className="rounded-lg border border-[#d8e0e8] bg-white p-1.5 text-[#475569] transition-colors hover:bg-[#f4f7fb] hover:text-[#111827]"
+                className="rounded-lg border border-(--border) bg-(--surface) p-1.5 text-(--ink-2) transition-colors hover:bg-(--header) hover:text-(--ink)"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
@@ -2776,7 +2800,7 @@ export default function App() {
                     type="button"
                     onClick={() => handleDemoStep(-1)}
                     title="上一步"
-                    className="rounded-lg border border-[#d8e0e8] bg-white p-1.5 text-[#475569] transition-colors hover:bg-[#f4f7fb] hover:text-[#111827]"
+                    className="rounded-lg border border-(--border) bg-(--surface) p-1.5 text-(--ink-2) transition-colors hover:bg-(--header) hover:text-(--ink)"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                   </button>
@@ -2784,7 +2808,7 @@ export default function App() {
                     type="button"
                     onClick={() => handleDemoStep(1)}
                     title="下一步"
-                    className="rounded-lg border border-[#d8e0e8] bg-white p-1.5 text-[#475569] transition-colors hover:bg-[#f4f7fb] hover:text-[#111827]"
+                    className="rounded-lg border border-(--border) bg-(--surface) p-1.5 text-(--ink-2) transition-colors hover:bg-(--header) hover:text-(--ink)"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
                   </button>
@@ -2807,10 +2831,10 @@ export default function App() {
                   }}
                   className="cad-slider w-24 sm:w-32"
                 />
-                <span className="hidden text-[11.5px] font-medium text-[#475569] md:inline whitespace-nowrap">
+                <span className="hidden text-[11.5px] font-medium text-(--ink-2) md:inline whitespace-nowrap">
                   {demoPhaseLabel}
                 </span>
-                <span className="font-mono-num text-[11.5px] text-[#64748b] whitespace-nowrap">
+                <span className="font-mono-num text-[11.5px] text-(--muted) whitespace-nowrap">
                   {Math.round(demoProgress * demoDurationSec)}s/{demoDurationSec}s
                 </span>
               </div>
@@ -2820,7 +2844,7 @@ export default function App() {
                 type="button"
                 onClick={() => setDemoSpeed((s) => (s === 0.5 ? 1 : s === 1 ? 1.5 : s === 1.5 ? 2 : 0.5))}
                 title="切换播放倍速"
-                className="rounded-md border border-[#d8e0e8] bg-white px-2 py-1 font-mono-num text-[11.5px] font-semibold text-[#334155] hover:bg-[#f4f7fb] whitespace-nowrap"
+                className="rounded-md border border-(--border) bg-(--surface) px-2 py-1 font-mono-num text-[11.5px] font-semibold text-(--ink-soft) hover:bg-(--header) whitespace-nowrap"
               >
                 {demoSpeed}×
               </button>
@@ -2831,21 +2855,21 @@ export default function App() {
                 title={demoLoop ? '循环播放：开' : '循环播放：关'}
                 className={`rounded-md border px-2 py-1 text-[11.5px] font-semibold whitespace-nowrap ${
                   demoLoop
-                    ? 'border-[#bfdbfe] bg-[#eef4ff] text-[#1d4ed8]'
-                    : 'border-[#d8e0e8] bg-white text-[#64748b]'
+                    ? 'border-(--accent-border) bg-(--accent-soft) text-(--accent)'
+                    : 'border-(--border) bg-(--surface) text-(--muted)'
                 }`}
               >
                 <Repeat className="mr-0.5 inline h-3 w-3" />
                 循环
               </button>
-              <div className="flex items-center rounded-lg border border-[#d8e0e8] bg-[#f1f5f9] p-0.5 text-[12px]">
+              <div className="flex items-center rounded-lg border border-(--border) bg-(--muted-bg) p-0.5 text-[12px]">
                 {(Object.values(EXPORT_ASPECTS)).map((a) => (
                   <button
                     key={a.id}
                     type="button"
                     onClick={() => setDemoAspect(a.id)}
                     className={`rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors ${
-                      demoAspect === a.id ? 'bg-white text-[#1d4ed8] shadow-xs' : 'text-[#475569] hover:text-[#111827]'
+                      demoAspect === a.id ? 'bg-(--surface) text-(--accent) shadow-xs' : 'text-(--ink-2) hover:text-(--ink)'
                     }`}
                   >
                     {a.label}
@@ -2858,22 +2882,22 @@ export default function App() {
                 title="字幕条开关（导出同步）"
                 className={`rounded-md border px-2 py-1 text-[11.5px] font-semibold whitespace-nowrap ${
                   demoSubtitles
-                    ? 'border-[#bfdbfe] bg-[#eef4ff] text-[#1d4ed8]'
-                    : 'border-[#d8e0e8] bg-white text-[#64748b]'
+                    ? 'border-(--accent-border) bg-(--accent-soft) text-(--accent)'
+                    : 'border-(--border) bg-(--surface) text-(--muted)'
                 }`}
               >
                 字幕
               </button>
 
-              <span className="h-5 w-px bg-[#e2e8f0]" aria-hidden="true" />
+              <span className="h-5 w-px bg-(--chip)" aria-hidden="true" />
 
               {/* Export PNG snapshot */}
               <button
                 type="button"
                 onClick={handleExportSnapshotPng}
-                className="flex items-center gap-1 rounded-lg border border-[#d8e0e8] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#111827] transition-colors hover:bg-[#f4f7fb] whitespace-nowrap"
+                className="flex items-center gap-1 rounded-lg border border-(--border) bg-(--surface) px-2.5 py-1.5 text-[12px] font-medium text-(--ink) transition-colors hover:bg-(--header) whitespace-nowrap"
               >
-                <Camera className="h-3.5 w-3.5 text-[#475569]" />
+                <Camera className="h-3.5 w-3.5 text-(--ink-2)" />
                 <span>截图</span>
               </button>
 
@@ -2883,8 +2907,8 @@ export default function App() {
                 onClick={handleStartRecordVideo}
                 className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-semibold transition-colors whitespace-nowrap ${
                   isRecording
-                    ? 'border-[#fecaca] bg-[#dc2626] text-white hover:bg-[#b91c1c]'
-                    : 'border-[#bfdbfe] bg-[#eef4ff] text-[#1d4ed8] hover:bg-[#1d4ed8] hover:text-white'
+                    ? 'border-(--fail-border) bg-(--fail) text-white hover:bg-(--fail)'
+                    : 'border-(--accent-border) bg-(--accent-soft) text-(--accent) hover:bg-(--accent-bg) hover:text-white'
                 }`}
               >
                 {isRecording ? (
@@ -2902,7 +2926,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleExportGif}
-                className="flex items-center gap-1 rounded-lg border border-[#d8e0e8] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#111827] transition-colors hover:bg-[#f4f7fb] whitespace-nowrap"
+                className="flex items-center gap-1 rounded-lg border border-(--border) bg-(--surface) px-2.5 py-1.5 text-[12px] font-medium text-(--ink) transition-colors hover:bg-(--header) whitespace-nowrap"
               >
                 <span>导出 GIF</span>
               </button>
@@ -2914,14 +2938,14 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#eaeef3] text-[#111827]">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-(--bg) text-(--ink)">
       {/* Top Studio Header Bar */}
-      <header className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#d8e0e8] bg-white px-4">
+      <header className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-(--border) bg-(--surface) px-4">
         {/* Left: Brand + Project pill + New button + 5 Desk tabs */}
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex items-center gap-2 shrink-0">
-            <span className="h-2.5 w-2.5 rounded-xs bg-[#1d4ed8]" aria-hidden="true" />
-            <span className="text-[15px] font-bold tracking-tight text-[#111827] whitespace-nowrap">
+            <span className="h-2.5 w-2.5 rounded-xs bg-(--accent-bg)" aria-hidden="true" />
+            <span className="text-[15px] font-bold tracking-tight text-(--ink) whitespace-nowrap">
               OpenPack Studio
             </span>
           </div>
@@ -2944,12 +2968,12 @@ export default function App() {
             onClick={() => setNewProjectOpen(true)}
             title="新建方案"
             aria-label="新建方案"
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-[#475569] transition-colors hover:border-[#bfdbfe] hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-(--ink-2) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft) hover:text-(--accent)"
           >
             <Plus className="h-4 w-4" />
           </button>
 
-          <span className="hidden h-5 w-px bg-[#e2e8f0] sm:block" aria-hidden="true" />
+          <span className="hidden h-5 w-px bg-(--chip) sm:block" aria-hidden="true" />
 
           <nav aria-label="工作台切换" className="flex items-center gap-1">
             {DESK_TABS.map((desk) => (
@@ -2959,8 +2983,8 @@ export default function App() {
                 onClick={() => setActiveDesk(desk.id)}
                 className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                   activeDesk === desk.id
-                    ? 'bg-[#eef4ff] font-semibold text-[#1d4ed8]'
-                    : 'text-[#475569] hover:bg-[#f4f6f9] hover:text-[#111827]'
+                    ? 'bg-(--accent-soft) font-semibold text-(--accent)'
+                    : 'text-(--ink-2) hover:bg-(--muted-bg) hover:text-(--ink)'
                 }`}
               >
                 {desk.label}
@@ -2975,17 +2999,17 @@ export default function App() {
             <button
               type="button"
               onClick={() => setViewMenuOpen((v) => !v)}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#111827] whitespace-nowrap"
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-(--ink-2) transition-colors hover:bg-(--muted-bg) hover:text-(--ink) whitespace-nowrap"
             >
               <LayoutGrid className="h-4 w-4" />
               <span className="hidden sm:inline">视图</span>
             </button>
             {viewMenuOpen && (
               <div
-                className="absolute right-0 top-10 z-40 w-56 rounded-xl border border-[#d8e0e8] bg-white p-1.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] text-[12.5px]"
+                className="absolute right-0 top-10 z-40 w-56 rounded-xl border border-(--border) bg-(--surface) p-1.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] text-[12.5px]"
                 onMouseLeave={() => setViewMenuOpen(false)}
               >
-                <div className="px-2.5 pb-1 pt-1 text-[11px] font-semibold text-[#94a3b8]">面板显隐（可拖动标题栏停靠）</div>
+                <div className="px-2.5 pb-1 pt-1 text-[11px] font-semibold text-(--faint)">面板显隐（可拖动标题栏停靠）</div>
                 {(
                   [
                     { id: 'layers', label: '层级面板' },
@@ -3010,16 +3034,16 @@ export default function App() {
                       key={item.id}
                       type="button"
                       onClick={() => togglePanelVisible(item.id)}
-                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 transition-colors hover:bg-[#f4f7fb]"
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 transition-colors hover:bg-(--header)"
                     >
-                      <span className="font-medium text-[#111827]">{item.label}</span>
-                      <span className={cfg.visible ? 'font-semibold text-[#059669]' : 'text-[#94a3b8]'}>
+                      <span className="font-medium text-(--ink)">{item.label}</span>
+                      <span className={cfg.visible ? 'font-semibold text-(--pass)' : 'text-(--faint)'}>
                         {zoneLabel}
                       </span>
                     </button>
                   );
                 })}
-                <div className="mt-1 border-t border-[#e8edf3] px-2.5 pb-1 pt-2 text-[11px] font-semibold text-[#94a3b8]">布局预设</div>
+                <div className="mt-1 border-t border-(--divider) px-2.5 pb-1 pt-2 text-[11px] font-semibold text-(--faint)">布局预设</div>
                 <button
                   type="button"
                   onClick={() => {
@@ -3027,7 +3051,7 @@ export default function App() {
                     setViewMenuOpen(false);
                     showToast('已恢复标准双栏布局');
                   }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-[#111827] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-(--ink) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
                 >
                   <span>标准双栏</span>
                 </button>
@@ -3038,7 +3062,7 @@ export default function App() {
                     setViewMenuOpen(false);
                     showToast('已切换为底部停靠布局');
                   }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-[#111827] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-(--ink) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
                 >
                   <span>底部停靠</span>
                 </button>
@@ -3049,7 +3073,7 @@ export default function App() {
                     setViewMenuOpen(false);
                     showToast('已切换为专注视口布局');
                   }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-[#111827] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-(--ink) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
                 >
                   <span>专注视口</span>
                 </button>
@@ -3059,10 +3083,29 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => {
+              const next = nextThemeMode(themeMode);
+              setThemeMode(next);
+              showToast(`主题：${themeModeLabel(next)}`);
+            }}
+            title={`主题：${themeModeLabel(themeMode)}（点击切换 浅色/深色/跟随系统）`}
+            aria-label="切换主题"
+            className="rounded-lg p-1.5 text-(--ink-2) transition-colors hover:bg-(--muted-bg) hover:text-(--ink)"
+          >
+            {themeMode === 'light' ? (
+              <Sun className="h-4 w-4" />
+            ) : themeMode === 'dark' ? (
+              <Moon className="h-4 w-4" />
+            ) : (
+              <Monitor className="h-4 w-4" />
+            )}
+          </button>
+          <button
+            type="button"
             disabled={past.length === 0}
             onClick={handleUndo}
             title="撤销 (Ctrl+Z)"
-            className="rounded-lg p-1.5 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#111827] disabled:opacity-35"
+            className="rounded-lg p-1.5 text-(--ink-2) transition-colors hover:bg-(--muted-bg) hover:text-(--ink) disabled:opacity-35"
           >
             <Undo2 className="h-4 w-4" />
           </button>
@@ -3071,12 +3114,12 @@ export default function App() {
             disabled={future.length === 0}
             onClick={handleRedo}
             title="重做 (Ctrl+Y)"
-            className="rounded-lg p-1.5 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#111827] disabled:opacity-35"
+            className="rounded-lg p-1.5 text-(--ink-2) transition-colors hover:bg-(--muted-bg) hover:text-(--ink) disabled:opacity-35"
           >
             <Redo2 className="h-4 w-4" />
           </button>
           {readOnlyShare && (
-            <span className="rounded-full bg-[#fef3c7] px-2.5 py-1 text-[11px] font-semibold text-[#92400e]">
+            <span className="rounded-full bg-(--warn-soft) px-2.5 py-1 text-[11px] font-semibold text-(--warn-strong)">
               只读分享
             </span>
           )}
@@ -3084,7 +3127,7 @@ export default function App() {
             type="button"
             onClick={handleCopyShareLink}
             title="复制只读分享链接（不含价格）"
-            className="flex items-center gap-1.5 rounded-lg border border-[#cfd8e3] bg-white px-3 py-1.5 text-[12.5px] font-semibold text-[#111827] transition-colors hover:bg-[#f1f5f9] whitespace-nowrap"
+            className="flex items-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-1.5 text-[12.5px] font-semibold text-(--ink) transition-colors hover:bg-(--muted-bg) whitespace-nowrap"
           >
             <span className="hidden sm:inline">分享</span>
           </button>
@@ -3092,7 +3135,7 @@ export default function App() {
             type="button"
             onClick={handleSaveProject}
             title="保存到本地工程库 (Ctrl+S)"
-            className="flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-3 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1e40af] whitespace-nowrap"
+            className="flex items-center gap-1.5 rounded-lg bg-(--accent-bg) px-3 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover) whitespace-nowrap"
           >
             <Save className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">保存</span>
@@ -3106,7 +3149,7 @@ export default function App() {
         {isDesign && (
           <aside
             aria-label="快捷工具栏"
-            className="flex w-[46px] shrink-0 flex-col items-center gap-1.5 border-r border-[#d8e0e8] bg-white py-2.5"
+            className="flex w-[46px] shrink-0 flex-col items-center gap-1.5 border-r border-(--border) bg-(--surface) py-2.5"
           >
             {RAIL_TOOLS.map((tool) => {
               const Icon = tool.icon;
@@ -3123,14 +3166,14 @@ export default function App() {
                   }}
                   className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
                     active
-                      ? 'bg-[#eef4ff] text-[#1d4ed8]'
-                      : 'text-[#475569] hover:bg-[#f1f5f9] hover:text-[#111827]'
+                      ? 'bg-(--accent-soft) text-(--accent)'
+                      : 'text-(--ink-2) hover:bg-(--muted-bg) hover:text-(--ink)'
                   }`}
                 >
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute -left-[7px] top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#1d4ed8]"
+                      className="absolute -left-[7px] top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-(--accent-bg)"
                     />
                   )}
                   <Icon className="h-[17px] w-[17px]" />
@@ -3138,14 +3181,14 @@ export default function App() {
               );
             })}
 
-            <span className="my-1.5 h-px w-6 bg-[#e2e8f0]" aria-hidden="true" />
+            <span className="my-1.5 h-px w-6 bg-(--chip)" aria-hidden="true" />
 
             <button
               type="button"
               title="切换层级面板"
               onClick={() => togglePanelVisible('layers')}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                dockLayout.panels.layers.visible ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+                dockLayout.panels.layers.visible ? 'bg-(--accent-soft) text-(--accent)' : 'text-(--muted) hover:bg-(--muted-bg) hover:text-(--ink)'
               }`}
             >
               <Layers className="h-[17px] w-[17px]" />
@@ -3155,7 +3198,7 @@ export default function App() {
               title="切换属性面板"
               onClick={() => togglePanelVisible('properties')}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                dockLayout.panels.properties.visible ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+                dockLayout.panels.properties.visible ? 'bg-(--accent-soft) text-(--accent)' : 'text-(--muted) hover:bg-(--muted-bg) hover:text-(--ink)'
               }`}
             >
               <SlidersHorizontal className="h-[17px] w-[17px]" />
@@ -3165,7 +3208,7 @@ export default function App() {
               title="切换体检面板"
               onClick={() => togglePanelVisible('health')}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                dockLayout.panels.health.visible ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+                dockLayout.panels.health.visible ? 'bg-(--accent-soft) text-(--accent)' : 'text-(--muted) hover:bg-(--muted-bg) hover:text-(--ink)'
               }`}
             >
               <ClipboardCheck className="h-[17px] w-[17px]" />
@@ -3175,7 +3218,7 @@ export default function App() {
               title="切换工程库面板"
               onClick={() => togglePanelVisible('projects')}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                dockLayout.panels.projects.visible ? 'bg-[#eef4ff] text-[#1d4ed8]' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#111827]'
+                dockLayout.panels.projects.visible ? 'bg-(--accent-soft) text-(--accent)' : 'text-(--muted) hover:bg-(--muted-bg) hover:text-(--ink)'
               }`}
             >
               <FolderOpen className="h-[17px] w-[17px]" />
@@ -3398,17 +3441,17 @@ export default function App() {
       </div>
 
       {/* Bottom 28px Status Bar */}
-      <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[#d8e0e8] bg-white px-4 text-[12px] text-[#475569]">
+      <footer className="flex h-7 shrink-0 items-center justify-between border-t border-(--border) bg-(--surface) px-4 text-[12px] text-(--ink-2)">
         <div className="flex items-center gap-3.5 min-w-0 truncate">
           <button
             type="button"
             onClick={() => handleOpenBomModal('dfm')}
             className={`flex items-center gap-1.5 font-semibold whitespace-nowrap ${
               dfmFailCount > 0
-                ? 'text-[#dc2626]'
+                ? 'text-(--fail)'
                 : dfmWarnCount > 0
-                  ? 'text-[#d97706]'
-                  : 'text-[#059669]'
+                  ? 'text-(--warn)'
+                  : 'text-(--pass)'
             }`}
           >
             {dfmIssueCount > 0 ? (
@@ -3425,18 +3468,18 @@ export default function App() {
             </span>
           </button>
 
-          <span className="hidden truncate font-mono-num text-[#64748b] sm:inline">
+          <span className="hidden truncate font-mono-num text-(--muted) sm:inline">
             {stats.cellCount} 支 · {Math.round(snapshot.enclosure.innerW)}×{Math.round(snapshot.enclosure.innerD)}×{Math.round(snapshot.enclosure.innerH)} mm · {stats.energyKwh} kWh
           </span>
         </div>
 
-        <div className="flex items-center gap-4 font-mono-num text-[#64748b] whitespace-nowrap shrink-0">
+        <div className="flex items-center gap-4 font-mono-num text-(--muted) whitespace-nowrap shrink-0">
           <span className="hidden items-center gap-1.5 sm:flex">
             <Eye className="h-3.5 w-3.5" />
             <span>{enclosureMode === 'xray' ? '透视' : enclosureMode === 'solid' ? '实色' : enclosureMode === 'cutaway' ? '剖切' : '无箱'}</span>
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" aria-hidden="true" />
+            <span className="h-1.5 w-1.5 rounded-full bg-(--pass)" aria-hidden="true" />
             <span>已保存 {savedAt}</span>
           </span>
         </div>

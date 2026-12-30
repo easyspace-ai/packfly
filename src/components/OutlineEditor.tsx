@@ -58,16 +58,16 @@ export function OutlineEditor({ open, enclosure, outline, keepOuts, cells, spec,
 
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/45 p-4" onClick={onClose}>
-      <div className="flex max-h-[92vh] w-[1120px] max-w-full flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-[#e2e8f0] px-5 py-3.5">
+      <div className="flex max-h-[92vh] w-[1120px] max-w-full flex-col overflow-hidden rounded-2xl bg-(--surface) shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-(--divider) px-5 py-3.5">
           <div>
-            <div className="text-[15px] font-bold text-[#111827]">异形仓轮廓编辑（俯视图）</div>
-            <div className="text-[12px] text-[#64748b]">拖顶点改形状 · 点边中点加顶点 · 双击顶点删除 · 红区为禁布区（轮拱/线束）</div>
+            <div className="text-[15px] font-bold text-(--ink)">异形仓轮廓编辑（俯视图）</div>
+            <div className="text-[12px] text-(--muted)">拖顶点改形状 · 点边中点加顶点 · 双击顶点删除 · 红区为禁布区（轮拱/线束）</div>
           </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-[#64748b] hover:bg-[#f1f5f9]"><X className="h-5 w-5" /></button>
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-(--muted) hover:bg-(--muted-bg)"><X className="h-5 w-5" /></button>
         </div>
         <div className="flex min-h-0 flex-1">
-          <div className="min-w-0 flex-1 bg-[#f8fafc] p-3">
+          <div className="min-w-0 flex-1 bg-(--surface-2) p-3">
             <svg
               ref={svgRef}
               viewBox={`0 0 ${W} ${H}`}
@@ -122,58 +122,58 @@ export function OutlineEditor({ open, enclosure, outline, keepOuts, cells, spec,
               ))}
             </svg>
           </div>
-          <div className="w-[280px] shrink-0 space-y-4 overflow-y-auto border-l border-[#e2e8f0] p-4 text-[12.5px]">
+          <div className="w-[280px] shrink-0 space-y-4 overflow-y-auto border-l border-(--divider) p-4 text-[12.5px]">
             <div>
-              <div className="mb-1.5 font-bold text-[#111827]">形状预设</div>
+              <div className="mb-1.5 font-bold text-(--ink)">形状预设</div>
               <div className="flex flex-wrap gap-1.5">
                 {([['矩形', rectOutline(enclosure)], ['L 形', presets.l], ['T 形', presets.t], ['U 形', presets.u], ['切角', presets.chamfer]] as const).map(([label, shape]) => (
-                  <button key={label} type="button" onClick={() => setPts(shape)} className="rounded-lg border border-[#d8e0e8] px-2.5 py-1.5 font-medium hover:border-[#93c5fd] hover:bg-[#eef4ff]">{label}</button>
+                  <button key={label} type="button" onClick={() => setPts(shape)} className="rounded-lg border border-(--border) px-2.5 py-1.5 font-medium hover:border-(--accent-border) hover:bg-(--accent-soft)">{label}</button>
                 ))}
               </div>
-              <label className="mt-2 flex items-center gap-1.5 text-[#475569]">
+              <label className="mt-2 flex items-center gap-1.5 text-(--ink-2)">
                 <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> 5mm 吸附
               </label>
-              <div className={`mt-2 rounded-lg px-2.5 py-2 ${simple ? 'bg-[#f0fdf4] text-[#166534]' : 'bg-[#fef2f2] text-[#b91c1c]'}`}>
+              <div className={`mt-2 rounded-lg px-2.5 py-2 ${simple ? 'bg-(--pass-soft) text-(--pass-strong)' : 'bg-(--fail-soft) text-(--fail-strong)'}`}>
                 {simple ? `轮廓合法 · 面积 ${(polygonArea(pts) / 10000).toFixed(1)} dm² · ${pts.length} 顶点` : '轮廓自交，修正后才能应用'}
               </div>
             </div>
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="font-bold text-[#111827]">禁布区 ({zones.length})</span>
+                <span className="font-bold text-(--ink)">禁布区 ({zones.length})</span>
                 <span className="flex gap-1">
-                  <button type="button" className="rounded-md border border-[#d8e0e8] px-2 py-1 hover:bg-[#f7f9fb]" onClick={() => setZones((z) => [...z, { id: `ko_${Date.now()}`, shape: 'rect', x: 0, z: 0, w: 120, d: 80, label: '禁布区' }])}><Plus className="inline h-3.5 w-3.5" /> 矩形</button>
-                  <button type="button" className="rounded-md border border-[#d8e0e8] px-2 py-1 hover:bg-[#f7f9fb]" onClick={() => setZones((z) => [...z, { id: `ko_${Date.now()}`, shape: 'circle', x: 0, z: 0, w: 100, d: 100, label: '禁布区' }])}><Plus className="inline h-3.5 w-3.5" /> 圆形</button>
+                  <button type="button" className="rounded-md border border-(--border) px-2 py-1 hover:bg-(--header)" onClick={() => setZones((z) => [...z, { id: `ko_${Date.now()}`, shape: 'rect', x: 0, z: 0, w: 120, d: 80, label: '禁布区' }])}><Plus className="inline h-3.5 w-3.5" /> 矩形</button>
+                  <button type="button" className="rounded-md border border-(--border) px-2 py-1 hover:bg-(--header)" onClick={() => setZones((z) => [...z, { id: `ko_${Date.now()}`, shape: 'circle', x: 0, z: 0, w: 100, d: 100, label: '禁布区' }])}><Plus className="inline h-3.5 w-3.5" /> 圆形</button>
                 </span>
               </div>
               {zones.map((z) => (
-                <div key={z.id} className={`mb-1.5 rounded-lg border px-2.5 py-2 ${selZone === z.id ? 'border-[#fca5a5] bg-[#fef2f2]' : 'border-[#e2e8f0]'}`}>
+                <div key={z.id} className={`mb-1.5 rounded-lg border px-2.5 py-2 ${selZone === z.id ? 'border-(--fail-border) bg-(--fail-soft)' : 'border-(--divider)'}`}>
                   <div className="flex items-center justify-between">
                     <span className="font-medium">{z.shape === 'circle' ? '圆形' : '矩形'} ({z.x},{z.z})</span>
-                    <button type="button" onClick={() => setZones((prev) => prev.filter((v) => v.id !== z.id))} className="text-[#dc2626]"><Trash2 className="h-3.5 w-3.5" /></button>
+                    <button type="button" onClick={() => setZones((prev) => prev.filter((v) => v.id !== z.id))} className="text-(--fail)"><Trash2 className="h-3.5 w-3.5" /></button>
                   </div>
                   <div className="mt-1 flex gap-2">
-                    <label className="flex items-center gap-1">宽<input type="number" value={z.w} className="w-16 rounded border border-[#d8e0e8] px-1.5 py-0.5" onChange={(e) => setZones((prev) => prev.map((v) => (v.id === z.id ? { ...v, w: Math.max(10, Number(e.target.value) || 10), d: v.shape === 'circle' ? Math.max(10, Number(e.target.value) || 10) : v.d } : v)))} /></label>
-                    {z.shape === 'rect' && <label className="flex items-center gap-1">深<input type="number" value={z.d} className="w-16 rounded border border-[#d8e0e8] px-1.5 py-0.5" onChange={(e) => setZones((prev) => prev.map((v) => (v.id === z.id ? { ...v, d: Math.max(10, Number(e.target.value) || 10) } : v)))} /></label>}
+                    <label className="flex items-center gap-1">宽<input type="number" value={z.w} className="w-16 rounded border border-(--border) px-1.5 py-0.5" onChange={(e) => setZones((prev) => prev.map((v) => (v.id === z.id ? { ...v, w: Math.max(10, Number(e.target.value) || 10), d: v.shape === 'circle' ? Math.max(10, Number(e.target.value) || 10) : v.d } : v)))} /></label>
+                    {z.shape === 'rect' && <label className="flex items-center gap-1">深<input type="number" value={z.d} className="w-16 rounded border border-(--border) px-1.5 py-0.5" onChange={(e) => setZones((prev) => prev.map((v) => (v.id === z.id ? { ...v, d: Math.max(10, Number(e.target.value) || 10) } : v)))} /></label>}
                   </div>
                 </div>
               ))}
             </div>
             {sel !== null && pts[sel] && (
               <div>
-                <div className="mb-1.5 font-bold text-[#111827]">顶点 {sel + 1} 坐标 (mm)</div>
+                <div className="mb-1.5 font-bold text-(--ink)">顶点 {sel + 1} 坐标 (mm)</div>
                 <div className="flex gap-2">
-                  <label className="flex items-center gap-1">x<input type="number" value={pts[sel].x} className="w-20 rounded border border-[#d8e0e8] px-1.5 py-1" onChange={(e) => setPts((prev) => prev.map((p, i) => (i === sel ? { ...p, x: Number(e.target.value) || 0 } : p)))} /></label>
-                  <label className="flex items-center gap-1">z<input type="number" value={pts[sel].z} className="w-20 rounded border border-[#d8e0e8] px-1.5 py-1" onChange={(e) => setPts((prev) => prev.map((p, i) => (i === sel ? { ...p, z: Number(e.target.value) || 0 } : p)))} /></label>
+                  <label className="flex items-center gap-1">x<input type="number" value={pts[sel].x} className="w-20 rounded border border-(--border) px-1.5 py-1" onChange={(e) => setPts((prev) => prev.map((p, i) => (i === sel ? { ...p, x: Number(e.target.value) || 0 } : p)))} /></label>
+                  <label className="flex items-center gap-1">z<input type="number" value={pts[sel].z} className="w-20 rounded border border-(--border) px-1.5 py-1" onChange={(e) => setPts((prev) => prev.map((p, i) => (i === sel ? { ...p, z: Number(e.target.value) || 0 } : p)))} /></label>
                 </div>
               </div>
             )}
           </div>
         </div>
-        <div className="flex items-center justify-between border-t border-[#e2e8f0] px-5 py-3">
-          <button type="button" className="text-[12.5px] font-medium text-[#64748b] hover:text-[#dc2626]" onClick={() => { onApply(undefined, []); onClose(); }}>恢复矩形仓</button>
+        <div className="flex items-center justify-between border-t border-(--divider) px-5 py-3">
+          <button type="button" className="text-[12.5px] font-medium text-(--muted) hover:text-(--fail)" onClick={() => { onApply(undefined, []); onClose(); }}>恢复矩形仓</button>
           <div className="flex gap-2">
-            <button type="button" disabled={!simple} onClick={() => { onFill(pts, zones); onClose(); }} className="rounded-lg border border-[#1d4ed8] px-4 py-2 text-[13px] font-semibold text-[#1d4ed8] disabled:opacity-40 hover:bg-[#eef4ff]">应用并自动填充排布</button>
-            <button type="button" disabled={!simple} onClick={() => { onApply(pts, zones); onClose(); }} className="rounded-lg bg-[#1d4ed8] px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40 hover:bg-[#1e40af]">应用轮廓</button>
+            <button type="button" disabled={!simple} onClick={() => { onFill(pts, zones); onClose(); }} className="rounded-lg border border-(--accent) px-4 py-2 text-[13px] font-semibold text-(--accent) disabled:opacity-40 hover:bg-(--accent-soft)">应用并自动填充排布</button>
+            <button type="button" disabled={!simple} onClick={() => { onApply(pts, zones); onClose(); }} className="rounded-lg bg-(--accent-bg) px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40 hover:bg-(--accent-bg-hover)">应用轮廓</button>
           </div>
         </div>
       </div>

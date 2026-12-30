@@ -32,7 +32,7 @@ export function WorkflowStrip({
   return (
     <nav
       aria-label="PACK 工艺流程导航"
-      className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-[#d8e0e8] bg-[#f7f9fb] p-0.5"
+      className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-(--border) bg-(--header) p-0.5"
     >
       {WORKFLOW_STEPS.map((step) => {
         const active = activeStep === step.id;
@@ -45,13 +45,13 @@ export function WorkflowStrip({
             onClick={() => onSelectStep(step.id)}
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-all whitespace-nowrap shrink-0 ${
               active
-                ? 'bg-white text-[#1d4ed8] shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-[#dbe7ff]'
-                : 'text-[#475569] hover:bg-white/70 hover:text-[#111827]'
+                ? 'bg-(--surface) text-(--accent) shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-(--accent-border)'
+                : 'text-(--ink-2) hover:bg-(--surface)/70 hover:text-(--ink)'
             }`}
           >
             <span
               className={`font-mono-num text-[11px] font-semibold ${
-                active ? 'text-[#1d4ed8]' : 'text-[#94a3b8]'
+                active ? 'text-(--accent)' : 'text-(--faint)'
               }`}
             >
               {step.id}
@@ -61,11 +61,11 @@ export function WorkflowStrip({
               issueCount > 0 ? (
                 <AlertTriangle
                   className={`h-3.5 w-3.5 shrink-0 ${
-                    hasFail ? 'text-[#dc2626]' : 'text-[#d97706]'
+                    hasFail ? 'text-(--fail)' : 'text-(--warn)'
                   }`}
                 />
               ) : (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#059669]" />
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-(--pass)" />
               )
             )}
           </button>

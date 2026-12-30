@@ -494,7 +494,7 @@ export function DockWorkspace({
         }
         className={`studio-panel flex min-h-0 flex-col overflow-hidden rounded-xl transition-opacity ${
           isFloating
-            ? 'absolute shadow-[0_14px_38px_rgba(15,23,42,0.22)] ring-1 ring-[#cbd5e1]'
+            ? 'absolute shadow-[0_14px_38px_rgba(15,23,42,0.22)] ring-1 ring-(--border-strong)'
             : isProperties
               ? 'flex-[1.55]'
               : cfg.id === 'health' && cfg.zone !== 'bottom'
@@ -510,11 +510,11 @@ export function DockWorkspace({
             else movePanelToZone(cfg.id, 'floating');
           }}
           title="拖动标题栏可停靠到左 / 右 / 底部或拖出为浮动窗口（双击切换浮动）"
-          className="flex h-9 shrink-0 cursor-grab select-none items-center justify-between gap-1 border-b border-[#e5ebf2] bg-[#f7f9fb] px-2.5 active:cursor-grabbing"
+          className="flex h-9 shrink-0 cursor-grab select-none items-center justify-between gap-1 border-b border-(--divider) bg-(--header) px-2.5 active:cursor-grabbing"
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            <GripVertical className="h-3.5 w-3.5 shrink-0 text-[#94a3b8]" />
-            <span className="truncate text-[13px] font-semibold text-[#111827]">{title}</span>
+            <GripVertical className="h-3.5 w-3.5 shrink-0 text-(--faint)" />
+            <span className="truncate text-[13px] font-semibold text-(--ink)">{title}</span>
           </div>
           <div className="flex items-center gap-0.5 shrink-0">
             {isFloating ? (
@@ -522,7 +522,7 @@ export function DockWorkspace({
                 type="button"
                 title={`停靠回${cfg.lastDockZone === 'left' ? '左侧' : cfg.lastDockZone === 'right' ? '右侧' : '底部'}`}
                 onClick={() => movePanelToZone(cfg.id, cfg.lastDockZone)}
-                className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+                className="rounded-md p-1 text-(--muted) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
               >
                 {cfg.lastDockZone === 'left' ? (
                   <PanelLeft className="h-3.5 w-3.5" />
@@ -537,7 +537,7 @@ export function DockWorkspace({
                 type="button"
                 title="浮动窗口"
                 onClick={() => movePanelToZone(cfg.id, 'floating')}
-                className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+                className="rounded-md p-1 text-(--muted) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
               >
                 <PictureInPicture2 className="h-3.5 w-3.5" />
               </button>
@@ -546,7 +546,7 @@ export function DockWorkspace({
               type="button"
               title="关闭面板"
               onClick={() => toggleClosePanel(cfg.id)}
-              className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#e5ebf2] hover:text-[#111827]"
+              className="rounded-md p-1 text-(--muted) transition-colors hover:bg-(--chip) hover:text-(--ink)"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -578,7 +578,7 @@ export function DockWorkspace({
             title="拖动调整窗口大小"
             className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize"
           >
-            <svg viewBox="0 0 12 12" className="h-full w-full text-[#94a3b8]">
+            <svg viewBox="0 0 12 12" className="h-full w-full text-(--faint)">
               <path d="M10 2L2 10M10 6L6 10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
             </svg>
           </div>
@@ -677,38 +677,38 @@ export function DockWorkspace({
           <div
             className={`absolute bottom-3 left-3 top-3 flex w-[170px] items-center justify-center rounded-xl border-2 border-dashed text-[13px] font-semibold transition-all ${
               dropZone === 'left'
-                ? 'border-[#1d4ed8] bg-[#1d4ed8]/15 text-[#1d4ed8]'
-                : 'border-[#94a3b8]/60 bg-white/40 text-[#475569]'
+                ? 'border-(--accent) bg-(--accent-bg)/15 text-(--accent)'
+                : 'border-(--border-strong)/60 bg-(--surface)/40 text-(--ink-2)'
             }`}
           >
-            <span className="rounded-lg bg-white/90 px-3 py-1.5 shadow-sm">停靠左侧</span>
+            <span className="rounded-lg bg-(--surface)/90 px-3 py-1.5 shadow-sm">停靠左侧</span>
           </div>
 
           {/* Right Drop Zone */}
           <div
             className={`absolute bottom-3 right-3 top-3 flex w-[170px] items-center justify-center rounded-xl border-2 border-dashed text-[13px] font-semibold transition-all ${
               dropZone === 'right'
-                ? 'border-[#1d4ed8] bg-[#1d4ed8]/15 text-[#1d4ed8]'
-                : 'border-[#94a3b8]/60 bg-white/40 text-[#475569]'
+                ? 'border-(--accent) bg-(--accent-bg)/15 text-(--accent)'
+                : 'border-(--border-strong)/60 bg-(--surface)/40 text-(--ink-2)'
             }`}
           >
-            <span className="rounded-lg bg-white/90 px-3 py-1.5 shadow-sm">停靠右侧</span>
+            <span className="rounded-lg bg-(--surface)/90 px-3 py-1.5 shadow-sm">停靠右侧</span>
           </div>
 
           {/* Bottom Drop Zone */}
           <div
             className={`absolute bottom-3 left-[190px] right-[190px] flex h-[110px] items-center justify-center rounded-xl border-2 border-dashed text-[13px] font-semibold transition-all ${
               dropZone === 'bottom'
-                ? 'border-[#1d4ed8] bg-[#1d4ed8]/15 text-[#1d4ed8]'
-                : 'border-[#94a3b8]/60 bg-white/40 text-[#475569]'
+                ? 'border-(--accent) bg-(--accent-bg)/15 text-(--accent)'
+                : 'border-(--border-strong)/60 bg-(--surface)/40 text-(--ink-2)'
             }`}
           >
-            <span className="rounded-lg bg-white/90 px-3 py-1.5 shadow-sm">停靠底部</span>
+            <span className="rounded-lg bg-(--surface)/90 px-3 py-1.5 shadow-sm">停靠底部</span>
           </div>
 
           {/* Floating hint badge in center */}
           {dropZone === 'floating' && (
-            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[#bfdbfe] bg-white/95 px-4 py-2 text-[13px] font-semibold text-[#1d4ed8] shadow-lg">
+            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-(--accent-border) bg-(--surface)/95 px-4 py-2 text-[13px] font-semibold text-(--accent) shadow-lg">
               松开转为自由浮动窗口
             </div>
           )}
@@ -719,7 +719,7 @@ export function DockWorkspace({
       {drag?.moved && drag.originZone !== 'floating' && (
         <div
           style={{ left: drag.curX - drag.offsetX, top: drag.curY - 16 }}
-          className="pointer-events-none fixed z-[60] flex items-center gap-1.5 rounded-lg border border-[#1d4ed8] bg-white/95 px-3 py-1.5 text-[12.5px] font-semibold text-[#1d4ed8] shadow-[0_8px_24px_rgba(29,78,216,0.22)]"
+          className="pointer-events-none fixed z-[60] flex items-center gap-1.5 rounded-lg border border-(--accent) bg-(--surface)/95 px-3 py-1.5 text-[12.5px] font-semibold text-(--accent) shadow-[0_8px_24px_rgba(29,78,216,0.22)]"
         >
           <GripVertical className="h-3.5 w-3.5" />
           <span>{PANEL_TITLES[drag.panelId]}</span>

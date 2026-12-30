@@ -165,6 +165,8 @@ export interface PackViewportProps {
   /** 直角/对称锁定（二期） */
   outlineLocks?: { rightAngle: boolean; symmetry: boolean };
   /** 禁布区/盖型拖拽：partial 覆盖 snapshot 对应字段，phase 与轮廓拖拽一致 */
+  /** 界面主题（演示/导出由 App 侧固定浅色，不跟随） */
+  theme?: 'light' | 'dark';
   onEnclosurePartDrag?: (
     partial: { keepOuts?: KeepOutZone[]; lid?: LidConfig },
     phase: 'start' | 'move' | 'commit' | 'revert',
@@ -250,6 +252,7 @@ export function PackViewport3D(props: PackViewportProps) {
   const applyCameraPresetRef = useRef<(preset: CameraViewPreset['id']) => void>(() => {});
   const updateCursorRef = useRef<() => void>(() => {});
   const requestRenderRef = useRef<() => void>(() => {});
+  const applyThemeRef = useRef<(dark: boolean) => void>(() => {});
 
   // 1. Mount Three.js scene once
   useEffect(() => {
@@ -387,6 +390,28 @@ export function PackViewport3D(props: PackViewportProps) {
     const contactMesh = new THREE.Mesh(contactGeo, contactMat);
     contactMesh.position.y = -0.012;
     scene.add(contactMesh);
+
+    // 深色工作台：背景/雾/地面/网格/光照适配，箱体质感光影更出效果；浅色保持原口径
+    const applyViewportTheme = (dark: boolean) => {
+      bgColor.set(dark ? 0x11161f : 0xeaf0f6);
+      (scene.fog as THREE.Fog).color.set(dark ? 0x11161f : 0xeaf0f6);
+      floorMat.color.set(dark ? 0x161d27 : 0xe6ecf3);
+      gridMat.color.set(dark ? 0x8fb4e8 : 0xffffff);
+      gridMat.opacity = dark ? 0.55 : 0.9;
+      contactMat.opacity = dark ? 0.72 : 0.52;
+      hemiLight.intensity = dark ? 0.55 : 1.0;
+      hemiLight.color.set(dark ? 0xdfe9f7 : 0xf6f9ff);
+      hemiLight.groundColor.set(dark ? 0x2a3442 : 0xa8b4c4);
+      keyLight.intensity = dark ? 2.15 : 1.85;
+      rimLight.intensity = dark ? 1.25 : 0.85;
+      fillLight.intensity = dark ? 0.45 : 0.7;
+      bottomFillLight.intensity = dark ? 0.35 : 0.65;
+      scene.environmentIntensity = dark ? 0.75 : 1.0;
+      renderer.toneMappingExposure = dark ? 1.12 : 1.06;
+      requestRenderRef.current();
+    };
+    applyThemeRef.current = applyViewportTheme;
+    applyViewportTheme(propsRef.current.theme === 'dark');
 
     // Cutaway clipping plane (slices front +Z wall in cutaway mode)
     const cutawayPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 100);
@@ -3595,6 +3620,10 @@ export function PackViewport3D(props: PackViewportProps) {
     };
   }, []);
 
+  useEffect(() => {
+    applyThemeRef.current(props.theme === 'dark');
+  }, [props.theme]);
+
   // Reactive targeted scene updates (never tears down WebGL context!)
   useEffect(() => {
     rebuildCellsRef.current();
@@ -3688,10 +3717,10 @@ export function PackViewport3D(props: PackViewportProps) {
 
   if (contextLost) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-[#eaf0f6] text-[#17212b]">
-        <div className="rounded-xl border border-[#cfd8e3] bg-white px-6 py-5 text-center shadow-sm">
+      <div className="flex h-full w-full items-center justify-center bg-(--muted-bg) text-(--ink)">
+        <div className="rounded-xl border border-(--border) bg-(--surface) px-6 py-5 text-center shadow-sm">
           <p className="text-sm font-semibold">3D 渲染上下文已中断</p>
-          <p className="mt-1 text-xs text-[#5d6b7c]">请刷新页面以恢复交互式电池包视图。</p>
+          <p className="mt-1 text-xs text-(--muted)">请刷新页面以恢复交互式电池包视图。</p>
         </div>
       </div>
     );
@@ -3716,11 +3745,11 @@ export function PackViewport3D(props: PackViewportProps) {
         {labels.map((lbl) => {
           if (!lbl.visible) return null;
           let cls =
-            'bg-white/92 text-[#233140] border-[#cbd5e1] shadow-xs';
+            'bg-(--surface)/92 text-(--ink-soft) border-(--border-strong) shadow-xs';
           if (lbl.tone === 'positive') {
-            cls = 'bg-[#b93832] text-white border-[#992a25] shadow-sm';
+            cls = 'bg-(--fail) text-white border-(--fail-border) shadow-sm';
           } else if (lbl.tone === 'negative') {
-            cls = 'bg-[#2a5580] text-white border-[#1f4264] shadow-sm';
+            cls = 'bg-(--accent-bg) text-white border-(--accent-border) shadow-sm';
           }
           return (
             <div

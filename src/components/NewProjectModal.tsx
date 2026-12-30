@@ -112,21 +112,21 @@ export function NewProjectModal({
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-[540px] overflow-hidden rounded-2xl border border-[#d8e0e8] bg-white shadow-[0_20px_50px_rgba(15,23,42,0.22)]"
+        className="w-full max-w-[540px] overflow-hidden rounded-2xl border border-(--border) bg-(--surface) shadow-[0_20px_50px_rgba(15,23,42,0.22)]"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#e5ebf2] bg-[#f7f9fb] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-(--divider) bg-(--header) px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#eef4ff] text-[#1d4ed8]">
+            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-(--accent-soft) text-(--accent)">
               <Plus className="h-4 w-4" />
             </span>
-            <h2 className="text-[14.5px] font-bold text-[#111827]">新建方案</h2>
+            <h2 className="text-[14.5px] font-bold text-(--ink)">新建方案</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="关闭"
-            className="rounded-lg p-1 text-[#64748b] transition-colors hover:bg-[#e5ebf2] hover:text-[#111827]"
+            className="rounded-lg p-1 text-(--muted) transition-colors hover:bg-(--chip) hover:text-(--ink)"
           >
             <X className="h-4 w-4" />
           </button>
@@ -135,24 +135,24 @@ export function NewProjectModal({
         {/* Body */}
         <div className="space-y-4 p-5 text-[12.5px]">
           <label className="block space-y-1.5">
-            <span className="font-semibold text-[#111827]">方案名称</span>
+            <span className="font-semibold text-(--ink)">方案名称</span>
             <input
               type="text"
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="例如：48V 叉车动力包 V2"
-              className="w-full rounded-lg border border-[#d1dae5] bg-[#f8fafc] px-3 py-2 text-[13px] font-medium text-[#111827] transition-colors focus:border-[#1d4ed8] focus:bg-white focus:outline-none"
+              className="w-full rounded-lg border border-(--border) bg-(--surface-2) px-3 py-2 text-[13px] font-medium text-(--ink) transition-colors focus:border-(--accent) focus:bg-(--surface) focus:outline-none"
             />
           </label>
 
           {/* Mode Tabs */}
-          <div className="flex rounded-lg border border-[#d8e0e8] bg-[#f1f5f9] p-0.5">
+          <div className="flex rounded-lg border border-(--border) bg-(--muted-bg) p-0.5">
             <button
               type="button"
               onClick={() => setMode('preset')}
               className={`flex-1 rounded-md py-1.5 text-[12.5px] font-semibold transition-all ${
-                mode === 'preset' ? 'bg-white text-[#1d4ed8] shadow-xs' : 'text-[#475569] hover:text-[#111827]'
+                mode === 'preset' ? 'bg-(--surface) text-(--accent) shadow-xs' : 'text-(--ink-2) hover:text-(--ink)'
               }`}
             >
               从标准模板新建
@@ -161,7 +161,7 @@ export function NewProjectModal({
               type="button"
               onClick={() => setMode('custom')}
               className={`flex-1 rounded-md py-1.5 text-[12.5px] font-semibold transition-all ${
-                mode === 'custom' ? 'bg-white text-[#1d4ed8] shadow-xs' : 'text-[#475569] hover:text-[#111827]'
+                mode === 'custom' ? 'bg-(--surface) text-(--accent) shadow-xs' : 'text-(--ink-2) hover:text-(--ink)'
               }`}
             >
               自定义电芯与串并
@@ -179,22 +179,22 @@ export function NewProjectModal({
                     onClick={() => handleSelectPreset(preset)}
                     className={`flex flex-col rounded-xl border p-3 text-left transition-all ${
                       active
-                        ? 'border-[#1d4ed8] bg-[#eef4ff] ring-1 ring-[#bfdbfe]'
-                        : 'border-[#e2e8f0] bg-[#f8fafc] hover:border-[#93c5fd] hover:bg-white'
+                        ? 'border-(--accent) bg-(--accent-soft) ring-1 ring-(--accent-border)'
+                        : 'border-(--divider) bg-(--surface-2) hover:border-(--accent-border) hover:bg-(--surface)'
                     }`}
                   >
-                    <span className={`text-[13px] font-semibold ${active ? 'text-[#1d4ed8]' : 'text-[#111827]'}`}>
+                    <span className={`text-[13px] font-semibold ${active ? 'text-(--accent)' : 'text-(--ink)'}`}>
                       {preset.name}
                     </span>
-                    <span className="mt-0.5 font-mono-num text-[11.5px] text-[#64748b]">{preset.spec}</span>
+                    <span className="mt-0.5 font-mono-num text-[11.5px] text-(--muted)">{preset.spec}</span>
                   </button>
                 );
               })}
             </div>
           ) : (
-            <div className="space-y-3 rounded-xl border border-[#e5ebf2] bg-[#f8fafc] p-3.5">
+            <div className="space-y-3 rounded-xl border border-(--divider) bg-(--surface-2) p-3.5">
               <div className="space-y-1.5">
-                <span className="text-[12px] font-semibold text-[#475569]">电芯规格</span>
+                <span className="text-[12px] font-semibold text-(--ink-2)">电芯规格</span>
                 <div className="grid grid-cols-3 gap-1.5">
                   {CELL_OPTIONS.map((opt) => (
                     <button
@@ -203,12 +203,12 @@ export function NewProjectModal({
                       onClick={() => setModelId(opt.id)}
                       className={`flex flex-col rounded-lg border px-2.5 py-2 text-left transition-colors ${
                         modelId === opt.id
-                          ? 'border-[#1d4ed8] bg-[#eef4ff] text-[#1d4ed8]'
-                          : 'border-[#d8e0e8] bg-white text-[#111827] hover:bg-[#f1f5f9]'
+                          ? 'border-(--accent) bg-(--accent-soft) text-(--accent)'
+                          : 'border-(--border) bg-(--surface) text-(--ink) hover:bg-(--muted-bg)'
                       }`}
                     >
                       <span className="text-[12px] font-semibold">{opt.label}</span>
-                      <span className="font-mono-num text-[10.5px] text-[#64748b]">{opt.hint}</span>
+                      <span className="font-mono-num text-[10.5px] text-(--muted)">{opt.hint}</span>
                     </button>
                   ))}
                 </div>
@@ -216,33 +216,33 @@ export function NewProjectModal({
 
               <div className="grid grid-cols-3 gap-3">
                 <label className="space-y-1">
-                  <span className="text-[12px] font-medium text-[#475569]">串联数 (S)</span>
+                  <span className="text-[12px] font-medium text-(--ink-2)">串联数 (S)</span>
                   <input
                     type="number"
                     min={1}
                     max={32}
                     value={series}
                     onChange={(e) => setSeries(Math.max(1, Math.min(32, Number(e.target.value) || 1)))}
-                    className="w-full rounded-lg border border-[#d1dae5] bg-white px-2.5 py-1.5 font-mono-num text-[13px] font-semibold text-[#111827] focus:border-[#1d4ed8] focus:outline-none"
+                    className="w-full rounded-lg border border-(--border) bg-(--surface) px-2.5 py-1.5 font-mono-num text-[13px] font-semibold text-(--ink) focus:border-(--accent) focus:outline-none"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[12px] font-medium text-[#475569]">并联数 (P)</span>
+                  <span className="text-[12px] font-medium text-(--ink-2)">并联数 (P)</span>
                   <input
                     type="number"
                     min={1}
                     max={20}
                     value={parallel}
                     onChange={(e) => setParallel(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
-                    className="w-full rounded-lg border border-[#d1dae5] bg-white px-2.5 py-1.5 font-mono-num text-[13px] font-semibold text-[#111827] focus:border-[#1d4ed8] focus:outline-none"
+                    className="w-full rounded-lg border border-(--border) bg-(--surface) px-2.5 py-1.5 font-mono-num text-[13px] font-semibold text-(--ink) focus:border-(--accent) focus:outline-none"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[12px] font-medium text-[#475569]">垂直叠层</span>
+                  <span className="text-[12px] font-medium text-(--ink-2)">垂直叠层</span>
                   <select
                     value={layers}
                     onChange={(e) => setLayers(Number(e.target.value))}
-                    className="w-full rounded-lg border border-[#d1dae5] bg-white px-2.5 py-1.5 font-mono-num text-[13px] font-semibold text-[#111827] focus:border-[#1d4ed8] focus:outline-none"
+                    className="w-full rounded-lg border border-(--border) bg-(--surface) px-2.5 py-1.5 font-mono-num text-[13px] font-semibold text-(--ink) focus:border-(--accent) focus:outline-none"
                   >
                     <option value={1}>1 层</option>
                     <option value={2}>2 层</option>
@@ -254,41 +254,41 @@ export function NewProjectModal({
           )}
 
           {/* Live Spec Preview Bar */}
-          <div className="flex items-center justify-between rounded-xl border border-[#dbe7ff] bg-[#f4f8ff] px-3.5 py-2.5 font-mono-num text-[12px]">
-            <span className="font-semibold text-[#1d4ed8]">
+          <div className="flex items-center justify-between rounded-xl border border-(--accent-border) bg-(--accent-soft) px-3.5 py-2.5 font-mono-num text-[12px]">
+            <span className="font-semibold text-(--accent)">
               {previewS}S{previewP}P{previewL > 1 ? ` · ${previewL}层` : ''}
             </span>
-            <span className="text-[#334155]">
+            <span className="text-(--ink-soft)">
               共 <strong>{totalCells}</strong> 支 · <strong>{nomV}V</strong> · <strong>{kwh} kWh</strong>
             </span>
           </div>
 
-          <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-[#475569]">
+          <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-(--ink-2)">
             <input
               type="checkbox"
               checked={saveCurrentFirst}
               onChange={(e) => setSaveCurrentFirst(e.target.checked)}
-              className="h-4 w-4 rounded border-[#cbd5e1] accent-[#1d4ed8]"
+              className="h-4 w-4 rounded border-(--border-strong) accent-(--accent)"
             />
             <span className="flex items-center gap-1">
-              <Save className="h-3.5 w-3.5 text-[#64748b]" />
+              <Save className="h-3.5 w-3.5 text-(--muted)" />
               创建前将当前「{currentProjectName}」自动存入本地工程库
             </span>
           </label>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-[#e5ebf2] bg-[#f7f9fb] px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-(--divider) bg-(--header) px-5 py-3">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-[#d8e0e8] bg-white px-4 py-1.5 text-[12.5px] font-medium text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#111827]"
+            className="rounded-lg border border-(--border) bg-(--surface) px-4 py-1.5 text-[12.5px] font-medium text-(--ink-2) transition-colors hover:bg-(--muted-bg) hover:text-(--ink)"
           >
             取消
           </button>
           <button
             type="submit"
-            className="flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-4 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1e40af]"
+            className="flex items-center gap-1.5 rounded-lg bg-(--accent-bg) px-4 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover)"
           >
             <Plus className="h-4 w-4" />
             <span>立即创建</span>

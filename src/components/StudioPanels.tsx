@@ -94,12 +94,12 @@ export function LayersDockPanel({
   ];
 
   return (
-    <div className="divide-y divide-[#f0f3f7] py-1">
+    <div className="divide-y divide-(--divider) py-1">
       {rows.map((row) => (
         <div
           key={row.id}
           onClick={() => onFocusTab(row.tab)}
-          className="group flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-[12.5px] transition-colors hover:bg-[#f4f7fb]"
+          className="group flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-[12.5px] transition-colors hover:bg-(--header)"
         >
           <div className="flex min-w-0 items-center gap-2">
             <span
@@ -110,7 +110,7 @@ export function LayersDockPanel({
             />
             <span
               className={`truncate font-medium transition-colors ${
-                row.visible ? 'text-[#111827]' : 'text-[#94a3b8]'
+                row.visible ? 'text-(--ink)' : 'text-(--faint)'
               }`}
             >
               {row.label}
@@ -125,8 +125,8 @@ export function LayersDockPanel({
                   e.stopPropagation();
                   row.onToggle();
                 }}
-                className={`rounded-md p-1 transition-colors hover:bg-[#e5ebf2] ${
-                  row.visible ? 'text-[#475569]' : 'text-[#94a3b8]'
+                className={`rounded-md p-1 transition-colors hover:bg-(--chip) ${
+                  row.visible ? 'text-(--ink-2)' : 'text-(--faint)'
                 }`}
               >
                 {row.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
@@ -140,8 +140,8 @@ export function LayersDockPanel({
                   e.stopPropagation();
                   row.onLock?.();
                 }}
-                className={`rounded-md p-1 transition-colors hover:bg-[#e5ebf2] ${
-                  row.locked ? 'text-[#d97706] bg-[#fffbeb]' : 'text-[#64748b]'
+                className={`rounded-md p-1 transition-colors hover:bg-(--chip) ${
+                  row.locked ? 'text-(--warn) bg-(--warn-soft)' : 'text-(--muted)'
                 }`}
               >
                 {row.locked ? <Lock className="h-3.5 w-3.5" /> : <LockOpen className="h-3.5 w-3.5" />}
@@ -190,12 +190,12 @@ export function ProjectsDockPanel({
           value={projectName}
           onChange={(e) => onChangeProjectName(e.target.value)}
           placeholder="输入方案名称"
-          className="min-w-0 flex-1 rounded-lg border border-[#d1dae5] bg-[#f8fafc] px-2.5 py-1.5 text-[12.5px] font-medium text-[#111827] transition-colors focus:border-[#1d4ed8] focus:bg-white focus:outline-none"
+          className="min-w-0 flex-1 rounded-lg border border-(--border) bg-(--surface-2) px-2.5 py-1.5 text-[12.5px] font-medium text-(--ink) transition-colors focus:border-(--accent) focus:bg-(--surface) focus:outline-none"
         />
         <button
           type="button"
           onClick={onSaveProject}
-          className="flex shrink-0 items-center gap-1 rounded-lg bg-[#1d4ed8] px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#1e40af]"
+          className="flex shrink-0 items-center gap-1 rounded-lg bg-(--accent-bg) px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover)"
         >
           <Save className="h-3.5 w-3.5" />
           <span>保存</span>
@@ -208,8 +208,8 @@ export function ProjectsDockPanel({
           onClick={() => setShowPresets((v) => !v)}
           className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[12px] font-medium transition-colors ${
             showPresets
-              ? 'border-[#bfdbfe] bg-[#eef4ff] text-[#1d4ed8]'
-              : 'border-[#d8e0e8] bg-white text-[#111827] hover:bg-[#f4f7fb]'
+              ? 'border-(--accent-border) bg-(--accent-soft) text-(--accent)'
+              : 'border-(--border) bg-(--surface) text-(--ink) hover:bg-(--header)'
           }`}
         >
           <Plus className="h-3.5 w-3.5" />
@@ -218,7 +218,7 @@ export function ProjectsDockPanel({
         <button
           type="button"
           onClick={onExportJson}
-          className="flex items-center justify-center gap-1 rounded-lg border border-[#d8e0e8] bg-white py-1.5 text-[12px] font-medium text-[#111827] transition-colors hover:bg-[#f4f7fb]"
+          className="flex items-center justify-center gap-1 rounded-lg border border-(--border) bg-(--surface) py-1.5 text-[12px] font-medium text-(--ink) transition-colors hover:bg-(--header)"
         >
           <Download className="h-3.5 w-3.5" />
           <span>导出 JSON</span>
@@ -228,7 +228,7 @@ export function ProjectsDockPanel({
       <button
         type="button"
         onClick={() => fileRef.current?.click()}
-        className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#cbd5e1] bg-[#f8fafc] py-1.5 text-[12px] font-medium text-[#475569] transition-colors hover:border-[#1d4ed8] hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+        className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-(--border-strong) bg-(--surface-2) py-1.5 text-[12px] font-medium text-(--ink-2) transition-colors hover:border-(--accent) hover:bg-(--accent-soft) hover:text-(--accent)"
       >
         <Upload className="h-3.5 w-3.5" />
         <span>导入方案 / 旧版 JSON</span>
@@ -251,8 +251,8 @@ export function ProjectsDockPanel({
       />
 
       {showPresets && (
-        <div className="space-y-1.5 rounded-lg border border-[#dbe7ff] bg-[#f4f8ff] p-2">
-          <div className="px-1 text-[11px] font-semibold text-[#1d4ed8]">快速切换标准包模板</div>
+        <div className="space-y-1.5 rounded-lg border border-(--accent-border) bg-(--accent-soft) p-2">
+          <div className="px-1 text-[11px] font-semibold text-(--accent)">快速切换标准包模板</div>
           {STUDIO_PRESETS.map((p) => (
             <button
               key={p.id}
@@ -261,25 +261,25 @@ export function ProjectsDockPanel({
                 onApplyPreset(p);
                 setShowPresets(false);
               }}
-              className="flex w-full flex-col rounded-md border border-transparent bg-white px-2.5 py-1.5 text-left transition-colors hover:border-[#93c5fd] hover:shadow-xs"
+              className="flex w-full flex-col rounded-md border border-transparent bg-(--surface) px-2.5 py-1.5 text-left transition-colors hover:border-(--accent-border) hover:shadow-xs"
             >
-              <span className="text-[12px] font-semibold text-[#111827]">{p.name}</span>
-              <span className="text-[11px] text-[#64748b] font-mono-num">{p.spec}</span>
+              <span className="text-[12px] font-semibold text-(--ink)">{p.name}</span>
+              <span className="text-[11px] text-(--muted) font-mono-num">{p.spec}</span>
             </button>
           ))}
         </div>
       )}
 
-      <div className="space-y-1.5 border-t border-[#e8edf3] pt-2.5">
-        <div className="flex items-center justify-between text-[11.5px] text-[#64748b]">
+      <div className="space-y-1.5 border-t border-(--divider) pt-2.5">
+        <div className="flex items-center justify-between text-[11.5px] text-(--muted)">
           <span className="flex items-center gap-1.5 font-medium">
             <FolderOpen className="h-3.5 w-3.5" />
             本地存档 ({projects.length})
           </span>
-          <span className="font-mono-num font-semibold text-[#334155]">{stats.energyKwh} kWh</span>
+          <span className="font-mono-num font-semibold text-(--ink-soft)">{stats.energyKwh} kWh</span>
         </div>
         {projects.length === 0 ? (
-          <p className="rounded-lg bg-[#f7f9fb] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#64748b]">
+          <p className="rounded-lg bg-(--header) px-3 py-2.5 text-[11.5px] leading-relaxed text-(--muted)">
             工程库暂无存档。点击上方「保存」即可存入浏览器本地空间。
           </p>
         ) : (
@@ -288,11 +288,11 @@ export function ProjectsDockPanel({
               <div
                 key={p.id}
                 onClick={() => onLoadProject(p)}
-                className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#e5ebf2] bg-[#f8fafc] px-2.5 py-2 transition-all hover:border-[#93c5fd] hover:bg-white"
+                className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-(--divider) bg-(--surface-2) px-2.5 py-2 transition-all hover:border-(--accent-border) hover:bg-(--surface)"
               >
                 <div className="min-w-0">
-                  <div className="truncate text-[12.5px] font-semibold text-[#111827]">{p.name}</div>
-                  <div className="truncate text-[11px] text-[#64748b] font-mono-num">{p.summary}</div>
+                  <div className="truncate text-[12.5px] font-semibold text-(--ink)">{p.name}</div>
+                  <div className="truncate text-[11px] text-(--muted) font-mono-num">{p.summary}</div>
                 </div>
                 <button
                   type="button"
@@ -301,7 +301,7 @@ export function ProjectsDockPanel({
                     e.stopPropagation();
                     onDeleteProject(p.id);
                   }}
-                  className="rounded-md p-1 text-[#94a3b8] transition-colors hover:bg-[#fef2f2] hover:text-[#dc2626]"
+                  className="rounded-md p-1 text-(--faint) transition-colors hover:bg-(--fail-soft) hover:text-(--fail)"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -333,10 +333,10 @@ export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPan
         <div className="flex min-w-0 items-center gap-1.5">
           <span
             className={`h-2 w-2 shrink-0 rounded-full ${
-              fails.length > 0 ? 'bg-[#dc2626]' : warns.length > 0 ? 'bg-[#d97706]' : 'bg-[#059669]'
+              fails.length > 0 ? 'bg-(--fail)' : warns.length > 0 ? 'bg-(--warn)' : 'bg-(--pass)'
             }`}
           />
-          <span className="font-semibold text-[#111827]">
+          <span className="font-semibold text-(--ink)">
             {fails.length > 0
               ? `${fails.length} 项阻断`
               : warns.length > 0
@@ -347,7 +347,7 @@ export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPan
         <button
           type="button"
           onClick={() => onOpenModal('dfm')}
-          className="flex shrink-0 items-center gap-1 rounded-md border border-[#d8e0e8] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#111827] transition-colors hover:border-[#93c5fd] hover:bg-[#eef4ff] hover:text-[#1d4ed8]"
+          className="flex shrink-0 items-center gap-1 rounded-md border border-(--border) bg-(--surface) px-2.5 py-1 text-[11.5px] font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft) hover:text-(--accent)"
         >
           <ClipboardCheck className="h-3.5 w-3.5" />
           <span>完整报告</span>
@@ -360,10 +360,10 @@ export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPan
           onClick={() => onOpenModal('dfm')}
           className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors ${
             complianceFails > 0
-              ? 'border-[#f2c8c6] bg-[#fff5f5] text-[#b42318]'
+              ? 'border-(--fail-border) bg-(--fail-soft) text-(--fail-strong)'
               : complianceWarns > 0
-                ? 'border-[#fde68a] bg-[#fffbeb] text-[#b45309]'
-                : 'border-[#a7f3d0] bg-[#ecfdf5] text-[#067647]'
+                ? 'border-(--warn-border) bg-(--warn-soft) text-(--warn-strong)'
+                : 'border-(--pass-border) bg-(--pass-soft) text-(--pass-strong)'
           }`}
         >
           <span>合规红线 {compliance.length} 项</span>
@@ -382,20 +382,20 @@ export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPan
               key={item.id}
               onClick={() => (item.cellIds?.length || item.componentIds?.length ? onLocate?.(item.cellIds, item.title, item.componentIds) : onOpenModal('dfm'))}
               title={item.cellIds?.length ? '点击在 3D 中定位问题电芯' : undefined}
-              className="flex cursor-pointer items-start gap-2 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-[#e2e8f0] hover:bg-[#f7f9fb]"
+              className="flex cursor-pointer items-start gap-2 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-(--divider) hover:bg-(--header)"
             >
               <div className="mt-0.5 shrink-0">
                 {isFail ? (
-                  <ShieldAlert className="h-3.5 w-3.5 text-[#dc2626]" />
+                  <ShieldAlert className="h-3.5 w-3.5 text-(--fail)" />
                 ) : isWarn ? (
-                  <AlertTriangle className="h-3.5 w-3.5 text-[#d97706]" />
+                  <AlertTriangle className="h-3.5 w-3.5 text-(--warn)" />
                 ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-[#059669]" />
+                  <CheckCircle2 className="h-3.5 w-3.5 text-(--pass)" />
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[12px] font-semibold text-[#111827]">{item.title}</div>
-                <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-[#64748b]">{item.detail}</div>
+                <div className="truncate text-[12px] font-semibold text-(--ink)">{item.title}</div>
+                <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-(--muted)">{item.detail}</div>
               </div>
             </div>
           );

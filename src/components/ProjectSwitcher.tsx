@@ -76,27 +76,27 @@ export function ProjectSwitcher({
         title="切换或管理多个设计方案"
         className={`flex max-w-[230px] items-center gap-2 rounded-lg border px-2.5 py-1 text-[12.5px] transition-colors ${
           open
-            ? 'border-[#93c5fd] bg-[#eef4ff] text-[#1d4ed8]'
-            : 'border-[#d1dae5] bg-[#f8fafc] text-[#111827] hover:border-[#93c5fd] hover:bg-white'
+            ? 'border-(--accent-border) bg-(--accent-soft) text-(--accent)'
+            : 'border-(--border) bg-(--surface-2) text-(--ink) hover:border-(--accent-border) hover:bg-(--surface)'
         }`}
       >
         <span className="truncate font-semibold">{projectName || '未命名方案'}</span>
-        <span className="hidden shrink-0 rounded bg-white/90 px-1.5 py-0.5 font-mono-num text-[10.5px] font-semibold text-[#1d4ed8] ring-1 ring-[#dbe7ff] sm:inline">
+        <span className="hidden shrink-0 rounded bg-(--surface)/90 px-1.5 py-0.5 font-mono-num text-[10.5px] font-semibold text-(--accent) ring-1 ring-(--accent-border) sm:inline">
           {activeParallelLabel}
         </span>
         {projects.length > 1 && (
-          <span className="shrink-0 rounded-full bg-[#e2e8f0] px-1.5 py-0.2 font-mono-num text-[10.5px] font-semibold text-[#475569]">
+          <span className="shrink-0 rounded-full bg-(--chip) px-1.5 py-0.2 font-mono-num text-[10.5px] font-semibold text-(--ink-2)">
             {projects.length}
           </span>
         )}
-        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-[#64748b] transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-(--muted) transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open && (
-        <div className="absolute left-0 top-10 z-50 w-[310px] overflow-hidden rounded-xl border border-[#d8e0e8] bg-white shadow-[0_14px_38px_rgba(15,23,42,0.16)]">
+        <div className="absolute left-0 top-10 z-50 w-[310px] overflow-hidden rounded-xl border border-(--border) bg-(--surface) shadow-[0_14px_38px_rgba(15,23,42,0.16)]">
           {/* Active project rename bar */}
-          <div className="border-b border-[#e5ebf2] bg-[#f7f9fb] px-3 py-2.5">
-            <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[#64748b]">
+          <div className="border-b border-(--divider) bg-(--header) px-3 py-2.5">
+            <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-(--muted)">
               <span className="flex items-center gap-1">
                 <FolderOpen className="h-3.5 w-3.5" />
                 当前方案（自动保存）
@@ -104,7 +104,7 @@ export function ProjectSwitcher({
               <button
                 type="button"
                 onClick={() => setEditing((v) => !v)}
-                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#1d4ed8] hover:bg-[#eef4ff]"
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-(--accent) hover:bg-(--accent-soft)"
               >
                 <Pencil className="h-3 w-3" />
                 <span>{editing ? '完成' : '重命名'}</span>
@@ -119,18 +119,18 @@ export function ProjectSwitcher({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') setEditing(false);
                 }}
-                className="w-full rounded-md border border-[#93c5fd] bg-white px-2.5 py-1 text-[12.5px] font-semibold text-[#111827] focus:outline-none"
+                className="w-full rounded-md border border-(--accent-border) bg-(--surface) px-2.5 py-1 text-[12.5px] font-semibold text-(--ink) focus:outline-none"
               />
             ) : (
-              <div className="truncate text-[12.5px] font-semibold text-[#111827]">{projectName}</div>
+              <div className="truncate text-[12.5px] font-semibold text-(--ink)">{projectName}</div>
             )}
-            <div className="mt-0.5 truncate font-mono-num text-[11px] text-[#64748b]">{activeSummary}</div>
+            <div className="mt-0.5 truncate font-mono-num text-[11px] text-(--muted)">{activeSummary}</div>
           </div>
 
           {/* All projects list */}
           <div className="cad-scroll max-h-[260px] overflow-y-auto p-1.5">
             {projects.length === 0 ? (
-              <div className="px-3 py-4 text-center text-[12px] text-[#64748b]">暂无其他方案</div>
+              <div className="px-3 py-4 text-center text-[12px] text-(--muted)">暂无其他方案</div>
             ) : (
               <div className="space-y-0.5">
                 {projects.map((p) => {
@@ -143,18 +143,18 @@ export function ProjectSwitcher({
                         setOpen(false);
                       }}
                       className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 transition-colors ${
-                        active ? 'bg-[#eef4ff]' : 'hover:bg-[#f4f7fb]'
+                        active ? 'bg-(--accent-soft)' : 'hover:bg-(--header)'
                       }`}
                     >
                       <div className="flex min-w-0 items-start gap-2">
                         <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
-                          {active && <Check className="h-3.5 w-3.5 text-[#1d4ed8]" />}
+                          {active && <Check className="h-3.5 w-3.5 text-(--accent)" />}
                         </span>
                         <div className="min-w-0">
-                          <div className={`truncate text-[12.5px] font-semibold ${active ? 'text-[#1d4ed8]' : 'text-[#111827]'}`}>
+                          <div className={`truncate text-[12.5px] font-semibold ${active ? 'text-(--accent)' : 'text-(--ink)'}`}>
                             {p.name}
                           </div>
-                          <div className="truncate font-mono-num text-[11px] text-[#64748b]">
+                          <div className="truncate font-mono-num text-[11px] text-(--muted)">
                             {p.summary} · {formatRelativeTime(p.updatedAt)}
                           </div>
                         </div>
@@ -167,7 +167,7 @@ export function ProjectSwitcher({
                             e.stopPropagation();
                             onDuplicateProject(p.id);
                           }}
-                          className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-white hover:text-[#1d4ed8]"
+                          className="rounded-md p-1 text-(--muted) transition-colors hover:bg-(--surface) hover:text-(--accent)"
                         >
                           <Copy className="h-3.5 w-3.5" />
                         </button>
@@ -179,7 +179,7 @@ export function ProjectSwitcher({
                               e.stopPropagation();
                               onDeleteProject(p.id);
                             }}
-                            className="rounded-md p-1 text-[#64748b] transition-colors hover:bg-[#fef2f2] hover:text-[#dc2626]"
+                            className="rounded-md p-1 text-(--muted) transition-colors hover:bg-(--fail-soft) hover:text-(--fail)"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -193,14 +193,14 @@ export function ProjectSwitcher({
           </div>
 
           {/* Footer: New project action */}
-          <div className="border-t border-[#e5ebf2] bg-[#f7f9fb] p-1.5">
+          <div className="border-t border-(--divider) bg-(--header) p-1.5">
             <button
               type="button"
               onClick={() => {
                 setOpen(false);
                 onOpenNewProject();
               }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#1d4ed8] py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#1e40af]"
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-(--accent-bg) py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover)"
             >
               <Plus className="h-4 w-4" />
               <span>新建设计方案</span>

@@ -11,9 +11,9 @@ import {
 } from '../data/bmsLibrary';
 
 const inputCls =
-  'w-full rounded-md border border-[#d1dae5] bg-white px-2 py-1 text-xs text-[#111827] font-mono-num';
-const labelCls = 'text-[11.5px] text-[#475569]';
-const titleCls = 'text-[12.5px] font-semibold text-[#111827]';
+  'w-full rounded-md border border-(--border) bg-(--surface) px-2 py-1 text-xs text-(--ink) font-mono-num';
+const labelCls = 'text-[11.5px] text-(--ink-2)';
+const titleCls = 'text-[12.5px] font-semibold text-(--ink)';
 
 function NumField(props: {
   label: string;
@@ -77,10 +77,10 @@ export function CustomCellSection(props: {
   };
 
   return (
-    <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+    <div className="space-y-2.5 border-t border-(--divider) pt-4">
       <div className="flex items-center justify-between">
         <span className={titleCls}>自定义电芯</span>
-        {cur && <span className="text-[11.5px] font-medium text-[#067647]">使用中：{cur.name}</span>}
+        {cur && <span className="text-[11.5px] font-medium text-(--pass-strong)">使用中：{cur.name}</span>}
       </div>
       <div className="grid grid-cols-2 gap-2">
         <label className="space-y-0.5">
@@ -108,7 +108,7 @@ export function CustomCellSection(props: {
         <button
           type="button"
           onClick={apply}
-          className="rounded-md border border-[#93c5fd] bg-[#eef4ff] py-1.5 text-xs font-semibold text-[#1d4ed8]"
+          className="rounded-md border border-(--accent-border) bg-(--accent-soft) py-1.5 text-xs font-semibold text-(--accent)"
         >
           应用自定义电芯
         </button>
@@ -116,7 +116,7 @@ export function CustomCellSection(props: {
           type="button"
           disabled={!cur}
           onClick={() => props.onPatch({ customCell: undefined, cellModelId: '32140' })}
-          className="rounded-md border border-[#d8e0e8] bg-white py-1.5 text-xs font-medium text-[#475569] disabled:opacity-40"
+          className="rounded-md border border-(--border) bg-(--surface) py-1.5 text-xs font-medium text-(--ink-2) disabled:opacity-40"
         >
           清除自定义
         </button>
@@ -142,7 +142,7 @@ export function BmsHolderWrapSection(props: {
   const seriesOk = bms.series === props.seriesCount;
   const currentOk = bms.currentA >= props.loadCurrentA;
   return (
-    <div className="space-y-4 border-t border-[#e6ecf2] pt-4">
+    <div className="space-y-4 border-t border-(--divider) pt-4">
       <div className="space-y-2">
         <span className={titleCls}>BMS 型号库 · 选型</span>
         <div className="grid grid-cols-2 gap-1.5">
@@ -151,12 +151,12 @@ export function BmsHolderWrapSection(props: {
             onClick={() => props.onPatch({ bms: { ...bms, modelId: undefined } })}
             className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
               !bms.modelId
-                ? 'border-[#2563eb] bg-[#eef4ff]'
-                : 'border-[#d8e0e8] bg-white hover:border-[#93c5fd] hover:bg-[#eef4ff]'
+                ? 'border-(--accent) bg-(--accent-soft)'
+                : 'border-(--border) bg-(--surface) hover:border-(--accent-border) hover:bg-(--accent-soft)'
             }`}
           >
-            <div className="text-[11.5px] font-semibold text-[#111827]">手动参数</div>
-            <div className="text-[11px] text-[#64748b]">不选型号，下方数值自定</div>
+            <div className="text-[11.5px] font-semibold text-(--ink)">手动参数</div>
+            <div className="text-[11px] text-(--muted)">不选型号，下方数值自定</div>
           </button>
           {BMS_MODELS.map((m) => {
             const active = bms.modelId === m.id;
@@ -172,24 +172,24 @@ export function BmsHolderWrapSection(props: {
                 }
                 className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
                   active
-                    ? 'border-[#2563eb] bg-[#eef4ff]'
-                    : 'border-[#d8e0e8] bg-white hover:border-[#93c5fd] hover:bg-[#eef4ff]'
+                    ? 'border-(--accent) bg-(--accent-soft)'
+                    : 'border-(--border) bg-(--surface) hover:border-(--accent-border) hover:bg-(--accent-soft)'
                 } ${inRange && currentOk ? '' : 'opacity-60'}`}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-semibold leading-tight text-[#111827]">
+                  <span className="text-[11px] font-semibold leading-tight text-(--ink)">
                     {m.brand === '蚂蚁 ANT' ? `蚂蚁 ${m.model}` : bmsModelTitle(m)}
                   </span>
-                  <span className="shrink-0 text-[11px] font-semibold text-[#175cd3]">¥{m.priceCny}</span>
+                  <span className="shrink-0 text-[11px] font-semibold text-(--accent)">¥{m.priceCny}</span>
                 </div>
-                <div className="mt-0.5 text-[11px] text-[#64748b] font-mono-num">
+                <div className="mt-0.5 text-[11px] text-(--muted) font-mono-num">
                   {m.seriesMin}–{m.seriesMax}S · {m.currentA}A · {m.dimsMm.l}×{m.dimsMm.w}×{m.dimsMm.t}mm
                 </div>
-                <div className="truncate text-[11px] text-[#64748b]">
+                <div className="truncate text-[11px] text-(--muted)">
                   {bmsFeatureLabels(m).join(' · ')}
                 </div>
                 {(!inRange || !currentOk) && (
-                  <div className="text-[11px] font-medium text-[#b42318]">
+                  <div className="text-[11px] font-medium text-(--fail-strong)">
                     {!inRange ? `串数不匹配（方案 ${props.seriesCount}S）` : `电流不足（负载 ${props.loadCurrentA}A）`}
                   </div>
                 )}
@@ -197,7 +197,7 @@ export function BmsHolderWrapSection(props: {
             );
           })}
         </div>
-        <p className="text-[11px] leading-relaxed text-[#94a3b8]">
+        <p className="text-[11px] leading-relaxed text-(--faint)">
           型号尺寸/重量/价格为行业通用值（待供应商校准）；选中后 3D 板子按型号尺寸成形，BOM 按型号计价，串数范围与电流档进 DFM 校验。
           {getBmsModel(bms.modelId) ? ` 当前：${bmsModelTitle(getBmsModel(bms.modelId)!)}。` : ''}
         </p>
@@ -208,7 +208,7 @@ export function BmsHolderWrapSection(props: {
           <NumField label="均衡电流 mA" value={bms.balanceMa} onChange={(v) => props.onPatch({ bms: { ...bms, balanceMa: v } })} />
           <NumField label="温度探头" value={bms.tempProbes} onChange={(v) => props.onPatch({ bms: { ...bms, tempProbes: v } })} />
         </div>
-        <p className={`text-[11.5px] leading-relaxed ${seriesOk && currentOk ? 'text-[#067647]' : 'text-[#b42318]'}`}>
+        <p className={`text-[11.5px] leading-relaxed ${seriesOk && currentOk ? 'text-(--pass-strong)' : 'text-(--fail-strong)'}`}>
           {seriesOk
             ? `采样线 B0–B${bms.series} 共 ${bms.series + 1} 根，与 ${props.seriesCount}S 串组匹配。`
             : `⚠ BMS ${bms.series}S 与方案 ${props.seriesCount}S 不匹配，采样线序会错位。`}
@@ -235,7 +235,7 @@ export function BmsHolderWrapSection(props: {
             </select>
           </label>
         </div>
-        <p className="text-[11.5px] text-[#64748b]">支架 STL 在「体检·BOM」弹窗的分件导出中；直排/错排由电芯排布决定。</p>
+        <p className="text-[11.5px] text-(--muted)">支架 STL 在「体检·BOM」弹窗的分件导出中；直排/错排由电芯排布决定。</p>
       </div>
       <div className="space-y-2">
         <span className={titleCls}>包覆绝缘层</span>
@@ -256,7 +256,7 @@ export function PriceSection(props: {
   const p = props.prices;
   const set = (patch: Partial<PriceOverrides>) => props.onChange({ ...p, ...patch });
   return (
-    <div className="space-y-2 border-t border-[#e6ecf2] pt-4">
+    <div className="space-y-2 border-t border-(--divider) pt-4">
       <span className={titleCls}>价格库（本地保存，覆盖默认价）</span>
       <div className="grid grid-cols-2 gap-2">
         <NumField label="电芯单价 ¥/支" value={p.cellUnitPriceCny ?? 0} step={0.5} onChange={(v) => set({ cellUnitPriceCny: v || undefined })} />
@@ -266,7 +266,7 @@ export function PriceSection(props: {
         <NumField label="BMS 基础价 ¥" value={p.bmsBaseCny ?? 0} onChange={(v) => set({ bmsBaseCny: v || undefined })} />
         <NumField label="支架单价 ¥/片" value={p.holderUnitCny ?? 0} step={0.5} onChange={(v) => set({ holderUnitCny: v || undefined })} />
       </div>
-      <p className="text-[11.5px] text-[#64748b]">填 0 表示用系统默认价。修改即时反映到 BOM 与报价。</p>
+      <p className="text-[11.5px] text-(--muted)">填 0 表示用系统默认价。修改即时反映到 BOM 与报价。</p>
     </div>
   );
 }

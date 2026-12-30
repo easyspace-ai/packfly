@@ -38,11 +38,11 @@ export function ComponentThumb(props: { type: EnclosureComponentType; variantId?
   }, [props.type, props.variantId]);
 
   return (
-    <div className="flex h-[54px] w-full items-center justify-center overflow-hidden rounded-md bg-[#1b2430]">
+    <div className="flex h-[54px] w-full items-center justify-center overflow-hidden rounded-md bg-[#17212b]">
       {url ? (
         <img src={url} alt="" className="h-full w-full object-cover" draggable={false} />
       ) : (
-        <span className="text-[10px] text-[#64748b]">模型预览…</span>
+        <span className="text-[10px] text-(--muted)">模型预览…</span>
       )}
     </div>
   );

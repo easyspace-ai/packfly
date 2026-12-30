@@ -1,6 +1,12 @@
 @import "tailwindcss";
 
+/*
+ * 主题变量：浅色为原有配色（零视觉变化），深色由 <html data-theme="dark"> 覆盖。
+ * 组件里任意值颜色类已映射到这些语义变量（如 text-(--ink) / bg-(--surface)）。
+ * 报价/打印 HTML 是独立文档，不引用这里，保持浅色。
+ */
 :root {
+  color-scheme: light;
   --studio-bg: #eaeef3;
   --studio-surface: #ffffff;
   --studio-header: #f7f9fb;
@@ -19,6 +25,116 @@
   --studio-warn-soft: #fffbeb;
   --studio-fail: #dc2626;
   --studio-fail-soft: #fef2f2;
+
+  --bg: #eaeef3;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --header: #f7f9fb;
+  --muted-bg: #f1f5f9;
+  --chip: #e2e8f0;
+  --border: #d8e0e8;
+  --border-strong: #b8c4d4;
+  --divider: #e8edf3;
+  --ink: #111827;
+  --ink-soft: #334155;
+  --ink-2: #475569;
+  --muted: #64748b;
+  --faint: #94a3b8;
+  --accent: #1d4ed8;
+  --accent-bg: #1d4ed8;
+  --accent-bg-hover: #1e40af;
+  --accent-soft: #eef4ff;
+  --accent-border: #93c5fd;
+  --fail: #dc2626;
+  --fail-strong: #b42318;
+  --fail-soft: #fef2f2;
+  --fail-border: #fecaca;
+  --pass: #059669;
+  --pass-strong: #067647;
+  --pass-soft: #ecfdf5;
+  --pass-border: #a7f3d0;
+  --warn: #d97706;
+  --warn-strong: #b45309;
+  --warn-soft: #fffbeb;
+  --warn-border: #fde68a;
+  --purple: #7c3aed;
+  --purple-soft: #f5f3ff;
+  --orange: #c2410c;
+  --orange-soft: #fff7ed;
+  --cyan: #0369a1;
+  --cyan-soft: #e0f2fe;
+  --ink-bg: #17212b;
+  --on-ink-bg: #ffffff;
+  --scrollbar: rgba(15, 23, 42, 0.14);
+  --scrollbar-hover: rgba(15, 23, 42, 0.28);
+  --slider-track: #d3dce6;
+  --splitter: #cbd5e1;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --studio-bg: #0f141b;
+  --studio-surface: #171e28;
+  --studio-header: #141b24;
+  --studio-border: #2b3646;
+  --studio-divider: #232e3d;
+  --studio-ink: #e6edf5;
+  --studio-ink-2: #b6c2d2;
+  --studio-ink-muted: #8fa1b5;
+  --studio-accent: #5b8cff;
+  --studio-accent-hover: #7aa5ff;
+  --studio-accent-soft: #1c2c4a;
+  --studio-accent-border: #33507e;
+  --studio-pass: #34d399;
+  --studio-pass-soft: #123128;
+  --studio-warn: #fbbf24;
+  --studio-warn-soft: #332a10;
+  --studio-fail: #f87171;
+  --studio-fail-soft: #3a1d22;
+
+  --bg: #0f141b;
+  --surface: #171e28;
+  --surface-2: #1c2531;
+  --header: #141b24;
+  --muted-bg: #1e2836;
+  --chip: #273242;
+  --border: #2b3646;
+  --border-strong: #3a4759;
+  --divider: #232e3d;
+  --ink: #e6edf5;
+  --ink-soft: #c9d5e3;
+  --ink-2: #b6c2d2;
+  --muted: #8fa1b5;
+  --faint: #6b7d92;
+  --accent: #5b8cff;
+  --accent-bg: #2563eb;
+  --accent-bg-hover: #1d4ed8;
+  --accent-soft: #1c2c4a;
+  --accent-border: #33507e;
+  --fail: #f87171;
+  --fail-strong: #fca5a5;
+  --fail-soft: #3a1d22;
+  --fail-border: #6e2b31;
+  --pass: #34d399;
+  --pass-strong: #6ee7b7;
+  --pass-soft: #123128;
+  --pass-border: #1f4d3a;
+  --warn: #fbbf24;
+  --warn-strong: #fcd34d;
+  --warn-soft: #332a10;
+  --warn-border: #6b5518;
+  --purple: #a78bfa;
+  --purple-soft: #2a2145;
+  --orange: #fb923c;
+  --orange-soft: #3a2413;
+  --cyan: #38bdf8;
+  --cyan-soft: #12303f;
+  --ink-bg: #e6edf5;
+  --on-ink-bg: #111827;
+  --scrollbar: rgba(230, 237, 245, 0.16);
+  --scrollbar-hover: rgba(230, 237, 245, 0.32);
+  --slider-track: #2b3646;
+  --splitter: #3a4759;
 }
 
 @layer base {
@@ -69,7 +185,7 @@ input[type="range"].cad-slider {
   appearance: none;
   height: 4px;
   border-radius: 999px;
-  background: #d3dce6;
+  background: var(--slider-track);
   outline: none;
   cursor: pointer;
 }
@@ -81,7 +197,7 @@ input[type="range"].cad-slider::-webkit-slider-thumb {
   height: 14px;
   border-radius: 999px;
   background: var(--studio-accent);
-  border: 2px solid #ffffff;
+  border: 2px solid var(--surface);
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
   cursor: pointer;
   transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.14s ease;
@@ -97,7 +213,7 @@ input[type="range"].cad-slider::-moz-range-thumb {
   height: 14px;
   border-radius: 999px;
   background: var(--studio-accent);
-  border: 2px solid #ffffff;
+  border: 2px solid var(--surface);
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
   cursor: pointer;
 }
@@ -113,12 +229,12 @@ input[type="range"].cad-slider::-moz-range-thumb {
 }
 
 .cad-scroll::-webkit-scrollbar-thumb {
-  background: rgba(15, 23, 42, 0.14);
+  background: var(--scrollbar);
   border-radius: 999px;
 }
 
 .cad-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(15, 23, 42, 0.28);
+  background: var(--scrollbar-hover);
 }
 
 /* Visible subtle dock splitter grip */
@@ -136,7 +252,7 @@ input[type="range"].cad-slider::-moz-range-thumb {
   width: 2px;
   height: 36px;
   border-radius: 999px;
-  background: #cbd5e1;
+  background: var(--splitter);
   transition: background-color 0.14s ease, height 0.14s ease;
 }
 
@@ -160,7 +276,7 @@ input[type="range"].cad-slider::-moz-range-thumb {
   width: 36px;
   height: 2px;
   border-radius: 999px;
-  background: #cbd5e1;
+  background: var(--splitter);
   transition: background-color 0.14s ease, width 0.14s ease;
 }
 
