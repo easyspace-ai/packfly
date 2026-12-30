@@ -567,5 +567,24 @@ export function parsePackSnapshot(input: unknown): ParsePackSnapshotResult {
   if (outline !== undefined) snapshot.outline = outline;
   if (keepOuts !== undefined) snapshot.keepOuts = keepOuts;
   if (lid !== undefined) snapshot.lid = lid;
+  // 询盘回挂引用（可选，旧工程无此字段；非法则剥离不报错，保证旧分享链接可开）
+  if (isObj(input.inquiryRef)) {
+    const ref = input.inquiryRef as Obj;
+    if (
+      typeof ref.inquiryId === 'string' &&
+      ref.inquiryId.length > 0 &&
+      ref.inquiryId.length <= 80 &&
+      typeof ref.version === 'number' &&
+      Number.isInteger(ref.version) &&
+      ref.version >= 1
+    ) {
+      snapshot.inquiryRef = {
+        inquiryId: ref.inquiryId,
+        version: ref.version,
+        customerName:
+          typeof ref.customerName === 'string' ? ref.customerName.slice(0, 80) : undefined,
+      };
+    }
+  }
   return { ok: true, snapshot };
 }

@@ -52,7 +52,18 @@ import {
 } from './utils/outlineDrag';
 import { NewProjectModal, NewProjectPayload } from './components/NewProjectModal';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
-import { IntakeDesk, QuoteDesk, WorkshopDesk } from './components/StudioDesks';
+import { QuoteDesk, WorkshopDesk } from './components/StudioDesks';
+import { InquiryDesk } from './components/InquiryDesk';
+import {
+  advanceStatus,
+  appendEvent,
+  createInquiry,
+  loadInquiries,
+  mergeInquiries,
+  saveInquiries,
+} from './utils/inquiryStore';
+import { generatePlan } from './utils/inquiryPlan';
+import { buildQuoteHtml } from './export/quoteReport';
 import {
   HealthDockPanel,
   LayersDockPanel,
@@ -83,6 +94,7 @@ import {
   EnclosureMode,
   EnclosureShape,
   GridPattern,
+  Inquiry,
   InteractionMode,
   ManualBusbarLink,
   OutlinePoint,
@@ -126,7 +138,7 @@ import {
 import { parsePackSnapshot } from './io/schema';
 import { decodeShare, encodeShare } from './export/shareCodec';
 import { encodeGif } from './export/gif';
-import { downloadBlob } from './export/delivery';
+import { downloadBlob, openQuoteReport } from './export/delivery';
 import { loadPriceOverrides, savePriceOverrides, type PriceOverrides } from './data/prices';
 
 type DeskId = 'design' | 'intake' | 'quote' | 'demo' | 'workshop';
@@ -214,6 +226,8 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string>(initialBootstrap.activeId);
   const [projectName, setProjectName] = useState<string>(initialBootstrap.name);
   const [savedProjects, setSavedProjects] = useState<SavedPackProject[]>(initialBootstrap.projects);
+  const [inquiries, setInquiries] = useState<Inquiry[]>(() => loadInquiries());
+  const [activeInquiryId, setActiveInquiryId] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState(() => formatTimeNow());
   const [dockLayout, setDockLayout] = useState<DockLayoutV2>(() => loadDockLayout());
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
@@ -427,7 +441,13 @@ export default function App() {
         setSnapshot(checked.snapshot);
         readOnlyRef.current = true;
         setReadOnlyShare(true);
-        showToast('只读分享视图：可旋转查看，编辑已锁定');
+        const inqM = window.location.hash.match(/&inq=([A-Za-z0-9_-]+)&ver=(\d+)/);
+        const ref = checked.snapshot.inquiryRef;
+        showToast(
+          inqM || ref
+            ? `只读分享视图：${ref?.customerName ?? '客户'} 方案 v${inqM?.[2] ?? ref?.version ?? ''}，可旋转查看，编辑已锁定`
+            : '只读分享视图：可旋转查看，编辑已锁定',
+        );
       } else {
         showToast('分享链接数据不合法，已忽略');
       }
@@ -438,7 +458,10 @@ export default function App() {
   }, []);
 
   const handleCopyShareLink = useCallback(async () => {
-    const link = `${window.location.origin}${window.location.pathname}#share=${encodeShare(snapshot)}`;
+    const ref = snapshot.inquiryRef;
+    const link =
+      `${window.location.origin}${window.location.pathname}#share=${encodeShare(snapshot)}` +
+      (ref ? `&inq=${ref.inquiryId}&ver=${ref.version}` : '');
     try {
       await navigator.clipboard.writeText(link);
       showToast('分享链接已复制（只读，不含价格信息）');
@@ -1200,28 +1223,218 @@ export default function App() {
     [snapshot, commitSnapshot, requestCamera, showToast],
   );
 
-  const handleApplyIntake = useCallback(
-    (modelId: CellModelId, series: number, parallel: number, nextLayers: number, name: string) => {
-      const nextSpec = CELL_SPECS[modelId];
-      const cells = generateMatrixCells(series, parallel, nextSpec, nextSpec.defaultGapMm, 'rect', nextLayers);
-      const enclosure = computeAutoFitEnclosure(cells, nextSpec, 24, 32, snapshot.enclosure.wallT);
-      commitSnapshot({
-        ...snapshot,
-        cellModelId: modelId,
-        gridPattern: 'rect',
-        gapMm: nextSpec.defaultGapMm,
-        layers: nextLayers,
-        cells,
-        enclosure,
-        logoText: name || 'OpenPack Studio',
-        manualLinks: [],
+  /* ---------- 询盘闭环 ---------- */
+  useEffect(() => {
+    if (readOnlyShare) return;
+    saveInquiries(inquiries);
+  }, [inquiries, readOnlyShare]);
+
+  const updateInquiry = useCallback((next: Inquiry) => {
+    setInquiries((prev) => prev.map((i) => (i.id === next.id ? next : i)));
+  }, []);
+
+  const handleCreateInquiry = useCallback(() => {
+    const inq = createInquiry();
+    setInquiries((prev) => [inq, ...prev]);
+    setActiveInquiryId(inq.id);
+  }, []);
+
+  const handleDeleteInquiry = useCallback(
+    (id: string) => {
+      setInquiries((prev) => prev.filter((i) => i.id !== id));
+      if (activeInquiryId === id) setActiveInquiryId(null);
+      showToast('已删除询盘（已生成的方案保留在工程库）');
+    },
+    [activeInquiryId, showToast],
+  );
+
+  const handleGenerateFromInquiry = useCallback(
+    (inq: Inquiry): { summary: string; dfmText: string } => {
+      const version = inq.versions.length + 1;
+      const plan = generatePlan(inq.requirement, {
+        customerName: inq.customerName || undefined,
+        inquiryId: inq.id,
+        version,
+        base: snapshot,
       });
-      setProjectName(name || '客户定制动力包');
+      const projectId = `proj_${Date.now()}`;
+      const name = `${inq.customerName || '客户'} ${plan.candidate.series}S${plan.candidate.parallel}P v${version}`;
+      const entry: SavedPackProject = {
+        id: projectId,
+        name,
+        updatedAt: Date.now(),
+        snapshot: plan.snapshot,
+        summary: plan.summary,
+      };
+      setSavedProjects((prev) => [entry, ...prev].slice(0, 24));
+      setActiveProjectId(projectId);
+      setProjectName(name);
+      setSnapshot(plan.snapshot);
+      setPast([]);
+      setFuture([]);
+      setSelectedCellId(null);
+      setSelectedComponentId(null);
+      setWiringSourceId(null);
       setActiveDesk('design');
       requestCamera('iso');
-      showToast(`已按接单需求生成 ${series}S${parallel}P 方案`);
+
+      // 生成后立即跑体检，给出摘要（不静默）
+      const planSpec = plan.candidate.spec;
+      const planComponents = normalizeComponents(
+        plan.snapshot.components ?? [],
+        plan.snapshot.enclosure,
+        plan.snapshot.outline,
+        plan.snapshot.lid,
+      );
+      const planClearance = evaluateClearances(
+        plan.snapshot.cells,
+        planSpec,
+        plan.snapshot.enclosure,
+        plan.snapshot.outline,
+        plan.snapshot.keepOuts,
+        plan.snapshot.lid,
+      );
+      const planValidations = validateEnclosureComponents(
+        planComponents,
+        plan.snapshot.enclosure,
+        plan.snapshot.cells,
+        planSpec,
+        plan.snapshot.outline,
+        plan.snapshot.lid,
+      );
+      const planChecks = runDfmAudit({
+        cells: plan.snapshot.cells,
+        spec: planSpec,
+        gapMm: plan.snapshot.gapMm,
+        enclosure: plan.snapshot.enclosure,
+        clearance: planClearance,
+        busbarConfig,
+        loadCurrentA: inq.requirement.dischargeA ?? loadCurrentA,
+        components: planComponents,
+        componentValidations: planValidations,
+        stats: plan.stats,
+        bmsSeries: plan.snapshot.bms?.series,
+        outline: plan.snapshot.outline,
+        keepOuts: plan.snapshot.keepOuts,
+        cutouts: validateCutouts(
+          effectiveCutouts(plan.snapshot, planComponents),
+          plan.snapshot.enclosure,
+          plan.snapshot.outline,
+          planComponents,
+          plan.snapshot.lid,
+        ),
+        lid: plan.snapshot.lid,
+      });
+      const fail = planChecks.filter((c) => c.status === 'fail').length;
+      const warn = planChecks.filter((c) => c.status === 'warn').length;
+      const dfmText = fail > 0 ? `阻断 ${fail} 项、警告 ${warn} 项，进设计页看体检` : warn > 0 ? `通过，${warn} 项警告` : '全部通过';
+
+      const withVersion: Inquiry = {
+        ...inq,
+        versions: [
+          ...inq.versions,
+          { version, projectId, projectName: name, createdAt: Date.now(), summary: plan.summary },
+        ],
+      };
+      const advanced = advanceStatus(
+        appendEvent(
+          withVersion,
+          'planned',
+          `生成方案 v${version}：${plan.summary}；体检${dfmText}${plan.warnings.length ? `；提醒：${plan.warnings.join('；')}` : ''}`,
+        ),
+        'planned',
+      );
+      updateInquiry(advanced);
+      showToast(`已生成方案 v${version}：${plan.summary}`);
+      return { summary: plan.summary, dfmText };
     },
-    [snapshot, commitSnapshot, requestCamera, showToast],
+    [snapshot, busbarConfig, loadCurrentA, requestCamera, showToast, updateInquiry],
+  );
+
+  const latestVersionSnapshot = useCallback(
+    (inq: Inquiry): { snap: PackSnapshot; version: number; name: string } | null => {
+      const latest = inq.versions[inq.versions.length - 1];
+      if (!latest) return null;
+      if (latest.projectId === activeProjectId) {
+        return { snap: snapshot, version: latest.version, name: projectName };
+      }
+      const proj = savedProjects.find((p) => p.id === latest.projectId);
+      if (!proj) return null;
+      return { snap: proj.snapshot, version: latest.version, name: proj.name };
+    },
+    [activeProjectId, snapshot, projectName, savedProjects],
+  );
+
+  const handleQuoteFromInquiry = useCallback(
+    (inq: Inquiry) => {
+      const found = latestVersionSnapshot(inq);
+      if (!found) {
+        showToast('该询盘的方案不在工程库（可能已删除），请重新生成');
+        return;
+      }
+      const quoteSpec = resolveSpec(found.snap);
+      const quoteStats = computePackStats(found.snap.cells, quoteSpec, found.snap.enclosure, busbarConfig.thicknessMm);
+      const quoteComponents = normalizeComponents(
+        found.snap.components ?? [],
+        found.snap.enclosure,
+        found.snap.outline,
+        found.snap.lid,
+      );
+      const quoteBom = computeBom({
+        cells: found.snap.cells,
+        spec: quoteSpec,
+        enclosure: found.snap.enclosure,
+        busbarConfig,
+        components: quoteComponents,
+        stats: quoteStats,
+        loadCurrentA,
+        prices,
+        holderUnitPriceCny: found.snap.holder?.unitPriceCny,
+        lid: found.snap.lid,
+        outline: found.snap.outline,
+      });
+      const ok = openQuoteReport(
+        buildQuoteHtml({
+          projectName: `${inq.customerName || '客户'} ${found.name}（询盘 v${found.version}）`,
+          snapshot: found.snap,
+          stats: quoteStats,
+          bom: quoteBom,
+          terms: { marginPct: 15, qty: inq.requirement.quantity ?? 1, taxPct: 13, extraCny: 0 },
+          includeCosts: false,
+        }),
+        `${inq.customerName || '客户'} 客户报价单 v${found.version}`,
+      );
+      if (ok) {
+        updateInquiry(
+          advanceStatus(appendEvent(inq, 'quoted', `导出客户版报价（方案 v${found.version}，${inq.requirement.quantity ?? 1} 套）`), 'quoted'),
+        );
+        showToast('客户版报价单已打开（不含成本明细），询盘状态已推进到已报价');
+      } else {
+        showToast('浏览器拦截了新窗口，请允许弹窗后重试');
+      }
+    },
+    [latestVersionSnapshot, busbarConfig, loadCurrentA, prices, showToast, updateInquiry],
+  );
+
+  const handleShareFromInquiry = useCallback(
+    async (inq: Inquiry) => {
+      const found = latestVersionSnapshot(inq);
+      if (!found) {
+        showToast('该询盘的方案不在工程库（可能已删除），请重新生成');
+        return;
+      }
+      const link = `${window.location.origin}${window.location.pathname}#share=${encodeShare(found.snap)}&inq=${inq.id}&ver=${found.version}`;
+      try {
+        await navigator.clipboard.writeText(link);
+        showToast(`分享链接已复制（询盘 ${inq.customerName || ''} 方案 v${found.version}，只读）`);
+      } catch {
+        window.prompt('复制分享链接：', link);
+      }
+      updateInquiry(
+        advanceStatus(appendEvent(inq, 'shared', `复制分享链接（方案 v${found.version}）`), 'quoted'),
+      );
+    },
+    [latestVersionSnapshot, showToast, updateInquiry],
   );
 
   const handleSaveProject = useCallback(() => {
@@ -2815,7 +3028,24 @@ export default function App() {
 
         {activeDesk === 'intake' && (
           <div className="min-w-0 flex-1 overflow-hidden">
-            <IntakeDesk onApplyRecommendation={handleApplyIntake} />
+            <InquiryDesk
+              inquiries={inquiries}
+              activeInquiryId={activeInquiryId}
+              onSelect={setActiveInquiryId}
+              onCreate={handleCreateInquiry}
+              onUpdate={updateInquiry}
+              onDelete={handleDeleteInquiry}
+              onImport={(list) => setInquiries((prev) => mergeInquiries(prev, list))}
+              onGenerate={handleGenerateFromInquiry}
+              onOpenVersion={(_inq, projectId) => {
+                const proj = savedProjects.find((p) => p.id === projectId);
+                if (proj) handleLoadProject(proj);
+                else showToast('该版本方案不在工程库（可能已删除），请重新生成');
+              }}
+              onQuote={handleQuoteFromInquiry}
+              onShare={handleShareFromInquiry}
+              onNotify={showToast}
+            />
           </div>
         )}
 

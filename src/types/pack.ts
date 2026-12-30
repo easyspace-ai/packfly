@@ -326,6 +326,80 @@ export interface KeepOutZone {
   label?: string;
 }
 
+/* ---------- 询盘闭环（P1：接单页） ---------- */
+
+export type InquiryStatus = 'pending' | 'planned' | 'quoted' | 'confirmed' | 'lost';
+export type InquirySource = 'wechat' | 'phone' | 'referral' | 'visit' | 'other';
+
+export type Confidence = 'high' | 'medium' | 'low';
+
+/**
+ * 结构化需求：由规则解析器从客户原话拆出（或 LLM 接口返回同构 JSON），
+ * 每项可手动修正。confidence/matched 记录来源与命中原文片段。
+ */
+export interface ParsedRequirement {
+  voltageV?: number;
+  series?: number;
+  capacityAh?: number;
+  energyWh?: number;
+  /** 持续放电电流 A */
+  dischargeA?: number;
+  /** 安装空间/仓体外形上限 mm（客户给的尺寸约束） */
+  maxDimsMm?: { w?: number; d?: number; h?: number };
+  /** 异形描述原文片段（L 形/阶梯/轮拱等） */
+  irregularNote?: string;
+  cellForm?: CellForm;
+  chemistry?: 'lfp' | 'nmc';
+  cellBrand?: string;
+  /** 型号线索，如 32140 / 33140 / 21700 */
+  cellModelHint?: string;
+  quantity?: number;
+  useCase?: string;
+  /** 特殊要求关键词 key，见 inquiryParse.FEATURE_LABELS */
+  features: string[];
+  confidence: Record<string, Confidence>;
+  /** 字段 -> 命中的原文片段 */
+  matched: Record<string, string>;
+  warnings: string[];
+}
+
+export interface InquiryVersion {
+  version: number;
+  projectId: string;
+  projectName: string;
+  createdAt: number;
+  summary: string;
+}
+
+export interface InquiryEvent {
+  at: number;
+  kind: 'created' | 'parsed' | 'planned' | 'quoted' | 'shared' | 'status' | 'note';
+  text: string;
+}
+
+export interface Inquiry {
+  id: string;
+  customerName: string;
+  contact: string;
+  source: InquirySource;
+  status: InquiryStatus;
+  createdAt: number;
+  updatedAt: number;
+  remark: string;
+  /** 客户原话（微信/电话记录粘贴） */
+  rawText: string;
+  requirement: ParsedRequirement;
+  versions: InquiryVersion[];
+  timeline: InquiryEvent[];
+}
+
+/** 方案回挂询盘的引用（随工程导出/分享链接走，旧工程无此字段） */
+export interface InquiryRef {
+  inquiryId: string;
+  version: number;
+  customerName?: string;
+}
+
 export interface PackSnapshot {
   cellModelId: CellModelId;
   gridPattern: GridPattern;
@@ -350,6 +424,8 @@ export interface PackSnapshot {
   /** 盖型；缺省 = 平盖（旧工程兼容） */
   lid?: LidConfig;
   keepOuts?: KeepOutZone[];
+  /** 由询盘生成的方案回挂引用；缺省 = 无询盘（旧工程兼容） */
+  inquiryRef?: InquiryRef;
 }
 
 export interface BusbarSegment {
