@@ -3,6 +3,7 @@ import type {
   EnclosureComponentInstance,
   EnclosureCutout,
   EnclosureDims,
+  LidConfig,
   OutlinePoint,
   PackSnapshot,
 } from '../types/pack';
@@ -83,8 +84,9 @@ export function deriveComponentCutouts(
   components: EnclosureComponentInstance[],
   enclosure: EnclosureDims,
   outline?: OutlinePoint[],
+  lid?: LidConfig,
 ): EnclosureCutout[] {
-  const surfaces = deriveSurfaces(enclosure, outline);
+  const surfaces = deriveSurfaces(enclosure, outline, lid);
   const out: EnclosureCutout[] = [];
   for (const comp of components) {
     if (!componentAutoCutoutEnabled(comp)) continue;
@@ -122,12 +124,12 @@ export function deriveComponentCutouts(
  * 存储里若混入 auto 标记的孔（外部导入）直接剔除，避免与派生重复。
  */
 export function effectiveCutouts(
-  snapshot: Pick<PackSnapshot, 'cutouts' | 'components' | 'enclosure' | 'outline'>,
+  snapshot: Pick<PackSnapshot, 'cutouts' | 'components' | 'enclosure' | 'outline' | 'lid'>,
   components?: EnclosureComponentInstance[],
 ): EnclosureCutout[] {
   const manual = (snapshot.cutouts ?? []).filter((c) => !c.auto);
   const comps = components ?? snapshot.components ?? [];
-  return [...manual, ...deriveComponentCutouts(comps, snapshot.enclosure, snapshot.outline)];
+  return [...manual, ...deriveComponentCutouts(comps, snapshot.enclosure, snapshot.outline, snapshot.lid)];
 }
 
 /** 开孔所在面片解析：surfaceId 优先；手动旧孔按 face 极值段。 */
@@ -151,8 +153,9 @@ export function validateCutoutsSurface(
   enclosure: EnclosureDims,
   outline?: OutlinePoint[],
   components: EnclosureComponentInstance[] = [],
+  lid?: LidConfig,
 ): EnclosureCutout[] {
-  const surfaces = deriveSurfaces(enclosure, outline);
+  const surfaces = deriveSurfaces(enclosure, outline, lid);
   const margin = 4;
   const norm = cutouts.map((cut) => {
     const surf =
@@ -209,8 +212,9 @@ export function cutoutListText(
   cutouts: EnclosureCutout[],
   enclosure: EnclosureDims,
   outline?: OutlinePoint[],
+  lid?: LidConfig,
 ): string {
-  const surfaces = deriveSurfaces(enclosure, outline);
+  const surfaces = deriveSurfaces(enclosure, outline, lid);
   const lines = [
     'OpenPack 箱体开孔清单（单位 mm，u/v 为所在面局部坐标）',
     '开孔尺寸为行业通用值，待供应商校准；加工以展开 DXF 的 CUT 图层为准。',

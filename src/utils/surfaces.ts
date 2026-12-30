@@ -2,8 +2,10 @@ import type {
   EnclosureComponentInstance,
   EnclosureDims,
   EnclosureFace,
+  LidConfig,
   OutlinePoint,
 } from '../types/pack';
+import { clipPolygonAxis, domeRect, normalizeLid, stepRiserSpan } from './lid';
 import { isSimplePolygon, pointInPolygon, rectOutline } from './outline';
 
 /**
@@ -45,6 +47,8 @@ export interface EnclosureSurface {
   legacyFace?: EnclosureFace | 'bottom';
   /** 顶/底多边形（外轮廓，x/z mm），供点内判定 */
   polygon?: OutlinePoint[];
+  /** 面片内禁布矩形（u/v 坐标），如凸盖下方的平盖区 */
+  holes?: Array<{ uMin: number; uMax: number; vMin: number; vMax: number }>;
   /** 侧壁段外轮廓端点（x/z mm） */
   from?: OutlinePoint;
   to?: OutlinePoint;
@@ -105,6 +109,7 @@ export function effectiveOutline(
 export function deriveSurfaces(
   enclosure: EnclosureDims,
   outline?: OutlinePoint[],
+  lid?: LidConfig,
 ): EnclosureSurface[] {
   const wall = Math.max(2, enclosure.wallT);
   const inner = effectiveOutline(enclosure, outline);
@@ -159,23 +164,95 @@ export function deriveSurfaces(
     });
   }
 
-  // 顶盖上表面：盖板 + 凹陷加强面板顶面，与视口 lid 几何对齐。
-  surfaces.push({
-    id: 'TOP',
-    kind: 'top',
-    segmentIndex: 0,
-    origin: { x: 0, y: wall + enclosure.innerH + 8, z: 0 },
-    uAxis: { x: 1, y: 0, z: 0 },
-    vAxis: { x: 0, y: 0, z: -1 },
-    normal: { x: 0, y: 1, z: 0 },
-    uMin: minX,
-    uMax: maxX,
-    vMin: -maxZ,
-    vMax: -minZ,
-    lengthMm: 0,
-    legacyFace: 'top',
-    polygon: outer,
-  });
+  // 顶盖面片随盖型拆分：平盖 TOP；阶梯盖 TOP（主区）+ TOP2（阶梯区）
+  // + RISER（立面）；凸盖 TOP（平盖区，凸包为禁布）+ DOME（凸包顶）。
+  // 旧 TOP 组件留在主区/平盖区，u/v 口径不变（u=x、v=-z）。
+  const lidCfg = normalizeLid(lid);
+  const topBaseY = wall + enclosure.innerH + 8;
+  const topSurface = (
+    id: string,
+    polygon: OutlinePoint[],
+    y: number,
+    holes?: EnclosureSurface['holes'],
+  ): EnclosureSurface => {
+    const pxs = polygon.map((p) => p.x);
+    const pzs = polygon.map((p) => p.z);
+    return {
+      id,
+      kind: 'top',
+      segmentIndex: 0,
+      origin: { x: 0, y, z: 0 },
+      uAxis: { x: 1, y: 0, z: 0 },
+      vAxis: { x: 0, y: 0, z: -1 },
+      normal: { x: 0, y: 1, z: 0 },
+      uMin: Math.min(...pxs),
+      uMax: Math.max(...pxs),
+      vMin: -Math.max(...pzs),
+      vMax: -Math.min(...pzs),
+      lengthMm: 0,
+      legacyFace: 'top',
+      polygon,
+      holes,
+    };
+  };
+  if (lidCfg.type === 'stepped') {
+    const axis = lidCfg.stepAxis ?? 'x';
+    const split = lidCfg.stepSplitMm ?? 0;
+    const stepH = lidCfg.stepHeightMm ?? 0;
+    const mainPoly = clipPolygonAxis(outer, axis, split, 'le');
+    const stepPoly = clipPolygonAxis(outer, axis, split, 'ge');
+    surfaces.push(topSurface('TOP', mainPoly.length >= 3 ? mainPoly : outer, topBaseY));
+    if (stepPoly.length >= 3) {
+      surfaces.push(topSurface('TOP2', stepPoly, topBaseY + stepH));
+    }
+    const span = stepRiserSpan(outer, axis, split);
+    if (span && Math.abs(stepH) >= 10) {
+      // 立面朝向主区（低侧视角）：stepH>0 时法线指向 -axis。
+      const dir = stepH >= 0 ? -1 : 1;
+      const normal: Vec3Mm =
+        axis === 'x' ? { x: dir, y: 0, z: 0 } : { x: 0, y: 0, z: dir };
+      const uAxis: Vec3Mm = { x: normal.z, y: 0, z: -normal.x };
+      const mid = (span.min + span.max) / 2;
+      surfaces.push({
+        id: 'RISER',
+        kind: 'side',
+        segmentIndex: 0,
+        origin:
+          axis === 'x'
+            ? { x: split, y: topBaseY - 4 + stepH / 2, z: mid }
+            : { x: mid, y: topBaseY - 4 + stepH / 2, z: split },
+        uAxis,
+        vAxis: { x: 0, y: 1, z: 0 },
+        normal,
+        uMin: -(span.max - span.min) / 2,
+        uMax: (span.max - span.min) / 2,
+        vMin: -Math.abs(stepH) / 2,
+        vMax: Math.abs(stepH) / 2,
+        lengthMm: span.max - span.min,
+      });
+    }
+  } else if (lidCfg.type === 'dome') {
+    const rect = domeRect(lidCfg)!;
+    surfaces.push(
+      topSurface('TOP', outer, topBaseY, [
+        { uMin: rect.xMin, uMax: rect.xMax, vMin: -rect.zMax, vMax: -rect.zMin },
+      ]),
+    );
+    surfaces.push(
+      topSurface(
+        'DOME',
+        [
+          { x: rect.xMin, z: rect.zMin },
+          { x: rect.xMax, z: rect.zMin },
+          { x: rect.xMax, z: rect.zMax },
+          { x: rect.xMin, z: rect.zMax },
+        ],
+        topBaseY + rect.heightMm,
+      ),
+    );
+  } else {
+    surfaces.push(topSurface('TOP', outer, topBaseY));
+  }
   surfaces.push({
     id: 'BOTTOM',
     kind: 'bottom',
@@ -259,8 +336,9 @@ export function normalizeComponents(
   components: EnclosureComponentInstance[],
   enclosure: EnclosureDims,
   outline?: OutlinePoint[],
+  lid?: LidConfig,
 ): EnclosureComponentInstance[] {
-  const surfaces = deriveSurfaces(enclosure, outline);
+  const surfaces = deriveSurfaces(enclosure, outline, lid);
   return components.map((c) => {
     const surf = resolveComponentSurface(c, surfaces);
     const face = surfaceToLegacyFace(surf);
@@ -332,6 +410,18 @@ export function fitsOnSurface(
   ) {
     return false;
   }
+  if (surf.holes) {
+    for (const hole of surf.holes) {
+      if (
+        u + sizeMm.w / 2 > hole.uMin &&
+        u - sizeMm.w / 2 < hole.uMax &&
+        v + sizeMm.h / 2 > hole.vMin &&
+        v - sizeMm.h / 2 < hole.vMax
+      ) {
+        return false;
+      }
+    }
+  }
   if (surf.polygon) {
     const corners: Array<[number, number]> = [
       [u - sizeMm.w / 2, v - sizeMm.h / 2],
@@ -358,6 +448,9 @@ const LEGACY_FACE_NAME: Record<string, string> = {
 
 /** UI 标注：侧壁 S3 · 前面 · 430mm / 顶盖。 */
 export function surfaceLabel(surf: EnclosureSurface): string {
+  if (surf.id === 'TOP2') return '阶梯盖·阶梯区顶面';
+  if (surf.id === 'DOME') return '凸盖顶面';
+  if (surf.id === 'RISER') return '阶梯立面';
   if (surf.kind === 'top') return '顶盖';
   if (surf.kind === 'bottom') return '底面';
   const dir = surf.legacyFace ? ` · ${LEGACY_FACE_NAME[surf.legacyFace]}` : '';

@@ -32,6 +32,7 @@ import {
   EnclosureFace,
   EnclosureShape,
   GridPattern,
+  LidConfig,
   ManualBusbarLink,
   PackStats,
   VisibilityConfig,
@@ -50,6 +51,7 @@ import {
   surfaceLabel,
 } from '../utils/surfaces';
 import { ThermalBusbarEstimate } from '../utils/packEngineering';
+import { normalizeLid } from '../utils/lid';
 import {
   componentAutoCutoutEnabled,
   describeComponentCutouts,
@@ -86,6 +88,8 @@ interface InspectorDrawerProps {
   onChangeEnclosure: (dims: EnclosureDims) => void;
   enclosureShape: EnclosureShape;
   outline?: import('../types/pack').OutlinePoint[];
+  lid?: LidConfig;
+  onChangeLid?: (lid: LidConfig) => void;
   keepOutCount?: number;
   onOpenOutlineEditor?: () => void;
   onChangeEnclosureShape: (s: EnclosureShape) => void;
@@ -195,7 +199,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
 
   const { stats, clearance, selectedCell, components, componentValidations, selectedComponentId } = props;
   const selectedComp = components.find((c) => c.id === selectedComponentId) ?? null;
-  const surfaces = mountableSurfaces(deriveSurfaces(props.enclosure, props.outline));
+  const surfaces = mountableSurfaces(deriveSurfaces(props.enclosure, props.outline, props.lid));
   const effectiveTargetSurfaceId =
     surfaces.find((x) => x.id === targetSurfaceId)?.id ??
     surfaces.find((x) => x.legacyFace === 'front')?.id ??
@@ -307,6 +311,144 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                 打开自由多边形编辑器（L/T/U/任意形状 + 禁布区）
               </button>
               <p className="text-[11.5px] leading-relaxed text-[#94a3b8]">俯视拖顶点改形状，可一键按轮廓自动填充排布；越界与压禁布区会在体检中报警并可点击定位。</p>
+            </div>
+
+
+            {/* Lid type: flat / stepped / dome */}
+            <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-[#111827]">盖型</span>
+                <span className="text-[11.5px] text-[#64748b]">法兰沉头 M4</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'flat', label: '平盖', desc: '平齐合箱' },
+                    { id: 'stepped', label: '阶梯盖', desc: '高低两区' },
+                    { id: 'dome', label: '凸盖', desc: '局部凸包' },
+                  ] as const
+                ).map((opt) => {
+                  const lid = normalizeLid(props.lid);
+                  const active = lid.type === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        props.onChangeLid?.(
+                          opt.id === 'flat'
+                            ? { type: 'flat' }
+                            : opt.id === 'stepped'
+                              ? { type: 'stepped', stepAxis: 'x', stepSplitMm: 0, stepHeightMm: 45 }
+                              : {
+                                  type: 'dome',
+                                  domeCenterXMm: 0,
+                                  domeCenterZMm: 0,
+                                  domeWidthMm: Math.round(props.enclosure.innerW * 0.55),
+                                  domeDepthMm: Math.round(props.enclosure.innerD * 0.6),
+                                  domeHeightMm: 45,
+                                },
+                        )
+                      }
+                      className={`flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                        active
+                          ? 'border-[#93c5fd] bg-[#eef4ff] text-[#1d4ed8]'
+                          : 'border-[#d8e0e8] bg-white text-[#475668] hover:border-[#b8c4d4]'
+                      }`}
+                    >
+                      <span className="text-xs font-semibold">{opt.label}</span>
+                      <span className="mt-0.5 text-[11.5px] text-[#64748b]">{opt.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {normalizeLid(props.lid).type === 'stepped' &&
+                (() => {
+                  const lid = normalizeLid(props.lid);
+                  const axis = lid.stepAxis ?? 'x';
+                  const span = axis === 'x' ? props.enclosure.innerW : props.enclosure.innerD;
+                  return (
+                    <div className="space-y-2.5">
+                      <div className="flex gap-1.5">
+                        {(['x', 'z'] as const).map((a) => (
+                          <button
+                            key={a}
+                            type="button"
+                            onClick={() => props.onChangeLid?.({ ...lid, stepAxis: a, stepSplitMm: 0 })}
+                            className={`flex-1 rounded-md border px-2 py-1 text-xs ${axis === a ? 'border-[#93c5fd] bg-[#eef4ff] font-semibold text-[#1d4ed8]' : 'border-[#d8e0e8] text-[#475668]'}`}
+                          >
+                            沿 {a.toUpperCase()} 分割
+                          </button>
+                        ))}
+                      </div>
+                      {(
+                        [
+                          { key: 'stepSplitMm', label: '分割位置', min: -Math.round(span / 2) + 30, max: Math.round(span / 2) - 30 },
+                          { key: 'stepHeightMm', label: '阶梯高度差（负=降低）', min: -100, max: 120 },
+                        ] as const
+                      ).map((item) => (
+                        <div key={item.key} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-[#475569]">{item.label}</span>
+                            <span className="font-mono-num font-medium text-[#111827]">
+                              {Math.round(lid[item.key] ?? 0)} mm
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={item.min}
+                            max={item.max}
+                            step={5}
+                            value={Math.round(lid[item.key] ?? 0)}
+                            onChange={(e) => props.onChangeLid?.({ ...lid, [item.key]: Number(e.target.value) })}
+                            className="cad-slider w-full"
+                          />
+                        </div>
+                      ))}
+                      <p className="text-[11.5px] leading-relaxed text-[#94a3b8]">
+                        组件可拖到阶梯区顶面（TOP2）与立面；低区电芯净高不足会在体检中报警定位。
+                      </p>
+                    </div>
+                  );
+                })()}
+              {normalizeLid(props.lid).type === 'dome' &&
+                (() => {
+                  const lid = normalizeLid(props.lid);
+                  return (
+                    <div className="space-y-2.5">
+                      {(
+                        [
+                          { key: 'domeCenterXMm', label: '凸包中心 U（X）', min: -Math.round(props.enclosure.innerW / 2), max: Math.round(props.enclosure.innerW / 2) },
+                          { key: 'domeCenterZMm', label: '凸包中心 V（Z）', min: -Math.round(props.enclosure.innerD / 2), max: Math.round(props.enclosure.innerD / 2) },
+                          { key: 'domeWidthMm', label: '凸包宽度', min: 80, max: Math.round(props.enclosure.innerW) },
+                          { key: 'domeDepthMm', label: '凸包深度', min: 80, max: Math.round(props.enclosure.innerD) },
+                          { key: 'domeHeightMm', label: '凸起高度', min: 10, max: 140 },
+                        ] as const
+                      ).map((item) => (
+                        <div key={item.key} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-[#475569]">{item.label}</span>
+                            <span className="font-mono-num font-medium text-[#111827]">
+                              {Math.round(lid[item.key] ?? 0)} mm
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={item.min}
+                            max={item.max}
+                            step={5}
+                            value={Math.round(lid[item.key] ?? 0)}
+                            onChange={(e) => props.onChangeLid?.({ ...lid, [item.key]: Number(e.target.value) })}
+                            className="cad-slider w-full"
+                          />
+                        </div>
+                      ))}
+                      <p className="text-[11.5px] leading-relaxed text-[#94a3b8]">
+                        组件/贴标可拖到凸盖顶面；凸包下方平盖区为禁布，冲突会红框报警。
+                      </p>
+                    </div>
+                  );
+                })()}
             </div>
 
             {/* Inner dimensions + Auto-fit */}

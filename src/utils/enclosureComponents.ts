@@ -8,6 +8,7 @@ import {
   EnclosureComponentValidation,
   EnclosureDims,
   EnclosureFace,
+  LidConfig,
   OutlinePoint,
 } from '../types/pack';
 import {
@@ -395,9 +396,10 @@ export function validateEnclosureComponents(
   cells: CellInstance[],
   cellSpec: CellSpec,
   outline?: OutlinePoint[],
+  lid?: LidConfig,
 ): Record<string, EnclosureComponentValidation> {
   const result: Record<string, EnclosureComponentValidation> = {};
-  const surfaces = deriveSurfaces(enclosure, outline);
+  const surfaces = deriveSurfaces(enclosure, outline, lid);
   const wall = Math.max(2, enclosure.wallT);
   const r = cellSpec.diameterMm / 2;
 

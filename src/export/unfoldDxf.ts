@@ -20,14 +20,18 @@
  * mirror horizontally versus this flat view; u sign is kept as-is here,
  * so asymmetric cutouts on those faces should be verified before cutting.
  */
-import type { CutoutFace, EnclosureCutout, EnclosureDims, OutlinePoint } from '../types/pack';
+import type { CutoutFace, EnclosureCutout, EnclosureDims, LidConfig, OutlinePoint } from '../types/pack';
+import { domeRect, normalizeLid, stepRiserSpan } from '../utils/lid';
 import { isSimplePolygon } from '../utils/outline';
+import { offsetOutlineMm } from '../utils/surfaces';
 
 export interface UnfoldOptions {
   bendRadiusMm?: number;
   kFactor?: number;
   /** Free-polygon inner footprint; when valid, exports the irregular pattern below. */
   outline?: OutlinePoint[];
+  /** 盖型；非平盖时附盖板参考展开（投影+立面/围边条，参考口径） */
+  lid?: LidConfig;
 }
 
 interface Panel {
@@ -103,7 +107,7 @@ function cutoutEntities(cut: EnclosureCutout, panel: Panel): string {
  * 为面片口径 v=-z，落板时取反。底面两种口径同为 v=z，不换算。
  */
 function plateV(cut: EnclosureCutout): number {
-  return cut.surfaceId === 'TOP' ? -cut.v : cut.v;
+  return cut.surfaceId === 'TOP' || cut.surfaceId === 'TOP2' || cut.surfaceId === 'DOME' ? -cut.v : cut.v;
 }
 
 function cutoutAt(cut: EnclosureCutout, cx: number, cy: number, mirrorX: boolean): string {
@@ -421,6 +425,7 @@ function buildIrregularUnfoldDxf(
   };
   let unmapped = 0;
   for (const cut of cutouts) {
+    if (cut.surfaceId === 'RISER') continue; // 落盖板参考图立面条
     // 面片口径开孔：surfaceId=S<n> 直接落到对应展开段（u 自段中心、沿 uAxis=-边向）
     if (cut.surfaceId && /^S\d+$/.test(cut.surfaceId)) {
       const seg = segments[Number(cut.surfaceId.slice(1)) - 1];
@@ -586,6 +591,7 @@ function buildOnePieceUnfoldDxf(
   };
   let unmapped = 0;
   for (const cut of cutouts) {
+    if (cut.surfaceId === 'RISER') continue; // 落盖板参考图立面条
     if (cut.face === 'bottom') {
       out += cutoutAt(cut, cut.u + ox, plateV(cut) + oy, false);
       continue;
@@ -671,7 +677,129 @@ function buildOnePieceUnfoldDxf(
   return out;
 }
 
+
+/**
+ * 盖板参考展开（阶梯盖/凸盖，参考口径）：盖面投影 + 分割线/凸包轮廓 +
+ * 立面/围边展开条。顶面孔（TOP/TOP2/DOME）已按投影落在主图 TOP 板，
+ * 立面孔（RISER）落在此条带。折弯扣除/焊接方式由钣金厂按折弯表复核，
+ * 不是直接下料图——与主展开图同一参考口径声明。
+ */
+function lidReferenceEntities(
+  dims: EnclosureDims,
+  cutouts: EnclosureCutout[],
+  opts: UnfoldOptions,
+): string {
+  const lid = normalizeLid(opts.lid);
+  if (lid.type === 'flat') return '';
+  const t = dims.wallT;
+  const outer: OutlinePoint[] =
+    opts.outline && isSimplePolygon(opts.outline)
+      ? offsetOutlineMm(opts.outline, Math.max(2, t))
+      : [
+          { x: -dims.innerW / 2 - t, z: -dims.innerD / 2 - t },
+          { x: dims.innerW / 2 + t, z: -dims.innerD / 2 - t },
+          { x: dims.innerW / 2 + t, z: dims.innerD / 2 + t },
+          { x: -dims.innerW / 2 - t, z: dims.innerD / 2 + t },
+        ];
+  const xs = outer.map((p) => p.x);
+  const zs = outer.map((p) => p.z);
+  const minX = Math.min(...xs);
+  const minZ = Math.min(...zs);
+  const ox = -minX;
+  const oy = -1600 - minZ; // 放在主图下方独立区域
+  const labelH = 12;
+  let out = '';
+  out += polyline('OUTLINE', outer.map((p) => [p.x + ox, p.z + oy] as [number, number]));
+  const centroid = polygonCentroid(outer);
+  if (lid.type === 'stepped') {
+    const axis = lid.stepAxis ?? 'x';
+    const split = lid.stepSplitMm ?? 0;
+    const stepH = lid.stepHeightMm ?? 0;
+    const span = stepRiserSpan(outer, axis, split);
+    if (span) {
+      const a: [number, number] =
+        axis === 'x' ? [split + ox, span.min + oy] : [span.min + ox, split + oy];
+      const b: [number, number] =
+        axis === 'x' ? [split + ox, span.max + oy] : [span.max + ox, split + oy];
+      out += line('BEND', a[0], a[1], b[0], b[1]);
+      // 立面展开条：长 = 交段长，高 = |高度差|
+      const stripW = span.max - span.min;
+      const stripH = Math.abs(stepH);
+      const sx = ox + minX;
+      const sy = oy + minZ - stripH - 40;
+      out += polyline('OUTLINE', [
+        [sx, sy],
+        [sx + stripW, sy],
+        [sx + stripW, sy + stripH],
+        [sx, sy + stripH],
+      ]);
+      out += text('TEXT', sx + stripW / 2, sy + stripH / 2, labelH * 0.8, `RISER ${n(stripW)} x ${n(stripH)}`);
+      for (const cut of cutouts.filter((c) => c.surfaceId === 'RISER')) {
+        out += cutoutAt(cut, sx + stripW / 2 + cut.u, sy + stripH / 2 + cut.v, false);
+      }
+    }
+    out += text(
+      'TEXT',
+      centroid.x + ox,
+      centroid.z + oy,
+      labelH,
+      `STEPPED LID axis ${axis.toUpperCase()} split ${n(split)} step ${n(stepH)}`,
+    );
+  } else {
+    const rect = domeRect(lid)!;
+    out += polyline('BEND', [
+      [rect.xMin + ox, rect.zMin + oy],
+      [rect.xMax + ox, rect.zMin + oy],
+      [rect.xMax + ox, rect.zMax + oy],
+      [rect.xMin + ox, rect.zMax + oy],
+    ]);
+    const stripW = 2 * (rect.xMax - rect.xMin + (rect.zMax - rect.zMin));
+    const stripH = rect.heightMm;
+    const sx = ox + minX;
+    const sy = oy + minZ - stripH - 40;
+    out += polyline('OUTLINE', [
+      [sx, sy],
+      [sx + stripW, sy],
+      [sx + stripW, sy + stripH],
+      [sx, sy + stripH],
+    ]);
+    // 围边四边折弯线
+    let acc = sx;
+    for (const segLen of [rect.xMax - rect.xMin, rect.zMax - rect.zMin, rect.xMax - rect.xMin]) {
+      acc += segLen;
+      out += line('BEND', acc, sy, acc, sy + stripH);
+    }
+    out += text('TEXT', sx + stripW / 2, sy + stripH / 2, labelH * 0.8, `DOME SKIRT ${n(stripW)} x ${n(stripH)}`);
+    out += text(
+      'TEXT',
+      centroid.x + ox,
+      centroid.z + oy,
+      labelH,
+      `DOME LID ${n(rect.xMax - rect.xMin)} x ${n(rect.zMax - rect.zMin)} h ${n(rect.heightMm)}`,
+    );
+  }
+  out += text(
+    'TEXT',
+    centroid.x + ox,
+    oy + minZ - 24,
+    labelH * 0.8,
+    'LID REFERENCE ONLY: TOP/TOP2/DOME HOLES ON MAIN TOP PLATE PROJECTION, VERIFY BEND/WELD BEFORE CUTTING',
+  );
+  return out;
+}
+
 export function buildUnfoldDxf(
+  dims: EnclosureDims,
+  cutouts: EnclosureCutout[] = [],
+  opts: UnfoldOptions = {},
+): string {
+  const base = buildUnfoldDxfBase(dims, cutouts, opts);
+  const lidEntities = lidReferenceEntities(dims, cutouts, opts);
+  if (!lidEntities) return base;
+  return base.replace(/0\nENDSEC\n0\nEOF\n?$/, '') + lidEntities + pair(0, 'ENDSEC') + pair(0, 'EOF');
+}
+
+function buildUnfoldDxfBase(
   dims: EnclosureDims,
   cutouts: EnclosureCutout[] = [],
   opts: UnfoldOptions = {},
@@ -729,6 +857,7 @@ export function buildUnfoldDxf(
 
   // Cutouts on their panels.
   for (const cut of cutouts) {
+    if (cut.surfaceId === 'RISER') continue; // 落盖板参考图立面条
     const panel = byFace.get(cut.face);
     if (panel) out += cutoutEntities(cut, panel);
   }

@@ -5,6 +5,7 @@ import { buildUnfoldDxf } from './unfoldDxf';
 import { makeZip } from './zipStore';
 import { effectiveCutouts } from '../utils/componentCutouts';
 import { normalizeComponents } from '../utils/surfaces';
+import { domeRect, normalizeLid } from '../utils/lid';
 
 export function downloadBlob(data: BlobPart, filename: string, type: string): void {
   const url = URL.createObjectURL(new Blob([data], { type }));
@@ -27,9 +28,48 @@ interface Box {
 /** Enclosure as 6 sheet boxes (bottom, lid, 4 walls), Y-up, origin at inner floor center. */
 export function enclosureBoxes(snap: PackSnapshot): Box[] {
   const { innerW: w, innerD: d, innerH: h, wallT: t } = snap.enclosure;
+  const lid = normalizeLid(snap.lid);
+  const lidBoxes: Box[] = [];
+  if (lid.type === 'stepped') {
+    const axis = lid.stepAxis ?? 'x';
+    const split = lid.stepSplitMm ?? 0;
+    const stepH = lid.stepHeightMm ?? 0;
+    if (axis === 'x') {
+      const mainW = split + w / 2 + t;
+      const stepW = w / 2 + t - split;
+      lidBoxes.push(
+        { cx: -w / 2 - t + mainW / 2, cy: h + t / 2, cz: 0, w: mainW, h: t, d: d + 2 * t },
+        { cx: split + stepW / 2, cy: h + stepH + t / 2, cz: 0, w: stepW, h: t, d: d + 2 * t },
+        { cx: split, cy: h + stepH / 2, cz: 0, w: t, h: Math.abs(stepH), d: d + 2 * t },
+      );
+    } else {
+      const mainD = split + d / 2 + t;
+      const stepD = d / 2 + t - split;
+      lidBoxes.push(
+        { cx: 0, cy: h + t / 2, cz: -d / 2 - t + mainD / 2, w: w + 2 * t, h: t, d: mainD },
+        { cx: 0, cy: h + stepH + t / 2, cz: split + stepD / 2, w: w + 2 * t, h: t, d: stepD },
+        { cx: 0, cy: h + stepH / 2, cz: split, w: w + 2 * t, h: Math.abs(stepH), d: t },
+      );
+    }
+  } else if (lid.type === 'dome') {
+    const rect = domeRect(lid)!;
+    lidBoxes.push(
+      { cx: 0, cy: h + t / 2, cz: 0, w: w + 2 * t, h: t, d: d + 2 * t },
+      {
+        cx: (rect.xMin + rect.xMax) / 2,
+        cy: h + t + rect.heightMm / 2,
+        cz: (rect.zMin + rect.zMax) / 2,
+        w: rect.xMax - rect.xMin,
+        h: rect.heightMm,
+        d: rect.zMax - rect.zMin,
+      },
+    );
+  } else {
+    lidBoxes.push({ cx: 0, cy: h + t / 2, cz: 0, w: w + 2 * t, h: t, d: d + 2 * t });
+  }
   return [
     { cx: 0, cy: -t / 2, cz: 0, w: w + 2 * t, h: t, d: d + 2 * t },
-    { cx: 0, cy: h + t / 2, cz: 0, w: w + 2 * t, h: t, d: d + 2 * t },
+    ...lidBoxes,
     { cx: 0, cy: h / 2, cz: -d / 2 - t / 2, w: w + 2 * t, h, d: t },
     { cx: 0, cy: h / 2, cz: d / 2 + t / 2, w: w + 2 * t, h, d: t },
     { cx: -w / 2 - t / 2, cy: h / 2, cz: 0, w: t, h, d },
@@ -113,11 +153,12 @@ export function exportStep(snap: PackSnapshot, spec: CellSpec, label: string): v
 }
 
 export function exportUnfoldDxf(snap: PackSnapshot, label: string): void {
-  const comps = normalizeComponents(snap.components ?? [], snap.enclosure, snap.outline);
+  const comps = normalizeComponents(snap.components ?? [], snap.enclosure, snap.outline, snap.lid);
   const dxf = buildUnfoldDxf(snap.enclosure, effectiveCutouts(snap, comps), {
     bendRadiusMm: Math.max(1, snap.enclosure.wallT),
     kFactor: 0.44,
     outline: snap.outline,
+    lid: snap.lid,
   });
   downloadBlob(dxf, `OpenPack_钣金展开_${label}.dxf`, 'application/dxf');
 }

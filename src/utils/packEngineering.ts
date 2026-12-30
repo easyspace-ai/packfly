@@ -9,12 +9,15 @@ import {
   EnclosureCutout,
   EnclosureDims,
   KeepOutZone,
+  LidConfig,
   OutlinePoint,
   PackSnapshot,
   PackStats,
 } from '../types/pack';
 import { COMPONENT_SPECS, getComponentVariant, getEffectiveSpec } from './enclosureComponents';
-import { computeBusbarSegments, getCellFootprintMm, getSeriesColor, round2 } from './packMath';
+import { computeBusbarSegments, getCellFootprintMm, getLayerStepMm, getSeriesColor, round2 } from './packMath';
+import { lidDescription, lidExtraAreaMm2, lidHeightAt, normalizeLid, validateLid } from './lid';
+import { effectiveOutline, offsetOutlineMm } from './surfaces';
 import { cellFitsOutline, isSimplePolygon, polygonArea } from './outline';
 import type { PriceOverrides } from '../data/prices';
 
@@ -143,6 +146,8 @@ export function runDfmAudit(params: {
   keepOuts?: KeepOutZone[];
   /** 生效开孔（手动 + 组件自动孔，已校验 conflict）；提供时新增开孔检查 */
   cutouts?: EnclosureCutout[];
+  /** 盖型；非平盖时新增盖型几何 + 区域净高检查 */
+  lid?: LidConfig;
 }): DfmCheckItem[] {
   const {
     cells,
@@ -296,6 +301,53 @@ export function runDfmAudit(params: {
     });
   }
 
+
+  // 6c. Lid geometry (stepped / dome) + regional net-height
+  if (params.lid && normalizeLid(params.lid).type !== 'flat') {
+    const innerPoly = effectiveOutline(enclosure, params.outline);
+    const issues = validateLid(params.lid, innerPoly, enclosure.innerH);
+    const fp = getCellFootprintMm(spec);
+    const hw = fp.w / 2;
+    const hd = fp.d / 2;
+    const tightIds: string[] = [];
+    let minAllow = Infinity;
+    for (const c of cells) {
+      const cellTop = spec.heightMm + (c.layerIndex ?? 0) * getLayerStepMm(spec) + 12;
+      const delta = Math.min(
+        lidHeightAt(params.lid, c.x - hw, c.z - hd),
+        lidHeightAt(params.lid, c.x + hw, c.z - hd),
+        lidHeightAt(params.lid, c.x - hw, c.z + hd),
+        lidHeightAt(params.lid, c.x + hw, c.z + hd),
+      );
+      const allow = enclosure.innerH + delta - cellTop;
+      if (allow < minAllow) minAllow = allow;
+      if (allow < 0) tightIds.push(c.id);
+    }
+    const failIssues = issues.filter((i) => i.level === 'fail');
+    const warnIssues = issues.filter((i) => i.level === 'warn');
+    const desc = lidDescription(params.lid);
+    items.push({
+      id: 'lid_geometry',
+      category: '箱体与开孔',
+      title: '盖型几何与区域净高',
+      detail:
+        failIssues.length > 0
+          ? `${desc}。${failIssues.map((i) => i.message).join('；')}`
+          : tightIds.length > 0
+            ? `${desc}。${tightIds.length} 支电芯在盖面低区净高不足（最小顶余量 ${minAllow.toFixed(1)} mm，含支架/汇流排 12mm 预留），请移入高区、加大阶梯/凸起或增高内高。`
+            : warnIssues.length > 0
+              ? `${desc}。${warnIssues.map((i) => i.message).join('；')}区域最小顶余量 ${Number.isFinite(minAllow) ? minAllow.toFixed(1) : '—'} mm。`
+              : `${desc}。区域净高校验通过，最小顶余量 ${Number.isFinite(minAllow) ? minAllow.toFixed(1) : '—'} mm（含 12mm 预留）。`,
+      status:
+        failIssues.length > 0 || tightIds.length > 0
+          ? 'fail'
+          : warnIssues.length > 0 || minAllow < 8
+            ? 'warn'
+            : 'pass',
+      cellIds: tightIds.length > 0 ? tightIds : undefined,
+    });
+  }
+
   // 7. Swelling clearance (worst-case envelope growth vs inner cavity)
   const defaultSwelling: Record<CellSpec['form'], number> = {
     prismatic: 3,
@@ -388,6 +440,9 @@ export function computeBom(params: {
   loadCurrentA: number;
   prices?: PriceOverrides;
   holderUnitPriceCny?: number;
+  /** 盖型；非平盖时盖板展开面积增量计入箱体材料 */
+  lid?: LidConfig;
+  outline?: OutlinePoint[];
 }): BomSummary {
   const { cells, spec, enclosure, busbarConfig, components, stats, loadCurrentA } = params;
   const items: BomLineItem[] = [];
@@ -495,14 +550,25 @@ export function computeBom(params: {
   const ow = enclosure.innerW + enclosure.wallT * 2;
   const od = enclosure.innerD + enclosure.wallT * 2;
   const oh = enclosure.innerH + enclosure.wallT * 2;
-  const shellAreaM2 = (2 * (ow * od + ow * oh + od * oh)) / 1_000_000;
+  const lidExtraM2 =
+    params.lid && normalizeLid(params.lid).type !== 'flat'
+      ? lidExtraAreaMm2(
+          params.lid,
+          offsetOutlineMm(effectiveOutline(enclosure, params.outline), Math.max(2, enclosure.wallT)),
+        ) / 1_000_000
+      : 0;
+  const shellAreaM2 = (2 * (ow * od + ow * oh + od * oh)) / 1_000_000 + lidExtraM2;
   const shellKg = round2(shellAreaM2 * (enclosure.wallT / 1000) * 2700);
-  const shellPrice = round2(95 + shellKg * 46);
+  const shellPrice = round2(95 + shellKg * 46 + (lidExtraM2 > 0 ? 18 : 0));
   items.push({
     id: 'bom_shell',
     category: '箱体与密封',
     name: '铝合金钣金箱体 + 顶盖 + 胶条',
-    spec: `外尺寸 ${Math.round(ow)}×${Math.round(od)}×${Math.round(oh)} mm · 壁厚 ${enclosure.wallT}mm`,
+    spec:
+      `外尺寸 ${Math.round(ow)}×${Math.round(od)}×${Math.round(oh)} mm · 壁厚 ${enclosure.wallT}mm` +
+      (lidExtraM2 > 0
+        ? ` · ${lidDescription(params.lid)}，盖板展开增量 ${(lidExtraM2 * 1_000_000).toFixed(0)} mm²（参考口径）`
+        : ''),
     qty: 1,
     unit: '套',
     unitPriceCny: shellPrice,

@@ -277,8 +277,9 @@ export default function App() {
         snapshot.components ?? createDefaultComponents(),
         snapshot.enclosure,
         snapshot.outline,
+        snapshot.lid,
       ),
-    [snapshot.components, snapshot.enclosure, snapshot.outline],
+    [snapshot.components, snapshot.enclosure, snapshot.outline, snapshot.lid],
   );
   // 生效开孔 = 手动开孔 + 组件自动开孔（派生，拖动/换规格实时跟随）
   const validatedCutouts = useMemo<EnclosureCutout[]>(
@@ -288,13 +289,14 @@ export default function App() {
         snapshot.enclosure,
         snapshot.outline,
         components,
+        snapshot.lid,
       ),
     [snapshot, components],
   );
 
   const clearance = useMemo(
-    () => evaluateClearances(snapshot.cells, spec, snapshot.enclosure, snapshot.outline, snapshot.keepOuts),
-    [snapshot.cells, spec, snapshot.enclosure, snapshot.outline, snapshot.keepOuts],
+    () => evaluateClearances(snapshot.cells, spec, snapshot.enclosure, snapshot.outline, snapshot.keepOuts, snapshot.lid),
+    [snapshot.cells, spec, snapshot.enclosure, snapshot.outline, snapshot.keepOuts, snapshot.lid],
   );
 
   const stats = useMemo(
@@ -310,8 +312,9 @@ export default function App() {
         snapshot.cells,
         spec,
         snapshot.outline,
+        snapshot.lid,
       ),
-    [components, snapshot.enclosure, snapshot.cells, spec, snapshot.outline],
+    [components, snapshot.enclosure, snapshot.cells, spec, snapshot.outline, snapshot.lid],
   );
 
   const thermal = useMemo(
@@ -336,6 +339,7 @@ export default function App() {
         outline: snapshot.outline,
         keepOuts: snapshot.keepOuts,
         cutouts: validatedCutouts,
+        lid: snapshot.lid,
       }),
     [
       snapshot.cells,
@@ -364,6 +368,8 @@ export default function App() {
         loadCurrentA,
         prices,
         holderUnitPriceCny: snapshot.holder?.unitPriceCny,
+        lid: snapshot.lid,
+        outline: snapshot.outline,
       }),
     [snapshot.cells, spec, snapshot.enclosure, busbarConfig, components, stats, loadCurrentA, prices, snapshot.holder],
   );
@@ -600,7 +606,7 @@ export default function App() {
   const handleAddComponent = useCallback(
     (type: EnclosureComponentType, surfaceId: string, variantId?: string) => {
       const compSpec = COMPONENT_SPECS[type];
-      const surfaces = deriveSurfaces(snapshot.enclosure, snapshot.outline);
+      const surfaces = deriveSurfaces(snapshot.enclosure, snapshot.outline, snapshot.lid);
       const surf =
         surfaces.find((x) => x.id === surfaceId) ??
         surfaces.find((x) => x.id === legacyFaceToSurfaceId(surfaces, compSpec.defaultFace)) ??
@@ -631,7 +637,7 @@ export default function App() {
 
   const handleMoveComponent = useCallback(
     (id: string, surfaceId: string, u: number, v: number, commit: boolean) => {
-      const surfaces = deriveSurfaces(snapshot.enclosure, snapshot.outline);
+      const surfaces = deriveSurfaces(snapshot.enclosure, snapshot.outline, snapshot.lid);
       const surf = surfaces.find((x) => x.id === surfaceId);
       const nextComps = components.map((c) =>
         c.id === id
@@ -2475,6 +2481,8 @@ export default function App() {
                     onChangeEnclosure={(dims) => setSnapshot((prev) => ({ ...prev, enclosure: dims }))}
                     enclosureShape={enclosureShape}
                     outline={snapshot.outline}
+                    lid={snapshot.lid}
+                    onChangeLid={(lid) => setSnapshot((prev) => ({ ...prev, lid }))}
                     keepOutCount={snapshot.keepOuts?.length ?? 0}
                     onOpenOutlineEditor={() => setOutlineEditorOpen(true)}
                     onChangeEnclosureShape={handleChangeEnclosureShape}

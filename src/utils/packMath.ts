@@ -7,12 +7,14 @@ import {
   EnclosureDims,
   GridPattern,
   KeepOutZone,
+  LidConfig,
   OutlinePoint,
   PackSnapshot,
   PackStats,
   Polarity,
 } from '../types/pack';
 import { EXTRA_CELL_SPECS } from '../data/cellLibrary';
+import { lidHeightAt } from './lid';
 import { cellFitsOutline } from './outline';
 
 export const CELL_SPECS: Record<CellModelId, CellSpec> = {
@@ -307,6 +309,7 @@ export function evaluateClearances(
   enclosure: EnclosureDims,
   outline?: OutlinePoint[],
   keepOuts?: KeepOutZone[],
+  lid?: LidConfig,
 ): ClearanceReport {
   const fp = getCellFootprintMm(spec);
   const hw = fp.w / 2;
@@ -367,9 +370,25 @@ export function evaluateClearances(
     }
   }
 
-  // Account for bottom liner (4mm) + multi-layer stack + top holder & busbar clearance
+  // Account for bottom liner (4mm) + multi-layer stack + top holder & busbar clearance.
+  // 盖型净高按区域判定：每支电芯取其占面四角盖面高度的最小值（阶梯低区/凸盖外更紧）。
   const stackH = spec.heightMm + maxLayer * getLayerStepMm(spec);
-  const topAllowance = enclosure.innerH - (stackH + 12);
+  let topAllowance = enclosure.innerH - (stackH + 12);
+  if (lid && lid.type !== 'flat' && cells.length > 0) {
+    topAllowance = Infinity;
+    for (const c of cells) {
+      const cellTop = spec.heightMm + (c.layerIndex ?? 0) * getLayerStepMm(spec) + 12;
+      const cornerDelta = Math.min(
+        lidHeightAt(lid, c.x - hw, c.z - hd),
+        lidHeightAt(lid, c.x + hw, c.z - hd),
+        lidHeightAt(lid, c.x - hw, c.z + hd),
+        lidHeightAt(lid, c.x + hw, c.z + hd),
+      );
+      const allow = enclosure.innerH + cornerDelta - cellTop;
+      if (allow < topAllowance) topAllowance = allow;
+      if (allow < 0) outOfBoundsCellIds.add(c.id);
+    }
+  }
 
   if (cells.length === 0) {
     return {

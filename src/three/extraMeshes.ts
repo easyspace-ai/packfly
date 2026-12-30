@@ -5,6 +5,7 @@ import {
   EnclosureComponentInstance,
   EnclosureCutout,
   EnclosureDims,
+  LidConfig,
   OutlinePoint,
 } from '../types/pack';
 import { validateCutoutsSurface } from '../utils/componentCutouts';
@@ -213,8 +214,9 @@ export function validateCutouts(
   enclosure: EnclosureDims,
   outline?: OutlinePoint[],
   components: EnclosureComponentInstance[] = [],
+  lid?: LidConfig,
 ): EnclosureCutout[] {
-  return validateCutoutsSurface(cutouts, enclosure, outline, components);
+  return validateCutoutsSurface(cutouts, enclosure, outline, components, lid);
 }
 
 /**
@@ -225,8 +227,9 @@ export function buildCutoutsGroup(
   cutouts: EnclosureCutout[],
   enclosure: EnclosureDims,
   outline?: OutlinePoint[],
+  lid?: LidConfig,
 ): THREE.Group {
-  const surfaces = deriveSurfaces(enclosure, outline);
+  const surfaces = deriveSurfaces(enclosure, outline, lid);
   const group = new THREE.Group();
   const wall = Math.max(2, enclosure.wallT) * MM;
   const outW = enclosure.innerW * MM + wall * 2;

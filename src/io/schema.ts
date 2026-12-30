@@ -10,6 +10,8 @@ import type {
   EnclosureShape,
   GridPattern,
   KeepOutZone,
+  LidConfig,
+  LidType,
   ManualBusbarLink,
   OutlinePoint,
   PackSnapshot,
@@ -409,6 +411,35 @@ export function parsePackSnapshot(input: unknown): ParsePackSnapshotResult {
       ? undefined
       : parseArray(c, 'keepOuts', input.keepOuts, MAX_KEEP_OUTS, parseKeepOut);
 
+  // 盖型（可选，缺省平盖）：枚举 + 有限数值范围校验，未知子字段剥离
+  let lid: LidConfig | undefined;
+  if (input.lid !== undefined) {
+    if (!isObj(input.lid)) {
+      c.err('lid', '必须是对象');
+    } else {
+      const rawLid = input.lid as Obj;
+      const type = c.enum<LidType>('lid.type', rawLid.type, ['flat', 'stepped', 'dome']);
+      const optNum = (key: string, min: number, max: number) =>
+        rawLid[key] === undefined ? undefined : c.num(`lid.${key}`, rawLid[key], min, max);
+      if (type !== undefined) {
+        lid = { type };
+        if (rawLid.stepAxis !== undefined) {
+          lid.stepAxis = c.enum('lid.stepAxis', rawLid.stepAxis, ['x', 'z']);
+        }
+        lid.stepSplitMm = optNum('stepSplitMm', -MAX_COORD_MM, MAX_COORD_MM);
+        lid.stepHeightMm = optNum('stepHeightMm', -200, 200);
+        lid.domeCenterXMm = optNum('domeCenterXMm', -MAX_COORD_MM, MAX_COORD_MM);
+        lid.domeCenterZMm = optNum('domeCenterZMm', -MAX_COORD_MM, MAX_COORD_MM);
+        lid.domeWidthMm = optNum('domeWidthMm', 0, MAX_ENCLOSURE_MM);
+        lid.domeDepthMm = optNum('domeDepthMm', 0, MAX_ENCLOSURE_MM);
+        lid.domeHeightMm = optNum('domeHeightMm', 0, 300);
+        for (const k of Object.keys(lid) as Array<keyof LidConfig>) {
+          if (lid[k] === undefined) delete lid[k];
+        }
+      }
+    }
+  }
+
   // 参数化配置（可选）：customCell / bms / holder / wrap
   let customCell: PackSnapshot['customCell'];
   if (input.customCell !== undefined) {
@@ -525,7 +556,7 @@ export function parsePackSnapshot(input: unknown): ParsePackSnapshotResult {
   if (logoText !== undefined) snapshot.logoText = logoText;
   if (components !== undefined) {
     // 旧数据只有 face：迁移到面片口径（补 surfaceId，face 同步为派生值）
-    snapshot.components = normalizeComponents(components, enclosure, outline);
+    snapshot.components = normalizeComponents(components, enclosure, outline, lid);
   }
   if (cutouts !== undefined) snapshot.cutouts = cutouts;
   if (manualLinks !== undefined) snapshot.manualLinks = manualLinks;
@@ -535,5 +566,6 @@ export function parsePackSnapshot(input: unknown): ParsePackSnapshotResult {
   if (wrap !== undefined) snapshot.wrap = wrap;
   if (outline !== undefined) snapshot.outline = outline;
   if (keepOuts !== undefined) snapshot.keepOuts = keepOuts;
+  if (lid !== undefined) snapshot.lid = lid;
   return { ok: true, snapshot };
 }

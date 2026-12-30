@@ -19,6 +19,7 @@ import {
   EnclosureShape,
   GridPattern,
   InteractionMode,
+  LidConfig,
   PackStats,
   ProjectedLabel,
   VisibilityConfig,
@@ -73,6 +74,7 @@ import {
   SectionAxis,
 } from '../types/pack';
 import { getLayerStepMm } from '../utils/packMath';
+import { clipPolygonAxis, domeRect, lidHeightAt, normalizeLid, stepRiserSpan } from '../utils/lid';
 
 export interface PackViewportProps {
   cells: CellInstance[];
@@ -87,6 +89,7 @@ export interface PackViewportProps {
   logoText?: string;
   cutouts?: EnclosureCutout[];
   outline?: OutlinePoint[];
+  lid?: LidConfig;
   keepOuts?: KeepOutZone[];
   manualLinks?: ManualBusbarLink[];
   sectionAxis: SectionAxis;
@@ -1105,13 +1108,13 @@ export function PackViewport3D(props: PackViewportProps) {
     // Helper: build 6-face sheet-metal cutout previews (with red conflict state)
     function rebuildCutouts() {
       disposeGroup(cutoutsLayer);
-      const { cutouts, enclosure, enclosureMode, outline } = propsRef.current;
+      const { cutouts, enclosure, enclosureMode, outline, lid } = propsRef.current;
       cutoutsLayer.visible = enclosureMode !== 'hidden' && Boolean(cutouts && cutouts.length > 0);
       if (!cutoutsLayer.visible || !cutouts) {
         requestRender();
         return;
       }
-      cutoutsLayer.add(buildCutoutsGroup(cutouts, enclosure, outline));
+      cutoutsLayer.add(buildCutoutsGroup(cutouts, enclosure, outline, lid));
       requestRender();
     }
     rebuildCutoutsRef.current = rebuildCutouts;
@@ -1591,19 +1594,82 @@ export function PackViewport3D(props: PackViewportProps) {
             side: isCutaway ? THREE.DoubleSide : THREE.FrontSide,
           });
 
-      const lidPlateGeo = outline
-        ? createOutlinePlateGeometry(offsetPolygonMm(outline, Math.max(2, enclosure.wallT) + 7), 0.045)
-        : createBeveledPlateGeometry(outW + 0.14, outD + 0.14, 0.045, rOut + 0.04, 0.008, isChamfered);
-      const lidPlate = new THREE.Mesh(lidPlateGeo, lidMat);
-      lidPlate.castShadow = !isXray && !isSoftwareGl;
-      lidPlate.receiveShadow = true;
-      lidPlate.renderOrder = isXray ? 3 : 0;
-      lidLayer.add(lidPlate);
+      // Lid plate(s) by lid type: flat / stepped (two plates + riser) / dome (plate + boss)
+      const lidCfg = normalizeLid(propsRef.current.lid);
+      const lidBasePoly: Array<{ x: number; z: number }> = outline
+        ? offsetPolygonMm(outline, Math.max(2, enclosure.wallT) + 7)
+        : [
+            { x: -(enclosure.innerW / 2 + Math.max(2, enclosure.wallT) + 7), z: -(enclosure.innerD / 2 + Math.max(2, enclosure.wallT) + 7) },
+            { x: enclosure.innerW / 2 + Math.max(2, enclosure.wallT) + 7, z: -(enclosure.innerD / 2 + Math.max(2, enclosure.wallT) + 7) },
+            { x: enclosure.innerW / 2 + Math.max(2, enclosure.wallT) + 7, z: enclosure.innerD / 2 + Math.max(2, enclosure.wallT) + 7 },
+            { x: -(enclosure.innerW / 2 + Math.max(2, enclosure.wallT) + 7), z: enclosure.innerD / 2 + Math.max(2, enclosure.wallT) + 7 },
+          ];
+      const addLidPlate = (poly: Array<{ x: number; z: number }>, yOff: number) => {
+        if (poly.length < 3) return;
+        const geo = createOutlinePlateGeometry(poly, 0.045);
+        const plate = new THREE.Mesh(geo, lidMat);
+        plate.position.y = yOff;
+        plate.castShadow = !isXray && !isSoftwareGl;
+        plate.receiveShadow = true;
+        plate.renderOrder = isXray ? 3 : 0;
+        lidLayer.add(plate);
+        const eg = new THREE.EdgesGeometry(geo, 28);
+        const el = new THREE.LineSegments(eg, edgeMat);
+        el.position.y = yOff;
+        lidLayer.add(el);
+      };
+      if (lidCfg.type === 'stepped') {
+        const axis = lidCfg.stepAxis ?? 'x';
+        const split = lidCfg.stepSplitMm ?? 0;
+        const stepH = (lidCfg.stepHeightMm ?? 0) * MM;
+        addLidPlate(clipPolygonAxis(lidBasePoly, axis, split, 'le'), 0);
+        addLidPlate(clipPolygonAxis(lidBasePoly, axis, split, 'ge'), stepH);
+        const span = stepRiserSpan(lidBasePoly, axis, split);
+        if (span && Math.abs(stepH) > 0.01) {
+          const spanLen = (span.max - span.min) * MM;
+          const riserGeo =
+            axis === 'x'
+              ? new THREE.BoxGeometry(0.045, Math.abs(stepH) + 0.045, spanLen)
+              : new THREE.BoxGeometry(spanLen, Math.abs(stepH) + 0.045, 0.045);
+          const riser = new THREE.Mesh(riserGeo, lidMat);
+          const mid = ((span.min + span.max) / 2) * MM;
+          riser.position.set(
+            axis === 'x' ? split * MM : mid,
+            stepH / 2 + 0.022,
+            axis === 'x' ? mid : split * MM,
+          );
+          riser.castShadow = !isXray && !isSoftwareGl;
+          riser.receiveShadow = true;
+          lidLayer.add(riser);
+        }
+      } else if (lidCfg.type === 'dome') {
+        addLidPlate(lidBasePoly, 0);
+        const rect = domeRect(lidCfg)!;
+        const dw = (rect.xMax - rect.xMin) * MM;
+        const dd = (rect.zMax - rect.zMin) * MM;
+        const dh = rect.heightMm * MM;
+        const cx = ((rect.xMin + rect.xMax) / 2) * MM;
+        const cz = ((rect.zMin + rect.zMax) / 2) * MM;
+        // Dome skirt (围边) + top plate with slight crown bevel look
+        const skirt = new THREE.Mesh(new THREE.BoxGeometry(dw, dh, dd), lidMat);
+        skirt.position.set(cx, dh / 2, cz);
+        skirt.castShadow = !isXray && !isSoftwareGl;
+        skirt.receiveShadow = true;
+        lidLayer.add(skirt);
+        const domeTopGeo = createBeveledPlateGeometry(dw + 0.03, dd + 0.03, 0.045, 0.06, 0.008);
+        const domeTop = new THREE.Mesh(domeTopGeo, lidMat);
+        domeTop.position.set(cx, dh, cz);
+        domeTop.castShadow = !isXray && !isSoftwareGl;
+        domeTop.receiveShadow = true;
+        lidLayer.add(domeTop);
+        const domeEdge = new THREE.LineSegments(new THREE.EdgesGeometry(domeTopGeo, 28), edgeMat);
+        domeEdge.position.copy(domeTop.position);
+        lidLayer.add(domeEdge);
+      } else {
+        addLidPlate(lidBasePoly, 0);
+      }
 
-      const lidEdgeGeo = new THREE.EdgesGeometry(lidPlateGeo, 28);
-      lidLayer.add(new THREE.LineSegments(lidEdgeGeo, edgeMat));
-
-      if (!isXray && !outline) {
+      if (!isXray && !outline && lidCfg.type === 'flat') {
         // Subtle recessed stiffener panel on top of lid
         const panelGeo = createBeveledPlateGeometry(inW * 0.78, inD * 0.74, 0.018, 0.06, 0.005);
         const panelMesh = new THREE.Mesh(panelGeo, shellMat);
@@ -1673,7 +1739,7 @@ export function PackViewport3D(props: PackViewportProps) {
         );
         visibleScrews.forEach(([x, z], idx) => {
           _mat4.makeRotationY((idx * 2.399) % Math.PI);
-          _mat4.setPosition(x, 0.056, z);
+          _mat4.setPosition(x, 0.056 + lidHeightAt(propsRef.current.lid, x / MM, z / MM) * MM, z);
           screws.setMatrixAt(idx, _mat4);
         });
         screws.computeBoundingSphere();
@@ -1731,8 +1797,8 @@ export function PackViewport3D(props: PackViewportProps) {
     function rebuildSurfaceProxies() {
       disposeGroup(surfaceProxyLayer);
       surfaceProxies = [];
-      const { enclosure, outline, enclosureMode } = propsRef.current;
-      currentSurfaces = deriveSurfaces(enclosure, outline);
+      const { enclosure, outline, enclosureMode, lid } = propsRef.current;
+      currentSurfaces = deriveSurfaces(enclosure, outline, lid);
       if (enclosureMode === 'hidden') return;
       for (const surf of mountableSurfaces(currentSurfaces)) {
         const mat = new THREE.MeshBasicMaterial({
@@ -2673,13 +2739,14 @@ export function PackViewport3D(props: PackViewportProps) {
 
   useEffect(() => {
     rebuildCutoutsRef.current();
-  }, [props.cutouts, props.enclosure, props.enclosureMode, props.outline]);
+  }, [props.cutouts, props.enclosure, props.enclosureMode, props.outline, props.lid]);
 
   useEffect(() => {
     rebuildEnclosureRef.current();
   }, [
     props.enclosure,
     props.outline,
+    props.lid,
     props.keepOuts,
     props.enclosureMode,
     props.enclosureFinish,
@@ -2698,6 +2765,7 @@ export function PackViewport3D(props: PackViewportProps) {
     props.selectedComponentId,
     props.enclosure,
     props.outline,
+    props.lid,
     props.enclosureMode,
     props.stats,
   ]);

@@ -92,6 +92,33 @@ export type EnclosureFinish = 'silver' | 'charcoal' | 'steel_blue';
 
 export type EnclosureShape = 'standard' | 'chamfered' | 'rack';
 
+/**
+ * 盖型（参数化近似，不做任意多面体）：
+ * - flat 平盖·平齐合箱（旧工程缺省）
+ * - stepped 阶梯盖：沿 axis 在 splitMm 处分高低两区，axis 坐标 >= splitMm
+ *   的区域盖面抬高/降低 stepHeightMm（可正可负：局部抬高避让 / 降低贴合）
+ * - dome 随形凸盖：矩形凸包（中心 U/V + 尺寸 + 凸起高度），其余盖面平齐
+ */
+export type LidType = 'flat' | 'stepped' | 'dome';
+
+export interface LidConfig {
+  type: LidType;
+  /** 阶梯分割轴 */
+  stepAxis?: 'x' | 'z';
+  /** 阶梯分割位置（mm，相对箱体中心，沿 stepAxis） */
+  stepSplitMm?: number;
+  /** 阶梯区高度差（mm，可正可负，建议 ±10~±120） */
+  stepHeightMm?: number;
+  /** 凸盖中心（mm，相对箱体中心） */
+  domeCenterXMm?: number;
+  domeCenterZMm?: number;
+  /** 凸盖尺寸（mm） */
+  domeWidthMm?: number;
+  domeDepthMm?: number;
+  /** 凸盖凸起高度（mm，建议 10~120） */
+  domeHeightMm?: number;
+}
+
 export interface EnclosureColors {
   bodyHex: string;
   lidHex: string;
@@ -305,6 +332,8 @@ export interface PackSnapshot {
   wrap?: WrapConfig;
   /** Free-polygon footprint; absent = rectangle from enclosure dims */
   outline?: OutlinePoint[];
+  /** 盖型；缺省 = 平盖（旧工程兼容） */
+  lid?: LidConfig;
   keepOuts?: KeepOutZone[];
 }
 
