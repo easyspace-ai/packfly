@@ -8,6 +8,7 @@ import type {
   ParsedRequirement,
   Polarity,
 } from '../types/pack';
+import { generateLabelCode } from './compliance';
 import {
   CELL_SPECS,
   computePackStats,
@@ -451,6 +452,10 @@ export function generatePlan(
         tempProbes: 2,
       };
     })(),
+    useCase: req.useCase,
+    wrap: { epoxyMm: 0.5, foamMm: 2, filmMm: 0.2 },
+    // 唯一编码先生成占位码，合规检查会提示出厂前替换为正式编码
+    labelInfo: { code: generateLabelCode(new Date(), opts?.version ?? 1) },
     inquiryRef: opts?.inquiryId
       ? { inquiryId: opts.inquiryId, version: opts.version ?? 1, customerName: opts.customerName }
       : undefined,

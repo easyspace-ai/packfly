@@ -400,6 +400,20 @@ export interface Inquiry {
   timeline: InquiryEvent[];
 }
 
+/**
+ * 参数贴标标识字段（一车一池一码的编码预留）。
+ * 型号/规格/电量由方案自动填充；唯一编码可手填或按规则生成占位，
+ * 生产日期缺省取生成当天，厂家可手填。旧工程无此字段。
+ */
+export interface LabelInfo {
+  /** 唯一编码（一车一池一码预留；占位码须在出厂前替换为正式编码） */
+  code?: string;
+  /** 生产日期 YYYY-MM-DD；缺省 = 当天 */
+  productionDate?: string;
+  /** 生产厂家 */
+  manufacturer?: string;
+}
+
 /** 方案回挂询盘的引用（随工程导出/分享链接走，旧工程无此字段） */
 export interface InquiryRef {
   inquiryId: string;
@@ -433,6 +447,10 @@ export interface PackSnapshot {
   keepOuts?: KeepOutZone[];
   /** 由询盘生成的方案回挂引用；缺省 = 无询盘（旧工程兼容） */
   inquiryRef?: InquiryRef;
+  /** 参数贴标标识字段；缺省 = 未录入（合规检查会提示） */
+  labelInfo?: LabelInfo;
+  /** 用途场景（如 两轮车/储能/叉车）；缺省可由关联询盘推导，合规场景匹配用 */
+  useCase?: string;
 }
 
 export interface BusbarSegment {

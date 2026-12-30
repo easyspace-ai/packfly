@@ -363,11 +363,14 @@ export interface LabelParams {
   spec: string;
   energy: string;
   date: string;
+  /** 唯一编码（一车一池一码预留）；缺省显示待录入 */
+  code?: string;
+  manufacturer?: string;
 }
 
 /** 参数贴标面（由当前方案自动填充）。 */
 export function getLabelTexture(p: LabelParams): THREE.CanvasTexture {
-  return cachedTex(`label:${p.model}|${p.spec}|${p.energy}|${p.date}`, 640, 400, (g, w, h) => {
+  return cachedTex(`label:${p.model}|${p.spec}|${p.energy}|${p.date}|${p.code ?? ''}|${p.manufacturer ?? ''}`, 640, 400, (g, w, h) => {
     g.fillStyle = '#f4f6f8';
     g.fillRect(0, 0, w, h);
     g.fillStyle = '#16324f';
@@ -379,15 +382,17 @@ export function getLabelTexture(p: LabelParams): THREE.CanvasTexture {
       ['型号 Model', p.model],
       ['规格 Spec', p.spec],
       ['电量 Energy', p.energy],
+      ['唯一编码', p.code?.trim() || '（待录入）'],
+      ['生产厂家', p.manufacturer?.trim() || '（待录入）'],
       ['生产日期', p.date],
     ];
     rows.forEach((r, i) => {
-      const y = 122 + i * 62;
+      const y = 104 + i * 47;
       g.fillStyle = '#5a6b7c';
       g.font = '26px sans-serif';
       g.fillText(r[0], 24, y);
       g.fillStyle = '#141c26';
-      g.font = 'bold 30px sans-serif';
+      g.font = 'bold 27px sans-serif';
       g.fillText(r[1], 230, y);
       g.strokeStyle = '#dde3e9';
       g.beginPath();

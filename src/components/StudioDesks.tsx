@@ -445,7 +445,35 @@ export function WorkshopDesk({
               title: '车间交付包 (.zip)',
               desc: '展开/汇流片/支架/采样/BOM/STL/STEP 全套',
               onClick: () => {
-                exportDeliveryPack({ snapshot, spec, stats, bom, busbar: busbarConfig, label: packLabel });
+                const fails = dfmChecks.filter((c) => c.category === '合规红线' && c.status === 'fail');
+                if (
+                  fails.length > 0 &&
+                  !window.confirm(
+                    `⚠ 合规红线存在 ${fails.length} 项阻断未整改：\n${fails.map((c) => `· ${c.title}`).join('\n')}\n\n仍要导出车间交付包吗？阻断项将留痕在交付说明与合规清单中。`,
+                  )
+                ) {
+                  return;
+                }
+                exportDeliveryPack({
+                  snapshot,
+                  spec,
+                  stats,
+                  bom,
+                  busbar: busbarConfig,
+                  label: packLabel,
+                  complianceItems: dfmChecks
+                    .filter((c) => c.category === '合规红线')
+                    .map((c) => ({
+                      id: c.id,
+                      title: c.title,
+                      detail: c.detail,
+                      status: c.status,
+                      basis: c.basis ?? '',
+                      advice: c.advice ?? '',
+                      cellIds: c.cellIds,
+                      componentIds: c.componentIds,
+                    })),
+                });
                 onNotify(`已导出车间交付包：OpenPack_车间交付包_${packLabel}.zip`);
               },
             },

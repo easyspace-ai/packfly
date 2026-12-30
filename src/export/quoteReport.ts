@@ -42,6 +42,7 @@ export function buildQuoteHtml(params: {
 <h1>${esc(projectName)} 报价单</h1>
 <p class="muted">${stats.seriesCount}S · ${stats.cellCount} 支电芯 · ${stats.nominalVoltage.toFixed(1)}V · ${stats.capacityAh.toFixed(1)}Ah · ${stats.energyKwh.toFixed(2)}kWh · 外形 ${stats.outerDims.w.toFixed(0)}×${stats.outerDims.d.toFixed(0)}×${stats.outerDims.h.toFixed(0)}mm · 总重约 ${stats.totalWeightKg.toFixed(1)}kg</p>
 <p class="muted">电芯型号 ${esc(snapshot.cellModelId)} · 生成日期 ${new Date().toISOString().slice(0, 10)} · 本报价为方案阶段估算，正式价格以样品确认后为准。</p>
+<p class="muted">产品标识：型号 ${stats.seriesCount}S${Math.max(1, Math.round(stats.avgParallel))}P · 规格 ${stats.nominalVoltage.toFixed(0)}V ${stats.capacityAh.toFixed(0)}Ah${snapshot.labelInfo?.code?.trim() ? ` · 唯一编码 ${esc(snapshot.labelInfo.code.trim())}` : ''}${snapshot.labelInfo?.manufacturer?.trim() ? ` · 厂家 ${esc(snapshot.labelInfo.manufacturer.trim())}` : ''}${snapshot.labelInfo?.productionDate?.trim() ? ` · 生产日期 ${esc(snapshot.labelInfo.productionDate.trim())}` : ''}</p>
 <h2>BOM 明细</h2>
 <table><thead><tr><th>类别</th><th>名称</th><th>规格</th><th class="r">数量</th>${includeCosts ? '<th class="r">单价</th><th class="r">小计</th>' : ''}<th class="r">重量</th></tr></thead>
 <tbody>${rows}</tbody></table>

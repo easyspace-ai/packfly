@@ -711,6 +711,10 @@ export function createDefaultSnapshot(): PackSnapshot {
     components: undefined,
     cutouts: [],
     manualLinks: [],
+    // 合规基线：演示方案自带 BMS/包覆/占位编码，避免一打开就多项阻断
+    bms: { series: 12, currentA: 80, balanceMa: 500, tempProbes: 2 },
+    wrap: { epoxyMm: 0.5, foamMm: 2, filmMm: 0.2 },
+    labelInfo: { code: `OP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-0001` },
   };
 }
 

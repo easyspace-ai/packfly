@@ -295,6 +295,15 @@ export function createDefaultComponents(): EnclosureComponentInstance[] {
       variantId: '3505-160-silver',
     },
     {
+      id: 'comp_label_1',
+      type: 'label',
+      face: 'top',
+      u: 0,
+      v: -40,
+      rotDeg: 0,
+      autoCutout: false,
+    },
+    {
       id: 'comp_vent_1',
       type: 'breather',
       face: 'top',

@@ -323,6 +323,9 @@ interface HealthDockPanelProps {
 export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPanelProps) {
   const fails = checks.filter((c) => c.status === 'fail');
   const warns = checks.filter((c) => c.status === 'warn');
+  const compliance = checks.filter((c) => c.category === '合规红线');
+  const complianceFails = compliance.filter((c) => c.status === 'fail').length;
+  const complianceWarns = compliance.filter((c) => c.status === 'warn').length;
 
   return (
     <div className="space-y-2.5 p-3 text-[12px]">
@@ -350,6 +353,25 @@ export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPan
           <span>完整报告</span>
         </button>
       </div>
+
+      {compliance.length > 0 && (
+        <button
+          type="button"
+          onClick={() => onOpenModal('dfm')}
+          className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors ${
+            complianceFails > 0
+              ? 'border-[#f2c8c6] bg-[#fff5f5] text-[#b42318]'
+              : complianceWarns > 0
+                ? 'border-[#fde68a] bg-[#fffbeb] text-[#b45309]'
+                : 'border-[#a7f3d0] bg-[#ecfdf5] text-[#067647]'
+          }`}
+        >
+          <span>合规红线 {compliance.length} 项</span>
+          <span>
+            {complianceFails > 0 ? `阻断 ${complianceFails}` : complianceWarns > 0 ? `警告 ${complianceWarns}` : '全部通过'}
+          </span>
+        </button>
+      )}
 
       <div className="space-y-1">
         {checks.map((item) => {

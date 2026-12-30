@@ -70,6 +70,7 @@ import { ProceduralTextureSet, createProceduralTextures, getPowderBump, getTorxT
 import {
   EnclosureCutout,
   KeepOutZone,
+  LabelInfo,
   ManualBusbarLink,
   OutlinePoint,
   OutlineSelection,
@@ -106,6 +107,8 @@ export interface PackViewportProps {
   enclosureShape: EnclosureShape;
   enclosureColors: EnclosureColors;
   logoText?: string;
+  /** 参数贴标标识字段（唯一编码/厂家/日期），3D 贴标面同步 */
+  labelInfo?: LabelInfo;
   cutouts?: EnclosureCutout[];
   outline?: OutlinePoint[];
   lid?: LidConfig;
@@ -2319,7 +2322,7 @@ export function PackViewport3D(props: PackViewportProps) {
         const val = componentValidations[comp.id];
         const status = val ? val.status : 'ok';
         const isSelected = comp.id === selectedComponentId;
-        const g = buildEnclosureComponentGroup(comp, screenTexCache, status, isSelected, stats);
+        const g = buildEnclosureComponentGroup(comp, screenTexCache, status, isSelected, stats, propsRef.current.labelInfo);
         const { pos, quat, surface } = getComponentWorldTransform(
           comp,
           enclosure,
@@ -3495,6 +3498,7 @@ export function PackViewport3D(props: PackViewportProps) {
     props.lid,
     props.enclosureMode,
     props.stats,
+    props.labelInfo,
   ]);
 
   useEffect(() => {

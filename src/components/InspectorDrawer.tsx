@@ -45,6 +45,7 @@ import {
   getComponentVariant,
   getEffectiveSpec,
 } from '../utils/enclosureComponents';
+import { generateLabelCode, isPlaceholderCode } from '../utils/compliance';
 import {
   deriveSurfaces,
   mountableSurfaces,
@@ -1075,6 +1076,95 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                     </div>
                   );
                 })()}
+              </div>
+            )}
+
+            {/* 合规标识与场景：贴标字段 + 用途场景（合规红线检查输入） */}
+            {props.snapshot && props.onPatchSnapshot && (
+              <div className="space-y-2.5 border-t border-[#e6ecf2] pt-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12.5px] font-semibold text-[#111827]">合规标识与场景</span>
+                  <span className="text-[11px] text-[#94a3b8]">一车一池一码预留</span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#475569]">用途场景</span>
+                  <select
+                    value={props.snapshot.useCase ?? ''}
+                    onChange={(e) =>
+                      props.onPatchSnapshot!({ useCase: e.target.value || undefined })
+                    }
+                    className="max-w-[190px] rounded border border-[#d1dae5] bg-white px-2 py-1 text-xs text-[#111827]"
+                  >
+                    <option value="">未设置</option>
+                    {['两轮车', '三轮车', '低速四轮', '叉车', '储能', '房车', '观光车', '船舶', '基站', '路灯', 'AGV/机器人', '无人机'].map(
+                      (u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 text-xs">
+                  <span className="w-16 shrink-0 text-[#475569]">唯一编码</span>
+                  <input
+                    type="text"
+                    placeholder="录入正式编码，或生成占位码"
+                    value={props.snapshot.labelInfo?.code ?? ''}
+                    onChange={(e) =>
+                      props.onPatchSnapshot!({
+                        labelInfo: { ...props.snapshot!.labelInfo, code: e.target.value },
+                      })
+                    }
+                    className="min-w-0 flex-1 rounded border border-[#d1dae5] bg-white px-2 py-1 font-mono-num text-[11.5px] text-[#111827]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      props.onPatchSnapshot!({
+                        labelInfo: { ...props.snapshot!.labelInfo, code: generateLabelCode() },
+                      })
+                    }
+                    className="shrink-0 rounded-md border border-[#d1dae5] bg-white px-2 py-1 text-[11.5px] text-[#111827] hover:bg-[#f1f5f9]"
+                  >
+                    生成占位码
+                  </button>
+                </label>
+                {props.snapshot.labelInfo?.code && isPlaceholderCode(props.snapshot.labelInfo.code) && (
+                  <div className="text-[11px] text-[#b45309]">当前为占位码，出厂前须替换为正式一车一池一码编码。</div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex items-center gap-2 text-xs">
+                    <span className="shrink-0 text-[#475569]">厂家</span>
+                    <input
+                      type="text"
+                      placeholder="生产厂家"
+                      value={props.snapshot.labelInfo?.manufacturer ?? ''}
+                      onChange={(e) =>
+                        props.onPatchSnapshot!({
+                          labelInfo: { ...props.snapshot!.labelInfo, manufacturer: e.target.value },
+                        })
+                      }
+                      className="min-w-0 flex-1 rounded border border-[#d1dae5] bg-white px-2 py-1 text-[11.5px] text-[#111827]"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs">
+                    <span className="shrink-0 text-[#475569]">生产日期</span>
+                    <input
+                      type="date"
+                      value={props.snapshot.labelInfo?.productionDate ?? ''}
+                      onChange={(e) =>
+                        props.onPatchSnapshot!({
+                          labelInfo: { ...props.snapshot!.labelInfo, productionDate: e.target.value },
+                        })
+                      }
+                      className="min-w-0 flex-1 rounded border border-[#d1dae5] bg-white px-2 py-1 font-mono-num text-[11.5px] text-[#111827]"
+                    />
+                  </label>
+                </div>
+                <div className="text-[11px] leading-relaxed text-[#94a3b8]">
+                  型号/规格/电量由方案自动填充到参数贴标；编码与厂家同步 3D 贴标面。合规检查为框架筛查，标准条文以现行原文为准。
+                </div>
               </div>
             )}
 

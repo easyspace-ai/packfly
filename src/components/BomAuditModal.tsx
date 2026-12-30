@@ -89,6 +89,15 @@ export function BomAuditModal({
   const failCount = dfmChecks.filter((c) => c.status === 'fail').length;
   const matName =
     busbarConfig.material === 'copper' ? '紫铜排' : busbarConfig.material === 'nickel' ? '纯镍排' : '镀锡铜排';
+  const complianceFails = dfmChecks.filter((c) => c.category === '合规红线' && c.status === 'fail');
+  /** 合规阻断强提示：可继续导出，交付说明留痕 */
+  const confirmCompliance = (action: string): boolean => {
+    if (complianceFails.length === 0) return true;
+    return window.confirm(
+      `⚠ 合规红线存在 ${complianceFails.length} 项阻断未整改：\n${complianceFails.map((c) => `· ${c.title}`).join('\n')}\n\n仍要${action}吗？阻断项将留痕在交付说明/合规清单中。`,
+    );
+  };
+  const CATEGORY_ORDER = ['合规红线', '电气安全', '热与过流', '结构装配', '箱体与开孔'] as const;
 
   return (
     <div
@@ -237,47 +246,65 @@ export function BomAuditModal({
                 </div>
               </div>
 
-              {/* 6-Item DFM Checklist */}
-              <div className="divide-y divide-[#e8edf3] rounded-lg border border-[#d8e1ec] bg-white">
-                {dfmChecks.map((item) => {
-                  const isFail = item.status === 'fail';
-                  const isWarn = item.status === 'warn';
-                  return (
-                    <div
-                      key={item.id}
-                      className={`flex items-start gap-3 px-4 py-3 ${item.cellIds?.length || item.componentIds?.length ? 'cursor-pointer hover:bg-[#f7f9fb]' : ''}`}
-                      title={item.cellIds?.length ? '点击在 3D 中定位问题电芯' : item.componentIds?.length ? '点击定位问题组件' : undefined}
-                      onClick={() => (item.cellIds?.length || item.componentIds?.length) && onLocate?.(item.cellIds, item.title, item.componentIds)}
-                    >
-                      <div className="mt-0.5 shrink-0">
-                        {isFail ? (
-                          <ShieldAlert className="h-4 w-4 text-[#dc2626]" />
-                        ) : isWarn ? (
-                          <AlertTriangle className="h-4 w-4 text-[#d97706]" />
-                        ) : (
-                          <CheckCircle2 className="h-4 w-4 text-[#059669]" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-[#111827]">{item.title}</span>
-                            <span className="text-[12px] text-[#64748b]">{item.category}</span>
-                          </div>
-                          <span
-                            className={`text-[12px] font-semibold ${
-                              isFail ? 'text-[#dc2626]' : isWarn ? 'text-[#d97706]' : 'text-[#059669]'
-                            }`}
-                          >
-                            {isFail ? '需整改' : isWarn ? '建议优化' : '通过'}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-xs leading-relaxed text-[#475668]">{item.detail}</p>
-                      </div>
+              {/* DFM Checklist grouped by category (合规红线置顶) */}
+              {CATEGORY_ORDER.map((cat) => {
+                const groupItems = dfmChecks.filter((i) => i.category === cat);
+                if (groupItems.length === 0) return null;
+                const gFail = groupItems.filter((i) => i.status === 'fail').length;
+                const gWarn = groupItems.filter((i) => i.status === 'warn').length;
+                return (
+                  <div key={cat} className="space-y-1.5">
+                    <div className="flex items-center gap-2 px-0.5">
+                      <span className={`text-[12.5px] font-bold ${cat === '合规红线' ? 'text-[#b42318]' : 'text-[#111827]'}`}>
+                        {cat}
+                      </span>
+                      <span className="text-[11px] text-[#64748b]">
+                        {groupItems.length} 项{gFail > 0 ? ` · 阻断 ${gFail}` : ''}{gWarn > 0 ? ` · 警告 ${gWarn}` : ''}
+                      </span>
+                      {cat === '合规红线' && (
+                        <span className="text-[11px] text-[#94a3b8]">框架筛查，标准条文以现行原文为准</span>
+                      )}
                     </div>
-                  );
-                })}
-              </div>
+                    <div className={`divide-y divide-[#e8edf3] rounded-lg border bg-white ${cat === '合规红线' ? 'border-[#f2c8c6]' : 'border-[#d8e1ec]'}`}>
+                      {groupItems.map((item) => {
+                        const isFail = item.status === 'fail';
+                        const isWarn = item.status === 'warn';
+                        return (
+                          <div
+                            key={item.id}
+                            className={`flex items-start gap-3 px-4 py-3 ${item.cellIds?.length || item.componentIds?.length ? 'cursor-pointer hover:bg-[#f7f9fb]' : ''}`}
+                            title={item.cellIds?.length ? '点击在 3D 中定位问题电芯' : item.componentIds?.length ? '点击定位问题组件' : undefined}
+                            onClick={() => (item.cellIds?.length || item.componentIds?.length) && onLocate?.(item.cellIds, item.title, item.componentIds)}
+                          >
+                            <div className="mt-0.5 shrink-0">
+                              {isFail ? (
+                                <ShieldAlert className="h-4 w-4 text-[#dc2626]" />
+                              ) : isWarn ? (
+                                <AlertTriangle className="h-4 w-4 text-[#d97706]" />
+                              ) : (
+                                <CheckCircle2 className="h-4 w-4 text-[#059669]" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-[#111827]">{item.title}</span>
+                                <span className={`text-[12px] font-semibold ${isFail ? 'text-[#dc2626]' : isWarn ? 'text-[#d97706]' : 'text-[#059669]'}`}>
+                                  {isFail ? '阻断' : isWarn ? '警告' : '通过'}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-xs leading-relaxed text-[#475668]">{item.detail}</p>
+                              {item.basis && <p className="mt-0.5 text-[11px] leading-relaxed text-[#94a3b8]">依据：{item.basis}</p>}
+                              {item.advice && item.status !== 'pass' && (
+                                <p className="mt-0.5 text-[11px] leading-relaxed text-[#b45309]">整改：{item.advice}</p>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="space-y-4">
@@ -435,6 +462,7 @@ export function BomAuditModal({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!confirmCompliance('导出报价单')) return;
                       const ok = openQuoteReport(
                         buildQuoteHtml({
                           projectName: packLabel,
@@ -456,6 +484,7 @@ export function BomAuditModal({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!confirmCompliance('导出客户报价单')) return;
                       const ok = openQuoteReport(
                         buildQuoteHtml({
                           projectName: packLabel,

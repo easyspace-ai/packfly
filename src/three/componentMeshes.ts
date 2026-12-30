@@ -4,6 +4,7 @@ import {
   EnclosureDims,
   EnclosureFace,
   OutlinePoint,
+  LabelInfo,
   PackStats,
 } from '../types/pack';
 import { getEffectiveSpec } from '../utils/enclosureComponents';
@@ -180,6 +181,7 @@ export function buildEnclosureComponentGroup(
   status: 'ok' | 'edge' | 'conflict',
   isSelected: boolean,
   stats?: PackStats,
+  labelInfo?: LabelInfo,
 ): THREE.Group {
   const group = new THREE.Group();
   const spec = getEffectiveSpec(comp);
@@ -530,7 +532,9 @@ export function buildEnclosureComponentGroup(
       model: series > 0 ? `${series}S${parallel}P` : '—',
       spec: stats ? `${stats.nominalVoltage.toFixed(0)}V · ${stats.capacityAh.toFixed(0)}Ah` : '—',
       energy: stats ? `${Math.round(stats.energyKwh * 1000)}Wh` : '—',
-      date: new Date().toISOString().slice(0, 10),
+      date: labelInfo?.productionDate?.trim() || new Date().toISOString().slice(0, 10),
+      code: labelInfo?.code,
+      manufacturer: labelInfo?.manufacturer,
     });
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(w, h),

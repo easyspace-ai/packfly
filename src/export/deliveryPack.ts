@@ -13,6 +13,8 @@ import { cutoutListText, effectiveCutouts, validateCutoutsSurface } from '../uti
 import { normalizeComponents } from '../utils/surfaces';
 import { lidDescription, normalizeLid } from '../utils/lid';
 import { bmsFeatureLabels, bmsModelTitle, getBmsModel } from '../data/bmsLibrary';
+import { complianceBlockers, complianceListText, runComplianceChecks } from '../utils/compliance';
+import type { ComplianceCheckItem } from '../utils/compliance';
 
 const MATERIAL_LABEL: Record<BusbarConfig['material'], string> = {
   copper: '紫铜排',
@@ -45,8 +47,21 @@ export function exportDeliveryPack(params: {
   bom: BomSummary;
   busbar: BusbarConfig;
   label: string;
+  /** 合规红线检查结果（DFM 合规分组）；缺省时按快照现算（无聚合项） */
+  complianceItems?: ComplianceCheckItem[];
 }): void {
   const { snapshot: snap, spec, stats, bom, busbar, label } = params;
+  const complianceItems =
+    params.complianceItems ??
+    runComplianceChecks({
+      components: normalizeComponents(snap.components ?? [], snap.enclosure, snap.outline, snap.lid),
+      stats,
+      bms: snap.bms,
+      wrap: snap.wrap,
+      labelInfo: snap.labelInfo,
+      useCase: snap.useCase,
+    });
+  const complianceFails = complianceBlockers(complianceItems);
   const comps = normalizeComponents(snap.components ?? [], snap.enclosure, snap.outline, snap.lid);
   const cutouts = validateCutoutsSurface(
     effectiveCutouts(snap, comps),
@@ -76,6 +91,7 @@ export function exportDeliveryPack(params: {
     { name: '04_采样落点图.svg', data: samplingSvg(snap, spec) },
     { name: '05_BOM.csv', data: bomCsv },
     { name: '05b_开孔清单.txt', data: cutoutListText(cutouts, snap.enclosure, snap.outline, snap.lid) },
+    { name: '05c_合规清单.txt', data: complianceListText(complianceItems, { label, labelInfo: snap.labelInfo }) },
     { name: '06_箱体.stl', data: enc.map((b, i) => boxStl(`enclosure_${i}`, b.cx, b.cy, b.cz, b.w, b.h, b.d)).join('\n') },
     { name: '07_支架.stl', data: holderBoxes(snap, spec).map((b, i) => boxStl(`holder_${i}`, b.cx, b.cy, b.cz, b.w, b.h, b.d)).join('\n') },
     { name: '08_电芯阵列.stl', data: cellStl },
@@ -109,6 +125,10 @@ export function exportDeliveryPack(params: {
         (normalizeLid(snap.lid).type !== 'flat'
           ? `01 展开 DXF 末尾附盖板参考展开（盖面投影+立面/围边条，参考口径）：顶面孔已按投影落在主图 TOP 板，立面孔落在参考条带；折弯扣除/焊接方式下料前与钣金厂核对。\n`
           : `\n`) +
+        `05c 合规清单：合规红线 ${complianceItems.length} 项（通过 ${complianceItems.filter((i) => i.status === 'pass').length} / 警告 ${complianceItems.filter((i) => i.status === 'warn').length} / 阻断 ${complianceFails.length}），框架筛查口径，标准条文以现行原文为准。\n` +
+        (complianceFails.length > 0
+          ? `⚠ 导出时存在合规阻断未整改（${complianceFails.map((i) => i.title).join('、')}），经确认继续导出，留痕于此与 05c 合规清单，出厂前必须整改复核。\n`
+          : '') +
         `STL/STEP 为包络几何，开孔未布尔切除，加工以 DXF 为准。STEP 为 faceted 壳，非 B-rep。\n`,
     },
   ];

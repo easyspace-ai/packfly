@@ -386,6 +386,29 @@ export function parsePackSnapshot(input: unknown): ParsePackSnapshotResult {
       : c.bool('enclosureAutoFit', input.enclosureAutoFit);
   const logoText =
     input.logoText === undefined ? undefined : c.str('logoText', input.logoText, 64, true);
+  const useCase =
+    input.useCase === undefined ? undefined : c.str('useCase', input.useCase, 32, true);
+  // 参数贴标标识字段（可选，旧工程无此字段；未知子字段剥离）
+  let labelInfo: PackSnapshot['labelInfo'];
+  if (input.labelInfo !== undefined) {
+    if (!isObj(input.labelInfo)) {
+      c.err('labelInfo', '必须是对象');
+    } else {
+      const code = input.labelInfo.code === undefined ? undefined : c.str('labelInfo.code', input.labelInfo.code, 64, true);
+      const productionDate =
+        input.labelInfo.productionDate === undefined
+          ? undefined
+          : c.str('labelInfo.productionDate', input.labelInfo.productionDate, 16, true);
+      const manufacturer =
+        input.labelInfo.manufacturer === undefined
+          ? undefined
+          : c.str('labelInfo.manufacturer', input.labelInfo.manufacturer, 64, true);
+      labelInfo = {};
+      if (code !== undefined) labelInfo.code = code;
+      if (productionDate !== undefined) labelInfo.productionDate = productionDate;
+      if (manufacturer !== undefined) labelInfo.manufacturer = manufacturer;
+    }
+  }
 
   const components =
     input.components === undefined
@@ -565,6 +588,8 @@ export function parsePackSnapshot(input: unknown): ParsePackSnapshotResult {
   if (enclosureColors !== undefined) snapshot.enclosureColors = enclosureColors;
   if (enclosureAutoFit !== undefined) snapshot.enclosureAutoFit = enclosureAutoFit;
   if (logoText !== undefined) snapshot.logoText = logoText;
+  if (useCase !== undefined) snapshot.useCase = useCase;
+  if (labelInfo !== undefined) snapshot.labelInfo = labelInfo;
   if (components !== undefined) {
     // 旧数据只有 face：迁移到面片口径（补 surfaceId，face 同步为派生值）
     snapshot.components = normalizeComponents(components, enclosure, outline, lid);

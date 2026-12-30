@@ -383,6 +383,14 @@ export default function App() {
         keepOuts: snapshot.keepOuts,
         cutouts: validatedCutouts,
         lid: snapshot.lid,
+        wrap: snapshot.wrap,
+        labelInfo: snapshot.labelInfo,
+        useCase:
+          snapshot.useCase ??
+          inquiries.find((i) => i.id === snapshot.inquiryRef?.inquiryId)?.requirement.useCase,
+        hasBms: snapshot.bms !== undefined,
+        bmsTempProbes: snapshot.bms?.tempProbes,
+        bmsCurrentA: snapshot.bms?.currentA,
       }),
     [
       snapshot.cells,
@@ -400,6 +408,11 @@ export default function App() {
       snapshot.lid,
       snapshot.outline,
       snapshot.keepOuts,
+      snapshot.wrap,
+      snapshot.labelInfo,
+      snapshot.useCase,
+      snapshot.inquiryRef,
+      inquiries,
     ],
   );
 
@@ -1418,6 +1431,12 @@ export default function App() {
           plan.snapshot.lid,
         ),
         lid: plan.snapshot.lid,
+        wrap: plan.snapshot.wrap,
+        labelInfo: plan.snapshot.labelInfo,
+        useCase: plan.snapshot.useCase ?? inq.requirement.useCase,
+        hasBms: plan.snapshot.bms !== undefined,
+        bmsTempProbes: plan.snapshot.bms?.tempProbes,
+        bmsCurrentA: plan.snapshot.bms?.currentA,
       });
       const fail = planChecks.filter((c) => c.status === 'fail').length;
       const warn = planChecks.filter((c) => c.status === 'warn').length;
@@ -2373,6 +2392,7 @@ export default function App() {
           keepOuts={snapshot.keepOuts}
           enclosureColors={enclosureColors}
           logoText={logoText}
+          labelInfo={snapshot.labelInfo}
           cutouts={validatedCutouts}
           manualLinks={manualLinks}
           sectionAxis={sectionAxis}

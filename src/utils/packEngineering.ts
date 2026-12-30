@@ -21,10 +21,12 @@ import { effectiveOutline, offsetOutlineMm } from './surfaces';
 import { cellFitsOutline, isSimplePolygon, polygonArea } from './outline';
 import type { PriceOverrides } from '../data/prices';
 import { bmsFeatureLabels, bmsModelTitle, bmsSeriesInRange, getBmsModel } from '../data/bmsLibrary';
+import { runComplianceChecks } from './compliance';
+import type { LabelInfo, WrapConfig } from '../types/pack';
 
 export interface DfmCheckItem {
   id: string;
-  category: '电气安全' | '热与过流' | '结构装配' | '箱体与开孔';
+  category: '电气安全' | '热与过流' | '结构装配' | '箱体与开孔' | '合规红线';
   title: string;
   detail: string;
   status: 'pass' | 'warn' | 'fail';
@@ -32,6 +34,10 @@ export interface DfmCheckItem {
   cellIds?: string[];
   /** 问题组件 id（点击定位选中组件用）；无具体组件时省略 */
   componentIds?: string[];
+  /** 依据口径（合规红线项必填，标注框架/惯例口径） */
+  basis?: string;
+  /** 整改建议（合规红线项） */
+  advice?: string;
 }
 
 export interface ThermalBusbarEstimate {
@@ -151,6 +157,16 @@ export function runDfmAudit(params: {
   cutouts?: EnclosureCutout[];
   /** 盖型；非平盖时新增盖型几何 + 区域净高检查 */
   lid?: LidConfig;
+  /** 绝缘包覆层；合规红线检查用 */
+  wrap?: WrapConfig;
+  /** 参数贴标标识字段；合规红线检查用 */
+  labelInfo?: LabelInfo;
+  /** 用途场景；合规场景匹配用（可由关联询盘推导） */
+  useCase?: string;
+  /** BMS 配置存在性；缺省时合规按无 BMS 报警（与 bmsSeries 区分） */
+  hasBms?: boolean;
+  bmsTempProbes?: number;
+  bmsCurrentA?: number;
 }): DfmCheckItem[] {
   const {
     cells,
@@ -463,6 +479,27 @@ export function runDfmAudit(params: {
         cellIds: badCells.length > 0 ? badCells.map((cell) => cell.id) : undefined,
       });
     }
+  }
+
+  // 10. 合规红线分组（框架筛查，聚合已有检查不重复计算）
+  for (const c of runComplianceChecks({
+    components,
+    stats,
+    bms: params.hasBms
+      ? {
+          series: params.bmsSeries ?? stats.seriesCount,
+          currentA: params.bmsCurrentA ?? loadCurrentA,
+          balanceMa: 0,
+          tempProbes: params.bmsTempProbes ?? 0,
+          modelId: params.bmsModelId,
+        }
+      : undefined,
+    wrap: params.wrap,
+    labelInfo: params.labelInfo,
+    useCase: params.useCase,
+    dfmItems: items,
+  })) {
+    items.push({ ...c, category: '合规红线' });
   }
 
   return items;
