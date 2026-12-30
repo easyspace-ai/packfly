@@ -5,6 +5,8 @@ import {
   Cable,
   Camera,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Copy,
   CopyPlus,
@@ -21,6 +23,7 @@ import {
   Plus,
   Redo2,
   RefreshCw,
+  Repeat,
   RotateCcw,
   Save,
   SlidersHorizontal,
@@ -142,6 +145,16 @@ import { decodeShare, encodeShare } from './export/shareCodec';
 import { encodeGif } from './export/gif';
 import { downloadBlob, openQuoteReport } from './export/delivery';
 import { loadPriceOverrides, savePriceOverrides, type PriceOverrides } from './data/prices';
+import {
+  ASSEMBLY_STEPS,
+  DEMO_DURATIONS,
+  EXPORT_ASPECTS,
+  assemblyStepStartProgress,
+  demoFrameAt,
+  fillDemoDetail,
+  type DemoScriptId,
+  type ExportAspectId,
+} from './utils/demoTimeline';
 
 type DeskId = 'design' | 'intake' | 'quote' | 'demo' | 'workshop';
 
@@ -291,10 +304,15 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // Demo presentation animation & video recording state
-  const [demoScript, setDemoScript] = useState<'story' | 'orbit' | 'explode'>('story');
+  const [demoScript, setDemoScript] = useState<DemoScriptId>('assembly');
   const [demoPlaying, setDemoPlaying] = useState(false);
   const [demoProgress, setDemoProgress] = useState(0); // 0..1
   const [demoSpeed, setDemoSpeed] = useState(1);
+  const [demoLoop, setDemoLoop] = useState(true);
+  const [demoAspect, setDemoAspect] = useState<ExportAspectId>('vertical');
+  const [demoSubtitles, setDemoSubtitles] = useState(true);
+  const [demoCameraActive, setDemoCameraActive] = useState(true);
+  const demoSubtitleRef = useRef<{ title: string; detail: string }>({ title: '', detail: '' });
   const [isRecording, setIsRecording] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
 
@@ -2001,7 +2019,23 @@ export default function App() {
       ? `${stats.seriesCount}S${stats.minParallel}P`
       : `${stats.seriesCount}S·${stats.minParallel}–${stats.maxParallel}P`;
 
-  const demoDurationSec = demoScript === 'story' ? 12 : demoScript === 'explode' ? 8 : 10;
+
+  const demoDurationSec = DEMO_DURATIONS[demoScript];
+  const isDemoDesk = activeDesk === 'demo';
+  const demoFrame = useMemo(
+    () => (isDemoDesk ? demoFrameAt(demoProgress, demoScript) : null),
+    [isDemoDesk, demoProgress, demoScript],
+  );
+  const demoDetail = demoFrame
+    ? fillDemoDetail(demoFrame.detail, {
+        sp: parallelLabel,
+        voltage: String(stats.nominalVoltage),
+        capacity: String(stats.capacityAh),
+        energy: String(stats.energyKwh),
+        dims: `${stats.outerDims.w}×${stats.outerDims.d}×${stats.outerDims.h}`,
+      })
+    : '';
+  demoSubtitleRef.current = { title: demoFrame?.title ?? '', detail: demoDetail };
 
   const stopRecording = useCallback(() => {
     if (recordTimerRef.current) {
@@ -2018,30 +2052,10 @@ export default function App() {
   }, []);
 
   const applyDemoFrame = useCallback(
-    (progress: number, script: 'story' | 'orbit' | 'explode') => {
-      if (script === 'explode') {
-        setEnclosureMode('xray');
-        const wave = Math.sin(progress * Math.PI);
-        setExplodeAmount(Number(wave.toFixed(3)));
-      } else if (script === 'story') {
-        if (progress < 0.25) {
-          setEnclosureMode('xray');
-          setExplodeAmount(0);
-        } else if (progress < 0.58) {
-          setEnclosureMode('xray');
-          const t = (progress - 0.25) / 0.33;
-          setExplodeAmount(Number(Math.sin(t * Math.PI).toFixed(3)));
-        } else if (progress < 0.82) {
-          setExplodeAmount(0);
-          setEnclosureMode('cutaway');
-          setSectionAxis('z');
-          const t = (progress - 0.58) / 0.24;
-          setSectionPct(Math.round(85 - t * 55));
-        } else {
-          setExplodeAmount(0);
-          setEnclosureMode('solid');
-        }
-      }
+    (progress: number, script: DemoScriptId) => {
+      const frame = demoFrameAt(progress, script);
+      setEnclosureMode(frame.enclosureMode);
+      setExplodeAmount(frame.explode);
     },
     [],
   );
@@ -2061,8 +2075,13 @@ export default function App() {
             applyDemoFrame(1, demoScript);
             return 1;
           }
-          applyDemoFrame(0, demoScript);
-          return 0;
+          if (demoLoop) {
+            applyDemoFrame(0, demoScript);
+            return 0;
+          }
+          applyDemoFrame(1, demoScript);
+          setDemoPlaying(false);
+          return 1;
         }
         applyDemoFrame(next, demoScript);
         return next;
@@ -2071,16 +2090,22 @@ export default function App() {
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [demoPlaying, demoSpeed, demoDurationSec, demoScript, isRecording, applyDemoFrame, stopRecording]);
+  }, [demoPlaying, demoSpeed, demoDurationSec, demoScript, demoLoop, isRecording, applyDemoFrame, stopRecording]);
 
   useEffect(() => {
     if (activeDesk !== 'demo') {
       if (isRecording) stopRecording();
       if (demoPlaying) setDemoPlaying(false);
+      // 退出演示恢复设计态，不污染工程数据
+      setExplodeAmount(0);
+    } else {
+      applyDemoFrame(demoProgress, demoScript);
     }
-  }, [activeDesk, isRecording, demoPlaying, stopRecording]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDesk]);
 
   const handleToggleDemoPlay = useCallback(() => {
+    setDemoCameraActive(true);
     setDemoPlaying((v) => {
       if (!v && demoProgress >= 0.99) {
         setDemoProgress(0);
@@ -2090,14 +2115,72 @@ export default function App() {
     });
   }, [demoProgress, demoScript, applyDemoFrame]);
 
+  const handleDemoStep = useCallback(
+    (dir: 1 | -1) => {
+      if (demoScript !== 'assembly') return;
+      const cur = demoFrameAt(demoProgress, 'assembly').stepIndex;
+      const next = Math.max(0, Math.min(ASSEMBLY_STEPS.length - 1, cur + dir));
+      const p = assemblyStepStartProgress(next);
+      setDemoCameraActive(true);
+      setDemoProgress(p);
+      applyDemoFrame(p, 'assembly');
+    },
+    [demoScript, demoProgress, applyDemoFrame],
+  );
+
   const handleResetDemoAnim = useCallback(() => {
     if (isRecording) stopRecording();
     setDemoPlaying(false);
     setDemoProgress(0);
-    setExplodeAmount(0);
-    setEnclosureMode('xray');
-    requestCamera('iso');
-  }, [isRecording, stopRecording, requestCamera]);
+    setDemoCameraActive(true);
+    applyDemoFrame(0, demoScript);
+  }, [isRecording, stopRecording, applyDemoFrame, demoScript]);
+
+  /** 合成画布：3D 画面 cover 裁切 + 字幕条 + 参数卡（导出成片口径） */
+  const drawCompositeFrame = useCallback(
+    (ctx: CanvasRenderingContext2D, W: number, H: number) => {
+      const src = canvasRef.current;
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, W, H);
+      if (src && src.width > 0) {
+        const scale = Math.max(W / src.width, H / src.height);
+        const dw = src.width * scale;
+        const dh = src.height * scale;
+        ctx.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      }
+      const pad = Math.round(W * 0.045);
+      // 顶部参数卡
+      ctx.fillStyle = 'rgba(15,23,42,0.72)';
+      const cardW = Math.min(W - pad * 2, Math.round(W * 0.62));
+      const cardH = Math.round(H * 0.085);
+      ctx.beginPath();
+      ctx.roundRect(pad, pad, cardW, cardH, 16);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 ${Math.round(cardH * 0.34)}px sans-serif`;
+      ctx.fillText(projectName, pad + 18, pad + cardH * 0.44);
+      ctx.fillStyle = '#bfdbfe';
+      ctx.font = `500 ${Math.round(cardH * 0.28)}px sans-serif`;
+      ctx.fillText(
+        `${parallelLabel} · ${stats.nominalVoltage}V · ${stats.capacityAh}Ah · ${stats.energyKwh}kWh`,
+        pad + 18,
+        pad + cardH * 0.8,
+      );
+      if (demoSubtitles) {
+        const sub = demoSubtitleRef.current;
+        const barH = Math.round(H * 0.11);
+        ctx.fillStyle = 'rgba(15,23,42,0.78)';
+        ctx.fillRect(0, H - barH, W, barH);
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = `700 ${Math.round(barH * 0.34)}px sans-serif`;
+        ctx.fillText(sub.title, pad, H - barH + barH * 0.42);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = `500 ${Math.round(barH * 0.27)}px sans-serif`;
+        ctx.fillText(sub.detail, pad, H - barH + barH * 0.78);
+      }
+    },
+    [projectName, parallelLabel, stats.nominalVoltage, stats.capacityAh, stats.energyKwh, demoSubtitles],
+  );
 
   const handleExportSnapshotPng = useCallback(() => {
     const canvas = canvasRef.current;
@@ -2106,16 +2189,22 @@ export default function App() {
       return;
     }
     try {
-      const url = canvas.toDataURL('image/png');
+      const { width: W, height: H } = EXPORT_ASPECTS[demoAspect];
+      const off = document.createElement('canvas');
+      off.width = W;
+      off.height = H;
+      const ctx = off.getContext('2d');
+      if (!ctx) throw new Error('no ctx');
+      drawCompositeFrame(ctx, W, H);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = `OpenPack_${projectName}_${parallelLabel}.png`;
+      a.href = off.toDataURL('image/png');
+      a.download = `OpenPack_${projectName}_${parallelLabel}_${demoAspect}.png`;
       a.click();
-      showToast('已导出当前 3D 截图 (.png)');
+      showToast(`已导出${EXPORT_ASPECTS[demoAspect].label}截图 (.png)`);
     } catch {
       showToast('截图导出失败，请重试');
     }
-  }, [projectName, parallelLabel, showToast]);
+  }, [projectName, parallelLabel, demoAspect, drawCompositeFrame, showToast]);
 
   const handleExportGif = useCallback(async () => {
     const canvas = canvasRef.current;
@@ -2123,27 +2212,33 @@ export default function App() {
       showToast('画布尚未就绪，请稍后重试');
       return;
     }
-    showToast('正在录制 GIF（3 秒）…');
-    setDemoProgress(0);
-    applyDemoFrame(0, demoScript);
-    setDemoPlaying(true);
-    const W = 480;
-    const H = Math.max(2, Math.round((canvas.height / canvas.width) * W));
-    const off = document.createElement('canvas');
-    off.width = W;
-    off.height = H;
-    const ctx = off.getContext('2d');
-    if (!ctx) return;
-    const frames: Array<{ width: number; height: number; rgba: Uint8ClampedArray; delayCs: number }> = [];
-    for (let i = 0; i < 30; i++) {
-      await new Promise((r) => setTimeout(r, 100));
-      ctx.drawImage(canvas, 0, 0, W, H);
-      frames.push({ width: W, height: H, rgba: ctx.getImageData(0, 0, W, H).data, delayCs: 10 });
+    try {
+      showToast('正在录制 GIF…');
+      setDemoCameraActive(true);
+      setDemoProgress(0);
+      applyDemoFrame(0, demoScript);
+      setDemoPlaying(true);
+      const W = demoAspect === 'vertical' ? 360 : 480;
+      const H = demoAspect === 'vertical' ? 640 : 270;
+      const off = document.createElement('canvas');
+      off.width = W;
+      off.height = H;
+      const ctx = off.getContext('2d');
+      if (!ctx) throw new Error('no ctx');
+      const frames: Array<{ width: number; height: number; rgba: Uint8ClampedArray; delayCs: number }> = [];
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        drawCompositeFrame(ctx, W, H);
+        frames.push({ width: W, height: H, rgba: ctx.getImageData(0, 0, W, H).data, delayCs: 10 });
+      }
+      setDemoPlaying(false);
+      downloadBlob(encodeGif(frames) as BlobPart, `OpenPack_演示_${parallelLabel}.gif`, 'image/gif');
+      showToast(`已导出 GIF：OpenPack_演示_${parallelLabel}.gif`);
+    } catch {
+      setDemoPlaying(false);
+      showToast('GIF 导出失败，可改用 WebM 视频导出');
     }
-    setDemoPlaying(false);
-    downloadBlob(encodeGif(frames) as BlobPart, `OpenPack_演示_${parallelLabel}.gif`, 'image/gif');
-    showToast(`已导出 GIF：OpenPack_演示_${parallelLabel}.gif`);
-  }, [applyDemoFrame, demoScript, parallelLabel, showToast]);
+  }, [applyDemoFrame, demoScript, demoAspect, drawCompositeFrame, parallelLabel, showToast]);
 
   const handleStartRecordVideo = useCallback(() => {
     if (isRecording) {
@@ -2151,74 +2246,74 @@ export default function App() {
       return;
     }
     const canvas = canvasRef.current;
-    if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
-      showToast('当前浏览器不支持 WebM 视频录制，请尝试导出 PNG 截图');
+    if (!canvas || typeof MediaRecorder === 'undefined') {
+      showToast('当前浏览器不支持 WebM 视频录制，请改用导出 GIF 或截图');
       return;
     }
-
     try {
-      const stream = canvas.captureStream(30);
-      const mimeTypes = [
-        'video/webm;codecs=vp9',
-        'video/webm;codecs=vp8',
-        'video/webm',
-      ];
+      const { width: W, height: H } = EXPORT_ASPECTS[demoAspect];
+      const off = document.createElement('canvas');
+      off.width = W;
+      off.height = H;
+      const ctx = off.getContext('2d');
+      if (!ctx || typeof off.captureStream !== 'function') {
+        showToast('当前浏览器不支持合成视频导出，请改用导出 GIF');
+        return;
+      }
+      const stream = off.captureStream(30);
+      const mimeTypes = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
       const mimeType = mimeTypes.find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_500_000 })
-        : new MediaRecorder(stream);
-
+      if (!mimeType) {
+        showToast('当前浏览器不支持 WebM 编码，请改用导出 GIF');
+        return;
+      }
+      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });
       recordedChunksRef.current = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) recordedChunksRef.current.push(ev.data);
       };
+      let compositeRaf = 0;
+      const paint = () => {
+        drawCompositeFrame(ctx, W, H);
+        compositeRaf = requestAnimationFrame(paint);
+      };
       recorder.onstop = () => {
+        cancelAnimationFrame(compositeRaf);
         stream.getTracks().forEach((tr) => tr.stop());
         if (recordedChunksRef.current.length === 0) {
-          showToast('录制未捕获到画面数据');
+          showToast('录制未捕获到画面数据，请重试或改用 GIF');
           return;
         }
-        const blob = new Blob(recordedChunksRef.current, { type: mimeType || 'video/webm' });
+        const blob = new Blob(recordedChunksRef.current, { type: mimeType });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `OpenPack_演示视频_${parallelLabel}.webm`;
+        a.download = `OpenPack_演示_${parallelLabel}_${demoAspect}.webm`;
         a.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-        showToast(`已导出演示视频：OpenPack_演示视频_${parallelLabel}.webm`);
+        showToast(`已导出${EXPORT_ASPECTS[demoAspect].label}演示视频 (.webm)`);
       };
-
       mediaRecorderRef.current = recorder;
+      setDemoCameraActive(true);
       setDemoProgress(0);
       applyDemoFrame(0, demoScript);
-      requestCamera('iso');
       setRecordElapsedSec(0);
       setIsRecording(true);
       setDemoPlaying(true);
+      paint();
       recorder.start(200);
-
       recordTimerRef.current = window.setInterval(() => {
         setRecordElapsedSec((s) => s + 1);
       }, 1000);
-      showToast('开始录制 3D 演示视频，播放完成后自动下载');
+      showToast(`开始录制${EXPORT_ASPECTS[demoAspect].label}演示视频，播放完成后自动下载`);
     } catch {
       setIsRecording(false);
-      showToast('视频录制启动失败，请确认浏览器支持 WebM');
+      showToast('视频录制启动失败，请改用导出 GIF');
     }
-  }, [isRecording, stopRecording, applyDemoFrame, demoScript, requestCamera, parallelLabel, showToast]);
+  }, [isRecording, stopRecording, applyDemoFrame, demoScript, demoAspect, drawCompositeFrame, parallelLabel, showToast]);
 
-  const demoPhaseLabel =
-    demoScript === 'orbit'
-      ? '360° 环绕展示'
-      : demoScript === 'explode'
-        ? '结构爆炸拆解'
-        : demoProgress < 0.25
-          ? '透视亮相'
-          : demoProgress < 0.58
-            ? '爆炸拆解'
-            : demoProgress < 0.82
-              ? '剖切扫描'
-              : '复原定格';
+  const demoPhaseLabel = demoFrame?.title ?? '';
+
 
   const isDesign = activeDesk === 'design';
   const isDemo = activeDesk === 'demo';
@@ -2370,7 +2465,12 @@ export default function App() {
       )}
 
       {/* 3D Canvas Container */}
-      <div className="relative min-h-0 flex-1 overflow-hidden bg-[#f4f6f9]">
+      <div
+        className="relative min-h-0 flex-1 overflow-hidden bg-[#f4f6f9]"
+        onPointerDownCapture={() => {
+          if (isDemo && demoCameraActive && !isRecording) setDemoCameraActive(false);
+        }}
+      >
         {interactionMode === 'wiring' && (
           <div className="absolute left-1/2 top-3 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#111827] px-4 py-1.5 text-[12.5px] font-medium text-white shadow-lg">
             {wiringSourceId
@@ -2405,11 +2505,13 @@ export default function App() {
           stats={stats}
           busbarConfig={busbarConfig}
           cellColorMode={cellColorMode}
-          visibility={visibility}
+          visibility={isDemo ? { ...visibility, labels: false, dimensions: false } : visibility}
           interactionMode={interactionMode}
           explodeAmount={explodeAmount}
-          autoRotate={isDemo && demoPlaying}
-          autoRotateSpeed={demoScript === 'orbit' ? 3.2 * demoSpeed : 2.0 * demoSpeed}
+          demoFrame={isDemo ? demoFrame : null}
+          demoCameraActive={isDemo && demoCameraActive}
+          autoRotate={false}
+          autoRotateSpeed={2.0 * demoSpeed}
           selectedCellId={selectedCellId}
           clearance={clearance}
           cameraRequest={cameraRequest}
@@ -2589,13 +2691,34 @@ export default function App() {
                   step={0.02}
                   value={explodeAmount}
                   onChange={(e) => {
+                    // 手动爆炸滑杆：切到爆炸脚本并映射进度（sin 波形反解）
+                    const v = Math.max(0, Math.min(1, Number(e.target.value)));
                     setDemoPlaying(false);
-                    setExplodeAmount(Number(e.target.value));
+                    setDemoScript('explode');
+                    const p = Math.asin(v) / Math.PI;
+                    setDemoProgress(p);
+                    applyDemoFrame(p, 'explode');
                   }}
                   className="cad-slider w-24"
                 />
               </label>
             </div>
+
+            {/* 竖版取景框参考（导出 9:16 裁切范围） */}
+            {demoAspect === 'vertical' && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 top-1/2 z-[5] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-dashed border-[#2563eb]/50"
+                style={{ height: '92%', aspectRatio: '9 / 16' }}
+              />
+            )}
+            {/* 底部字幕条（与导出合成一致） */}
+            {demoSubtitles && demoFrame && (
+              <div className="pointer-events-none absolute bottom-[152px] left-1/2 z-10 w-[min(720px,calc(100%-180px))] -translate-x-1/2 rounded-xl bg-[#0f172a]/85 px-5 py-3 text-center shadow-lg">
+                <div className="text-[15px] font-bold text-[#fbbf24]">{demoFrame.title}</div>
+                <div className="mt-0.5 text-[12.5px] text-[#e2e8f0]">{demoDetail}</div>
+              </div>
+            )}
 
             {/* Bottom Presentation Timeline & Video Export Dock */}
             <div className="studio-panel absolute bottom-3.5 left-1/2 z-10 flex max-w-[calc(100%-170px)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl px-3.5 py-2.5 shadow-[0_6px_24px_rgba(15,23,42,0.12)]">
@@ -2603,8 +2726,8 @@ export default function App() {
               <div className="flex items-center rounded-lg border border-[#d8e0e8] bg-[#f1f5f9] p-0.5 text-[12px]">
                 {(
                   [
-                    { id: 'story', label: '完整汇报' },
-                    { id: 'orbit', label: '360°环绕' },
+                    { id: 'assembly', label: '装配叙事' },
+                    { id: 'orbit', label: '成品环绕' },
                     { id: 'explode', label: '爆炸拆解' },
                   ] as const
                 ).map((s) => (
@@ -2614,6 +2737,7 @@ export default function App() {
                     onClick={() => {
                       setDemoScript(s.id);
                       setDemoProgress(0);
+                      setDemoCameraActive(true);
                       applyDemoFrame(0, s.id);
                     }}
                     className={`rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors ${
@@ -2646,6 +2770,27 @@ export default function App() {
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
 
+              {demoScript === 'assembly' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleDemoStep(-1)}
+                    title="上一步"
+                    className="rounded-lg border border-[#d8e0e8] bg-white p-1.5 text-[#475569] transition-colors hover:bg-[#f4f7fb] hover:text-[#111827]"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDemoStep(1)}
+                    title="下一步"
+                    className="rounded-lg border border-[#d8e0e8] bg-white p-1.5 text-[#475569] transition-colors hover:bg-[#f4f7fb] hover:text-[#111827]"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+
               {/* Progress scrubber + phase readout */}
               <div className="flex items-center gap-2 px-1">
                 <input
@@ -2656,6 +2801,7 @@ export default function App() {
                   value={demoProgress}
                   onChange={(e) => {
                     const p = Number(e.target.value);
+                    setDemoCameraActive(true);
                     setDemoProgress(p);
                     applyDemoFrame(p, demoScript);
                   }}
@@ -2677,6 +2823,46 @@ export default function App() {
                 className="rounded-md border border-[#d8e0e8] bg-white px-2 py-1 font-mono-num text-[11.5px] font-semibold text-[#334155] hover:bg-[#f4f7fb] whitespace-nowrap"
               >
                 {demoSpeed}×
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDemoLoop((v) => !v)}
+                title={demoLoop ? '循环播放：开' : '循环播放：关'}
+                className={`rounded-md border px-2 py-1 text-[11.5px] font-semibold whitespace-nowrap ${
+                  demoLoop
+                    ? 'border-[#bfdbfe] bg-[#eef4ff] text-[#1d4ed8]'
+                    : 'border-[#d8e0e8] bg-white text-[#64748b]'
+                }`}
+              >
+                <Repeat className="mr-0.5 inline h-3 w-3" />
+                循环
+              </button>
+              <div className="flex items-center rounded-lg border border-[#d8e0e8] bg-[#f1f5f9] p-0.5 text-[12px]">
+                {(Object.values(EXPORT_ASPECTS)).map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setDemoAspect(a.id)}
+                    className={`rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors ${
+                      demoAspect === a.id ? 'bg-white text-[#1d4ed8] shadow-xs' : 'text-[#475569] hover:text-[#111827]'
+                    }`}
+                  >
+                    {a.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setDemoSubtitles((v) => !v)}
+                title="字幕条开关（导出同步）"
+                className={`rounded-md border px-2 py-1 text-[11.5px] font-semibold whitespace-nowrap ${
+                  demoSubtitles
+                    ? 'border-[#bfdbfe] bg-[#eef4ff] text-[#1d4ed8]'
+                    : 'border-[#d8e0e8] bg-white text-[#64748b]'
+                }`}
+              >
+                字幕
               </button>
 
               <span className="h-5 w-px bg-[#e2e8f0]" aria-hidden="true" />
@@ -3007,7 +3193,7 @@ export default function App() {
               if (panelId === 'layers') {
                 return (
                   <LayersDockPanel
-                    visibility={visibility}
+                    visibility={isDemo ? { ...visibility, labels: false, dimensions: false } : visibility}
                     enclosureMode={enclosureMode}
                     cellsLocked={cellsLocked}
                     onToggleVisibility={handleToggleVisibility}
@@ -3106,7 +3292,7 @@ export default function App() {
                     onAddComponent={handleAddComponent}
                     onUpdateComponent={handleUpdateComponent}
                     onDeleteComponent={handleDeleteComponent}
-                    visibility={visibility}
+                    visibility={isDemo ? { ...visibility, labels: false, dimensions: false } : visibility}
                     onToggleVisibility={handleToggleVisibility}
                     clearance={clearance}
                     stats={stats}

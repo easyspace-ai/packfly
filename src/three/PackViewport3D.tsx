@@ -77,6 +77,7 @@ import {
   SectionAxis,
 } from '../types/pack';
 import { getLayerStepMm } from '../utils/packMath';
+import type { DemoFrame, DemoLayerId } from '../utils/demoTimeline';
 import { clipPolygonAxis, domeRect, lidHeightAt, normalizeLid, stepRiserSpan } from '../utils/lid';
 import { rectOutline } from '../utils/outline';
 import {
@@ -129,6 +130,10 @@ export interface PackViewportProps {
   visibility: VisibilityConfig;
   interactionMode: InteractionMode;
   explodeAmount: number; // 0..1
+  /** 演示动画帧（装配叙事/环绕/爆炸）；null=退出演示恢复设计态 */
+  demoFrame?: DemoFrame | null;
+  /** 演示相机是否接管（播放/拖进度时 true，用户拖动视角后 App 侧关闭） */
+  demoCameraActive?: boolean;
   autoRotate?: boolean;
   autoRotateSpeed?: number;
   selectedCellId: string | null;
@@ -574,6 +579,19 @@ export function PackViewport3D(props: PackViewportProps) {
       flowLayer,
     );
 
+    // 爆炸视图轴线引导（四角竖直虚线，演示/展开时显示）
+    const axisGuideGeo = new THREE.BufferGeometry();
+    axisGuideGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(4 * 2 * 3), 3),
+    );
+    const axisGuides = new THREE.LineSegments(
+      axisGuideGeo,
+      new THREE.LineDashedMaterial({ color: 0x2563eb, dashSize: 0.09, gapSize: 0.06, transparent: true, opacity: 0.65 }),
+    );
+    axisGuides.visible = false;
+    packRoot.add(axisGuides);
+
     // Drag ghost preview & dashed guide line
     const ghostGroup = new THREE.Group();
     ghostGroup.visible = false;
@@ -896,6 +914,137 @@ export function PackViewport3D(props: PackViewportProps) {
         propsRef.current.enclosureMode !== 'hidden' &&
         !!propsRef.current.outlineEditActive;
       dimLinesLayer.visible = propsRef.current.visibility.dimensions || (activeDrag?.kind === 'resize');
+      // 爆炸轴线引导：四角竖线随展开量拉长
+      const showGuides = currentExplode > 0.04 && !!propsRef.current.demoFrame?.axisGuides;
+      axisGuides.visible = showGuides;
+      if (showGuides) {
+        const hw = (enc.innerW / 2 + enc.wallT) * MM;
+        const hd = (enc.innerD / 2 + enc.wallT) * MM;
+        const y0 = -currentExplode * 0.45;
+        const y1 = enc.innerH * MM + enc.wallT * MM + 0.02 + currentExplode * 1.28;
+        const pos = axisGuideGeo.getAttribute('position') as THREE.BufferAttribute;
+        const corners: Array<[number, number]> = [
+          [-hw, -hd],
+          [hw, -hd],
+          [hw, hd],
+          [-hw, hd],
+        ];
+        corners.forEach(([x, z], i) => {
+          pos.setXYZ(i * 2, x, y0, z);
+          pos.setXYZ(i * 2 + 1, x, y1, z);
+        });
+        pos.needsUpdate = true;
+        axisGuides.computeLineDistances();
+      }
+    }
+
+    /* ---------- 演示动画帧应用（分层显隐/淡化/电芯落位/相机） ---------- */
+    const demoLayerGroups: Record<DemoLayerId, THREE.Group[]> = {
+      enclosure: [trayLayer, cutoutsLayer],
+      holder: [linerLayer, bottomHolderLayer],
+      cells: [cellsLayer, numbersLayer],
+      busbar: [bottomBusbarLayer, topBusbarLayer, topHolderLayer, flowLayer],
+      bms: [bmsLayer],
+      wrap: [wrapLayer, gasketLayer],
+      lid: [lidLayer],
+      components: [componentsSideLayer, componentsTopLayer],
+    };
+    // 淡化时改材质透明度，记录原值以便退出演示恢复（不污染设计态）
+    const demoMatOrig = new Map<THREE.Material, { opacity: number; transparent: boolean }>();
+    function restoreDemoMaterials() {
+      for (const [mat, orig] of demoMatOrig) {
+        mat.opacity = orig.opacity;
+        mat.transparent = orig.transparent;
+        mat.needsUpdate = true;
+      }
+      demoMatOrig.clear();
+    }
+    let demoWasActive = false;
+    function applyDemoFrameState() {
+      const frame = propsRef.current.demoFrame;
+      if (!frame) {
+        if (demoWasActive) {
+          demoWasActive = false;
+          restoreDemoMaterials();
+          // 恢复电芯组位置/显隐与层显隐（下一次 updateLayerOffsets+rebuild 口径）
+          for (const g of cellGroupsById.values()) g.visible = true;
+          updateLayerOffsets();
+        }
+        return;
+      }
+      demoWasActive = true;
+      const visible = new Set(frame.visibleLayers);
+      // 每层目标不透明度：高亮层 1，其余可见层淡化
+      const matOpacity = new Map<THREE.Material, number>();
+      (Object.keys(demoLayerGroups) as DemoLayerId[]).forEach((layerId) => {
+        const show = visible.has(layerId);
+        const target = !show ? 0 : frame.highlight === null || frame.highlight === layerId ? 1 : 0.32;
+        for (const group of demoLayerGroups[layerId]) {
+          group.visible = show;
+          if (!show) continue;
+          group.traverse((obj) => {
+            const mesh = obj as THREE.Mesh;
+            if (!mesh.material) return;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of mats) {
+              const prev = matOpacity.get(m);
+              if (prev === undefined || target > prev) matOpacity.set(m, target);
+            }
+          });
+        }
+      });
+      // 当前层落位：整层从上方滑入（settle 0→1）
+      const lift = (1 - frame.settle) * 0.55;
+      if (frame.highlight && lift > 0.001 && frame.highlight !== 'cells') {
+        for (const group of demoLayerGroups[frame.highlight]) group.position.y += lift;
+      }
+      for (const [mat, target] of matOpacity) {
+        if (!demoMatOrig.has(mat)) {
+          demoMatOrig.set(mat, { opacity: mat.opacity, transparent: mat.transparent });
+        }
+        const orig = demoMatOrig.get(mat)!;
+        const next = orig.opacity * target;
+        if (Math.abs(mat.opacity - next) > 0.001) {
+          mat.opacity = next;
+          mat.transparent = orig.transparent || target < 1;
+          mat.needsUpdate = true;
+        }
+      }
+      // 电芯分组落位：按串组顺序揭示 + 下落
+      const p = propsRef.current;
+      const groupIds = Array.from(new Set(p.cells.map((c) => c.seriesGroup))).sort((a, b) => a - b);
+      const rank = new Map(groupIds.map((g, i) => [g, i]));
+      const layerStepY = getLayerStepMm(p.spec) * MM;
+      for (const cell of p.cells) {
+        const g = cellGroupsById.get(cell.id);
+        if (!g) continue;
+        const r = rank.get(cell.seriesGroup) ?? 0;
+        const local =
+          groupIds.length === 0 ? 1 : Math.max(0, Math.min(1, frame.cellReveal * groupIds.length - r));
+        g.visible = visible.has('cells') && local > 0;
+        const baseY = (cell.layerIndex ?? 0) * layerStepY;
+        g.position.y = baseY + (1 - local) * (1 - local) * 1.1;
+      }
+      numbersLayer.visible = visible.has('cells') && frame.cellReveal >= 0.999 && p.visibility.numbers;
+      // 演示相机：球坐标机位平滑跟随（用户拖动时 App 关闭 demoCameraActive）
+      if (propsRef.current.demoCameraActive && !activeDrag) {
+        const enc = p.enclosure;
+        const outW = (enc.innerW + enc.wallT * 2) * MM;
+        const outD = (enc.innerD + enc.wallT * 2) * MM;
+        const outH = (enc.innerH + enc.wallT * 2) * MM;
+        const maxSpan = Math.max(outW, outD, outH * 1.4, 2.2);
+        const dist = maxSpan * 1.65 * frame.camera.distScale;
+        const az = THREE.MathUtils.degToRad(frame.camera.azimuthDeg);
+        const el = THREE.MathUtils.degToRad(frame.camera.elevationDeg);
+        const targetY = outH * 0.44;
+        _vec3.set(
+          Math.sin(az) * Math.cos(el) * dist,
+          targetY + Math.sin(el) * dist,
+          Math.cos(az) * Math.cos(el) * dist,
+        );
+        camera.position.lerp(_vec3, 0.16);
+        controls.target.lerp(_vec3b.set(0, targetY, 0), 0.16);
+      }
     }
 
     function applyCutawayClip() {
@@ -1034,6 +1183,13 @@ export function PackViewport3D(props: PackViewportProps) {
           needsMoreFrames = true;
         } else {
           controls.autoRotate = false;
+        }
+
+        // 演示帧：分层显隐/淡化/落位/相机（每帧应用，覆盖 rebuild 的默认显隐）
+        if (propsRef.current.demoFrame || demoWasActive) {
+          updateLayerOffsets();
+          applyDemoFrameState();
+          if (propsRef.current.demoFrame) needsMoreFrames = true;
         }
 
         controls.update();
@@ -3513,6 +3669,10 @@ export function PackViewport3D(props: PackViewportProps) {
   useEffect(() => {
     if (props.autoRotate) requestRenderRef.current();
   }, [props.autoRotate, props.autoRotateSpeed]);
+
+  useEffect(() => {
+    requestRenderRef.current();
+  }, [props.demoFrame, props.demoCameraActive]);
 
   useEffect(() => {
     updateCursorRef.current();
