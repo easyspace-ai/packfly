@@ -147,40 +147,6 @@ export function buildNonCylindricalCellGroup(
 }
 
 /**
- * Generates crisp flat circular numeric stickers (1..N) matching the studio top-surface style:
- * near-black disc, subtle cool-silver rim, bold centered white digits.
- */
-export function createNumberStickerTexture(num: number, _isPos: boolean): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.clearRect(0, 0, size, size);
-  ctx.beginPath();
-  ctx.arc(size / 2, size / 2, size * 0.45, 0, Math.PI * 2);
-  ctx.fillStyle = '#0a0f14';
-  ctx.fill();
-  ctx.lineWidth = 3.5;
-  ctx.strokeStyle = 'rgba(195, 212, 232, 0.78)';
-  ctx.stroke();
-
-  const text = String(num);
-  const fontSize = text.length >= 3 ? 42 : text.length === 2 ? 50 : 54;
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `700 ${fontSize}px "IBM Plex Mono", "Plus Jakarta Sans", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, size / 2, size / 2 + 2);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-/**
  * Generates a crisp front-panel laser-etched / silkscreen logo texture for the enclosure.
  */
 export function createEnclosureLogoTexture(text: string): THREE.CanvasTexture {

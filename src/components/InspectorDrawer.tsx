@@ -1306,7 +1306,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                 </div>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-[12.5px] font-semibold text-[#111827]">顶面编号贴纸</span>
+                <span className="text-[12.5px] font-semibold text-[#111827]">顶面编号贴纸<span className="ml-1.5 font-normal text-[#64748b]">红环正极 · 蓝环负极</span></span>
                 <button
                   type="button"
                   onClick={() => props.onToggleVisibility('numbers')}

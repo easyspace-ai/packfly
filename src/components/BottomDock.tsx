@@ -244,7 +244,7 @@ export function BottomDock({
           <button
             type="button"
             onClick={() => onToggleVisibility('numbers')}
-            title="切换电芯编号贴纸"
+            title="切换电芯编号贴纸（红环正极 / 蓝环负极）"
             className={`flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               visibility.numbers
                 ? 'border-[#b9c6d6] bg-[#f1f5fa] text-[#17212b]'

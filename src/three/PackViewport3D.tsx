@@ -52,8 +52,9 @@ import {
   buildCutoutsGroup,
   buildNonCylindricalCellGroup,
   createEnclosureLogoTexture,
-  createNumberStickerTexture,
 } from './extraMeshes';
+import { buildNumberStickers } from './numberStickers';
+import { numberStickerEntries } from '../utils/numberStickers';
 import {
   MM,
   createBeveledPlateGeometry,
@@ -832,9 +833,11 @@ export function PackViewport3D(props: PackViewportProps) {
       topHolderLayer.position.y = baseFloorY + stackH - Math.min(0.12, cellH * 0.2) + e * 0.22;
       topBusbarLayer.position.y = baseFloorY + stackH + 0.042 + e * 0.56;
       const thickMm = Math.max(0.4, propsRef.current.busbarConfig.thicknessMm);
-      numbersLayer.position.y = propsRef.current.visibility.busbars
-        ? topBusbarLayer.position.y + thickMm * MM + 0.011
-        : baseFloorY + stackH + 0.025;
+      // 编号贴纸始终抬到汇流排顶面之上，与汇流排是否显示无关：
+      // 旧口径在汇流排隐藏时把贴纸放在 stackH+0.025，比电芯顶盖圆盘
+      // （cellsLayer 偏移 0.018 + 顶盖 0.0235）还低，贴纸被顶盖埋住，
+      // 这正是「编号只有部分显示」的根因。
+      numbersLayer.position.y = topBusbarLayer.position.y + thickMm * MM + 0.008;
       numbersLayer.visible = propsRef.current.visibility.numbers;
       cellsLayer.visible = propsRef.current.visibility.cells !== false;
       bmsLayer.position.y = baseFloorY + e * 0.85;
@@ -1134,32 +1137,28 @@ export function PackViewport3D(props: PackViewportProps) {
         statusRing.visible = isCollision || isSelected || isHovered;
         g.add(statusRing);
 
-        if (visibility.numbers && layerIdx === maxLayer) {
-          const stickerTex = createNumberStickerTexture(idx + 1, isPosUp);
-          const sRadius = Math.max(0.068, Math.min(0.14, r * 0.56));
-          const isCut = propsRef.current.enclosureMode === 'cutaway';
-          const stickerGeo = new THREE.CircleGeometry(sRadius, 28);
-          const stickerMat = new THREE.MeshBasicMaterial({
-            map: stickerTex,
-            transparent: true,
-            depthTest: true,
-            depthWrite: true,
-            side: THREE.FrontSide,
-            polygonOffset: true,
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -1,
-            clippingPlanes: isCut ? [cutawayPlane] : [],
-          });
-          const sticker = new THREE.Mesh(stickerGeo, stickerMat);
-          sticker.rotation.x = -Math.PI / 2;
-          sticker.position.set(cell.x * MM, 0, cell.z * MM);
-          numbersLayer.add(sticker);
-        }
-
         cellsLayer.add(g);
         cellGroupsById.set(cell.id, g);
         cellRingById.set(cell.id, statusRing);
       });
+
+      // 编号贴纸：图集 + InstancedMesh 一次绘制全部顶层电芯编号，
+      // 双面渲染旋转不消失，极性用红/蓝环区分。开关关闭时零开销。
+      if (visibility.numbers) {
+        const entries = numberStickerEntries(cells);
+        const footprintMm = isCyl
+          ? spec.diameterMm
+          : Math.min(spec.widthMm ?? spec.diameterMm, spec.depthMm ?? spec.diameterMm);
+        const sRadius = Math.max(0.07, Math.min(0.16, (footprintMm / 2) * MM * 0.66));
+        const stickers = buildNumberStickers(entries, sRadius);
+        if (stickers) {
+          const isCut = propsRef.current.enclosureMode === 'cutaway';
+          (stickers.material as THREE.MeshBasicMaterial).clippingPlanes = isCut
+            ? [cutawayPlane]
+            : [];
+          numbersLayer.add(stickers);
+        }
+      }
 
       if (maxLayer > 0) {
         const enc = propsRef.current.enclosure;
