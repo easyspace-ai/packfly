@@ -7,7 +7,7 @@ import { buildHolderDxf } from './holderDxf';
 import { buildSamplingSvg } from './sampling';
 import { buildStepFaceted } from './stepFaceted';
 import { boxStl, cylinderStl } from './stl';
-import { buildUnfoldDxf } from './unfoldDxf';
+import { buildUnfoldDxf, unfoldMode } from './unfoldDxf';
 import { makeZip } from './zipStore';
 
 const MATERIAL_LABEL: Record<BusbarConfig['material'], string> = {
@@ -77,9 +77,11 @@ export function exportDeliveryPack(params: {
       name: '00_交付说明.txt',
       data:
         `OpenPack 车间交付包 · ${label}\n${stats.seriesCount}S · ${stats.cellCount} 支 · ${stats.nominalVoltage}V · ${stats.capacityAh}Ah · ${stats.energyKwh}kWh\n生成 ${new Date().toISOString().slice(0, 10)}\n\n` +
-        (snap.outline
-          ? `01 钣金展开 DXF（异形仓）：底/盖板按外轮廓 + 侧壁条按周长逐段展开，BEND 线标顶点内角（含凹角 >180°），接缝在 V1；两件式参考口径（K=0.44），焊接/折弯表下料前与钣金厂核对，侧面开孔无匹配段时 DXF 内有 WARNING。\n`
-          : `01 钣金展开 DXF：OUTLINE/BEND/CUT 图层，折弯扣除为参考口径（K=0.44），BACK/LEFT/TOP 面折叠后镜像，非对称开孔下料前核对。\n`) +
+        (unfoldMode(snap.outline) === 'one-piece'
+          ? `01 钣金展开 DXF（异形仓·一体式净展开）：底板连四周翻边一整张下料，角部缺口已切，翻边折起成侧壁，盖板单独一块；参考口径（K=0.44），折弯表下料前与钣金厂核对。\n`
+          : unfoldMode(snap.outline) === 'two-piece'
+            ? `01 钣金展开 DXF（异形仓·两件式）：轮廓带凹角，一体翻边会干涉，故底/盖板按外轮廓 + 侧壁条按周长逐段展开，BEND 线标顶点内角（含凹角 >180°），接缝在 V1；参考口径（K=0.44），焊接/折弯表下料前与钣金厂核对，侧面开孔无匹配段时 DXF 内有 WARNING。\n`
+            : `01 钣金展开 DXF：OUTLINE/BEND/CUT 图层，折弯扣除为参考口径（K=0.44），BACK/LEFT/TOP 面折叠后镜像，非对称开孔下料前核对。\n`) +
         `02 汇流片展开 DXF：条长=折线长+端部余量，焊点在 WELD 层，折弯件需加折弯余量。\n` +
         `03 支架孔位 DXF：孔径=电芯尺寸+0.5mm 间隙。\n` +
         `04 采样落点图：B0-Bn 期望电压为标称口径，插 BMS 前逐 pin 万用表复测。\n` +

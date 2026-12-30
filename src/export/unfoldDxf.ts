@@ -475,13 +475,170 @@ function buildIrregularUnfoldDxf(
   return out;
 }
 
+
+/** Convex = every interior angle <= 180deg; only then can flaps fold up without interference. */
+export function isConvexOutline(outline: OutlinePoint[]): boolean {
+  if (!isSimplePolygon(outline)) return false;
+  for (let i = 0; i < outline.length; i++) {
+    if (interiorAngleDeg(outline, i) > 180.01) return false;
+  }
+  return true;
+}
+
+export type UnfoldMode = 'rect-cross' | 'one-piece' | 'two-piece';
+
+/** Which flat-pattern caliber an outline gets: convex folds one-piece, concave must weld. */
+export function unfoldMode(outline?: OutlinePoint[]): UnfoldMode {
+  if (!outline || !isSimplePolygon(outline)) return 'rect-cross';
+  return isConvexOutline(outline) ? 'one-piece' : 'two-piece';
+}
+
+/**
+ * One-piece net unfold for a convex outline: BOTTOM plate in the middle,
+ * one trapezoid flap per edge (fold up = sidewall), corner notches between
+ * neighbouring flaps are cut away, TOP lid plate separate above. Side
+ * cutouts map onto their flap; bottom/top cutouts onto their plates.
+ */
+function buildOnePieceUnfoldDxf(
+  dims: EnclosureDims,
+  cutouts: EnclosureCutout[],
+  opts: UnfoldOptions,
+  outline: OutlinePoint[],
+): string {
+  const t = dims.wallT;
+  const bendRadius = opts.bendRadiusMm ?? t;
+  const k = opts.kFactor ?? 0.44;
+  const allowance = (Math.PI / 2) * (bendRadius + k * t);
+  const deduction = Math.max(0, 2 * t - allowance);
+  const flap = dims.innerH + t - deduction;
+
+  const layout = irregularUnfoldLayout(outline, t);
+  const { outer, segments, bbox } = layout;
+  const labelH = Math.max(6, Math.min(14, Math.min(bbox.width, bbox.depth) / 18));
+  const smallH = labelH * 0.6;
+  // Shift so the whole net (bottom + flaps) sits in positive coordinates.
+  const ox = -bbox.minX + flap;
+  const oy = -bbox.minZ + flap;
+  const P = (p: OutlinePoint): [number, number] => [p.x + ox, p.z + oy];
+
+  let out = dxfHeader();
+
+  // Net boundary: flap outer corners in order, notch triangles at vertices.
+  const boundary: Array<[number, number]> = [];
+  for (const seg of segments) {
+    const nrm = seg.outwardNormal;
+    boundary.push(P({ x: seg.from.x + nrm.x * flap, z: seg.from.z + nrm.z * flap }));
+    boundary.push(P({ x: seg.to.x + nrm.x * flap, z: seg.to.z + nrm.z * flap }));
+  }
+  out += polyline('OUTLINE', boundary);
+
+  // Bend lines = bottom plate edges; flap labels S<i>.
+  const centroid = polygonCentroid(outer);
+  for (const seg of segments) {
+    const [x1, y1] = P(seg.from);
+    const [x2, y2] = P(seg.to);
+    out += line('BEND', x1, y1, x2, y2);
+    if (seg.lengthMm >= 55) {
+      const mx = (seg.from.x + seg.to.x) / 2 + seg.outwardNormal.x * (flap / 2);
+      const mz = (seg.from.z + seg.to.z) / 2 + seg.outwardNormal.z * (flap / 2);
+      const [tx, ty] = P({ x: mx, z: mz });
+      out += text('TEXT', tx, ty, smallH, `S${seg.index} ${n(seg.lengthMm)}`);
+    }
+  }
+  const [cx, cy] = P(centroid);
+  out += text('TEXT', cx, cy, labelH, 'BOTTOM');
+
+  // Lid plate above the net.
+  const lidYBase = bbox.depth + flap * 2 + 30;
+  out += polyline(
+    'OUTLINE',
+    outer.map((p) => [p.x - bbox.minX + flap, p.z - bbox.minZ + lidYBase] as [number, number]),
+  );
+  out += text('TEXT', centroid.x - bbox.minX + flap, centroid.z - bbox.minZ + lidYBase, labelH, 'TOP');
+
+  // Cutouts: bottom/top on plates, sides on flaps (same face matching as two-piece).
+  const faceAxis: Partial<Record<CutoutFace, { normal: OutlinePoint; uAxis: OutlinePoint; point: (c: EnclosureCutout, seg: IrregularSegment) => OutlinePoint }>> = {
+    front: { normal: { x: 0, z: 1 }, uAxis: { x: 1, z: 0 }, point: (c, seg) => ({ x: c.u, z: seg.from.z }) },
+    back: { normal: { x: 0, z: -1 }, uAxis: { x: -1, z: 0 }, point: (c, seg) => ({ x: -c.u, z: seg.from.z }) },
+    right: { normal: { x: 1, z: 0 }, uAxis: { x: 0, z: -1 }, point: (c, seg) => ({ x: seg.from.x, z: -c.u }) },
+    left: { normal: { x: -1, z: 0 }, uAxis: { x: 0, z: 1 }, point: (c, seg) => ({ x: seg.from.x, z: c.u }) },
+  };
+  let unmapped = 0;
+  for (const cut of cutouts) {
+    if (cut.face === 'bottom') {
+      out += cutoutAt(cut, cut.u + ox, cut.v + oy, false);
+      continue;
+    }
+    if (cut.face === 'top') {
+      out += cutoutAt(cut, cut.u - bbox.minX + flap, cut.v - bbox.minZ + lidYBase, false);
+      continue;
+    }
+    const face = faceAxis[cut.face];
+    if (!face) continue;
+    let placed = false;
+    for (const seg of segments) {
+      const dot = seg.outwardNormal.x * face.normal.x + seg.outwardNormal.z * face.normal.z;
+      if (dot < 0.999) continue;
+      const extreme =
+        cut.face === 'front'
+          ? Math.abs(seg.from.z - bbox.maxZ) < 1e-6
+          : cut.face === 'back'
+            ? Math.abs(seg.from.z - bbox.minZ) < 1e-6
+            : cut.face === 'right'
+              ? Math.abs(seg.from.x - bbox.maxX) < 1e-6
+              : Math.abs(seg.from.x - bbox.minX) < 1e-6;
+      if (!extreme) continue;
+      const pt = face.point(cut, seg);
+      const dir = {
+        x: (seg.to.x - seg.from.x) / (seg.lengthMm || 1),
+        z: (seg.to.z - seg.from.z) / (seg.lengthMm || 1),
+      };
+      const along = (pt.x - seg.from.x) * dir.x + (pt.z - seg.from.z) * dir.z;
+      if (along < 0 || along > seg.lengthMm) continue;
+      // Flap-local point: along the edge, outward by centre height offset.
+      const outDist = flap / 2 + cut.v;
+      const fx = seg.from.x + dir.x * along + seg.outwardNormal.x * outDist;
+      const fz = seg.from.z + dir.z * along + seg.outwardNormal.z * outDist;
+      const mirrorX = dir.x * face.uAxis.x + dir.z * face.uAxis.z < 0;
+      const [px2, py2] = P({ x: fx, z: fz });
+      out += cutoutAt(cut, px2, py2, mirrorX);
+      placed = true;
+      break;
+    }
+    if (!placed) unmapped++;
+  }
+
+  const noteX = bbox.width / 2 + flap;
+  out += text(
+    'TEXT',
+    noteX,
+    -labelH * 1.6,
+    labelH * 0.8,
+    `ONE-PIECE NET UNFOLD flapH ${n(flap)} wall ${n(t)} bendR ${n(bendRadius)} K ${k}`,
+  );
+  out += text(
+    'TEXT',
+    noteX,
+    -labelH * 3.1,
+    labelH * 0.8,
+    'CONVEX OUTLINE: FOLD FLAPS UP, CORNER NOTCHES CUT, VERIFY BEND TABLE BEFORE CUTTING',
+  );
+  if (unmapped > 0) {
+    out += text('TEXT', noteX, -labelH * 4.6, labelH * 0.8, `WARNING SIDE CUTOUTS NOT MAPPED: ${unmapped}`);
+  }
+  out += pair(0, 'ENDSEC') + pair(0, 'EOF');
+  return out;
+}
+
 export function buildUnfoldDxf(
   dims: EnclosureDims,
   cutouts: EnclosureCutout[] = [],
   opts: UnfoldOptions = {},
 ): string {
   if (opts.outline && isSimplePolygon(opts.outline)) {
-    return buildIrregularUnfoldDxf(dims, cutouts, opts, opts.outline);
+    return isConvexOutline(opts.outline)
+      ? buildOnePieceUnfoldDxf(dims, cutouts, opts, opts.outline)
+      : buildIrregularUnfoldDxf(dims, cutouts, opts, opts.outline);
   }
   const t = dims.wallT;
   const bendRadius = opts.bendRadiusMm ?? t;

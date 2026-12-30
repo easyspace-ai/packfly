@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { crc32, makeZip } from '../src/export/zipStore';
 import { boxStl, cylinderStl } from '../src/export/stl';
-import { buildUnfoldDxf, irregularUnfoldLayout } from '../src/export/unfoldDxf';
+import { buildUnfoldDxf, irregularUnfoldLayout, isConvexOutline, unfoldMode } from '../src/export/unfoldDxf';
 import { buildStepFaceted } from '../src/export/stepFaceted';
 import { decodeShare, encodeShare } from '../src/export/shareCodec';
 import { encodeGif } from '../src/export/gif';
@@ -216,5 +216,50 @@ describe('gif', () => {
   test('rejects empty and mismatched frames', () => {
     expect(() => encodeGif([])).toThrow();
     expect(() => encodeGif([frame(8, 8, 0, 10), frame(16, 8, 0, 10)])).toThrow();
+  });
+});
+
+describe('one-piece net unfold', () => {
+  const dims = { innerW: 400, innerD: 200, innerH: 150, wallT: 2 };
+  const chamfer = [
+    { x: -164, z: -100 }, { x: 164, z: -100 }, { x: 200, z: -64 }, { x: 200, z: 64 },
+    { x: 164, z: 100 }, { x: -164, z: 100 }, { x: -200, z: 64 }, { x: -200, z: -64 },
+  ];
+  const lShape = [
+    { x: -200, z: -100 }, { x: 200, z: -100 }, { x: 200, z: 0 },
+    { x: 0, z: 0 }, { x: 0, z: 100 }, { x: -200, z: 100 },
+  ];
+
+  test('convexity and mode selection', () => {
+    expect(isConvexOutline(chamfer)).toBe(true);
+    expect(isConvexOutline(lShape)).toBe(false);
+    expect(unfoldMode(chamfer)).toBe('one-piece');
+    expect(unfoldMode(lShape)).toBe('two-piece');
+    expect(unfoldMode(undefined)).toBe('rect-cross');
+  });
+
+  test('convex outline exports one-piece net: bend per edge, lid separate', () => {
+    const dxf = buildUnfoldDxf(dims, [], { outline: chamfer });
+    expect(dxf).toContain('ONE-PIECE NET UNFOLD');
+    expect(dxf).toContain('BOTTOM');
+    expect(dxf).toContain('TOP');
+    expect(dxf).not.toContain('SIDEWALL');
+    expect(dxf.match(/LINE\n8\nBEND\n/g)?.length).toBe(8);
+  });
+
+  test('concave outline still exports two-piece', () => {
+    const dxf = buildUnfoldDxf(dims, [], { outline: lShape });
+    expect(dxf).toContain('2-PIECE REFERENCE');
+    expect(dxf).not.toContain('ONE-PIECE');
+  });
+
+  test('side cutout maps onto flap', () => {
+    const dxf = buildUnfoldDxf(
+      dims,
+      [{ id: 'a', label: 'port', face: 'front', shape: 'circle', widthMm: 30, heightMm: 30, u: 0, v: 0 }],
+      { outline: chamfer },
+    );
+    expect(dxf).toContain('CIRCLE');
+    expect(dxf).not.toContain('NOT MAPPED');
   });
 });
