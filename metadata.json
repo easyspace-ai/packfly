@@ -2,5 +2,7 @@
   "name": "OpenPack 3D — 动力电池电芯排布演示",
   "description": "交互式 3D 动力电池包电芯排布工作台：拖拽复制排布、汇流排生成、DFM 体检、BOM 报价与制造交付导出（STL/STEP/展开 DXF）。",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

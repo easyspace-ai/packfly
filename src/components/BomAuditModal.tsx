@@ -30,6 +30,8 @@ import {
   PackSnapshot,
   PackStats,
 } from '../types/pack';
+import { useI18n } from '../contexts/I18nContext';
+import { fmtCellShortName } from '../utils/i18nData';
 
 interface BomAuditModalProps {
   open: boolean;
@@ -51,6 +53,14 @@ interface BomAuditModalProps {
   onLocate?: (cellIds: string[] | undefined, title: string, componentIds?: string[]) => void;
 }
 
+const CATEGORY_EN: Record<string, string> = {
+  合规红线: 'Compliance',
+  电气安全: 'Electrical Safety',
+  热与过流: 'Thermal & Current',
+  结构装配: 'Mechanical & Assembly',
+  箱体与开孔: 'Enclosure & Cutouts',
+};
+
 export function BomAuditModal({
   open,
   onClose,
@@ -70,6 +80,7 @@ export function BomAuditModal({
   onNotify,
   onLocate,
 }: BomAuditModalProps) {
+  const { isEn, tr } = useI18n();
   const [tab, setTab] = useState<'dfm' | 'bom'>(initialTab);
 
   useEffect(() => {
@@ -88,13 +99,19 @@ export function BomAuditModal({
   const warnCount = dfmChecks.filter((c) => c.status === 'warn').length;
   const failCount = dfmChecks.filter((c) => c.status === 'fail').length;
   const matName =
-    busbarConfig.material === 'copper' ? '紫铜排' : busbarConfig.material === 'nickel' ? '纯镍排' : '镀锡铜排';
+    busbarConfig.material === 'copper'
+      ? tr('紫铜排', 'Copper busbar')
+      : busbarConfig.material === 'nickel'
+        ? tr('纯镍排', 'Nickel strip')
+        : tr('镀锡铜排', 'Tinned copper');
   const complianceFails = dfmChecks.filter((c) => c.category === '合规红线' && c.status === 'fail');
-  /** 合规阻断强提示：可继续导出，交付说明留痕 */
   const confirmCompliance = (action: string): boolean => {
     if (complianceFails.length === 0) return true;
     return window.confirm(
-      `⚠ 合规红线存在 ${complianceFails.length} 项阻断未整改：\n${complianceFails.map((c) => `· ${c.title}`).join('\n')}\n\n仍要${action}吗？阻断项将留痕在交付说明/合规清单中。`,
+      tr(
+        `⚠ 合规红线存在 ${complianceFails.length} 项阻断未整改：\n${complianceFails.map((c) => `· ${c.title}`).join('\n')}\n\n仍要${action}吗？阻断项将留痕在交付说明/合规清单中。`,
+        `⚠ ${complianceFails.length} compliance blocker(s) remain unresolved:\n${complianceFails.map((c) => `· ${c.title}`).join('\n')}\n\nContinue to ${action}?`,
+      ),
     );
   };
   const CATEGORY_ORDER = ['合规红线', '电气安全', '热与过流', '结构装配', '箱体与开孔'] as const;
@@ -107,7 +124,7 @@ export function BomAuditModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="DFM 体检与 BOM 导出"
+        aria-label={tr('DFM 体检与 BOM 导出', 'DFM audit and BOM export')}
         className="flex max-h-[86vh] w-full max-w-[820px] flex-col overflow-hidden rounded-xl border border-(--border) bg-(--surface) shadow-[0_24px_64px_rgba(15,23,42,0.22)]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -115,16 +132,16 @@ export function BomAuditModal({
         <div className="flex items-center justify-between border-b border-(--divider) px-5 py-3.5">
           <div className="flex items-center gap-3 min-w-0">
             <h2 className="text-[15px] font-bold text-(--ink) whitespace-nowrap">
-              工程体检与 BOM 报价
+              {tr('工程体检与 BOM 报价', 'DFM Audit & BOM')}
             </h2>
             <span className="truncate text-xs text-(--muted) font-mono-num">
-              {packLabel} · {stats.cellCount} 支 {spec.shortName} · {stats.nominalVoltage}V · {stats.energyKwh} kWh
+              {packLabel} · {stats.cellCount} {fmtCellShortName(spec, isEn)} · {stats.nominalVoltage}V · {stats.energyKwh} kWh
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭窗口"
+            aria-label={tr('关闭窗口', 'Close dialog')}
             className="rounded-md p-1.5 text-(--muted) transition-colors hover:bg-(--muted-bg) hover:text-(--ink)"
           >
             <X className="h-4 w-4" />
@@ -141,7 +158,7 @@ export function BomAuditModal({
                 tab === 'dfm' ? 'bg-(--surface) text-(--ink) shadow-xs' : 'text-(--muted) hover:text-(--ink)'
               }`}
             >
-              DFM 规则体检
+              {tr('DFM 规则体检', 'DFM checks')}
             </button>
             <button
               type="button"
@@ -150,25 +167,25 @@ export function BomAuditModal({
                 tab === 'bom' ? 'bg-(--surface) text-(--ink) shadow-xs' : 'text-(--muted) hover:text-(--ink)'
               }`}
             >
-              BOM 清单与图纸导出
+              {tr('BOM 清单与图纸导出', 'BOM & exports')}
             </button>
           </div>
 
           <div className="flex items-center gap-3 text-xs font-medium font-mono-num">
             <span className="flex items-center gap-1 text-(--pass)">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              通过 {passCount}
+              {tr(`通过 ${passCount}`, `Pass ${passCount}`)}
             </span>
             {warnCount > 0 && (
               <span className="flex items-center gap-1 text-(--warn)">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                警告 {warnCount}
+                {tr(`警告 ${warnCount}`, `Warn ${warnCount}`)}
               </span>
             )}
             {failCount > 0 && (
               <span className="flex items-center gap-1 text-(--fail)">
                 <ShieldAlert className="h-3.5 w-3.5" />
-                阻断 {failCount}
+                {tr(`阻断 ${failCount}`, `Fail ${failCount}`)}
               </span>
             )}
           </div>
@@ -183,10 +200,15 @@ export function BomAuditModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-(--ink)">
                     <Flame className="h-4 w-4 text-(--orange)" />
-                    <span>汇流排持续过流与温升估算（{matName} {busbarConfig.thicknessMm.toFixed(1)}mm）</span>
+                    <span>
+                      {tr(
+                        `汇流排持续过流与温升估算（${matName} ${busbarConfig.thicknessMm.toFixed(1)}mm）`,
+                        `Busbar current & thermal rise (${matName} ${busbarConfig.thicknessMm.toFixed(1)}mm)`,
+                      )}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2 text-xs">
-                    <span className="text-(--muted)">目标持续电流</span>
+                    <span className="text-(--muted)">{tr('目标持续电流', 'Continuous load')}</span>
                     <input
                       type="range"
                       min={10}
@@ -204,13 +226,13 @@ export function BomAuditModal({
 
                 <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div className="rounded-md border border-(--divider) bg-(--surface) px-3 py-2">
-                    <div className="text-[12px] text-(--muted)">汇流排截面积</div>
+                    <div className="text-[12px] text-(--muted)">{tr('汇流排截面积', 'Cross-section')}</div>
                     <div className="mt-0.5 text-sm font-semibold text-(--ink) font-mono-num">
                       {thermal.busbarAreaMm2} mm²
                     </div>
                   </div>
                   <div className="rounded-md border border-(--divider) bg-(--surface) px-3 py-2">
-                    <div className="text-[12px] text-(--muted)">电流密度</div>
+                    <div className="text-[12px] text-(--muted)">{tr('电流密度', 'Current density')}</div>
                     <div
                       className={`mt-0.5 text-sm font-semibold font-mono-num ${
                         thermal.status === 'hot'
@@ -224,13 +246,13 @@ export function BomAuditModal({
                     </div>
                   </div>
                   <div className="rounded-md border border-(--divider) bg-(--surface) px-3 py-2">
-                    <div className="text-[12px] text-(--muted)">焦耳热功耗</div>
+                    <div className="text-[12px] text-(--muted)">{tr('焦耳热功耗', 'Joule loss')}</div>
                     <div className="mt-0.5 text-sm font-semibold text-(--ink) font-mono-num">
                       {thermal.totalJouleLossW} W
                     </div>
                   </div>
                   <div className="rounded-md border border-(--divider) bg-(--surface) px-3 py-2">
-                    <div className="text-[12px] text-(--muted)">预估稳态温升 ΔT</div>
+                    <div className="text-[12px] text-(--muted)">{tr('预估稳态温升 ΔT', 'Est. temp rise ΔT')}</div>
                     <div
                       className={`mt-0.5 text-sm font-semibold font-mono-num ${
                         thermal.status === 'hot'
@@ -246,7 +268,7 @@ export function BomAuditModal({
                 </div>
               </div>
 
-              {/* DFM Checklist grouped by category (合规红线置顶) */}
+              {/* DFM Checklist grouped by category */}
               {CATEGORY_ORDER.map((cat) => {
                 const groupItems = dfmChecks.filter((i) => i.category === cat);
                 if (groupItems.length === 0) return null;
@@ -256,13 +278,17 @@ export function BomAuditModal({
                   <div key={cat} className="space-y-1.5">
                     <div className="flex items-center gap-2 px-0.5">
                       <span className={`text-[12.5px] font-bold ${cat === '合规红线' ? 'text-(--fail-strong)' : 'text-(--ink)'}`}>
-                        {cat}
+                        {isEn ? (CATEGORY_EN[cat] ?? cat) : cat}
                       </span>
                       <span className="text-[11px] text-(--muted)">
-                        {groupItems.length} 项{gFail > 0 ? ` · 阻断 ${gFail}` : ''}{gWarn > 0 ? ` · 警告 ${gWarn}` : ''}
+                        {groupItems.length} {tr('项', 'items')}
+                        {gFail > 0 ? tr(` · 阻断 ${gFail}`, ` · ${gFail} fail`) : ''}
+                        {gWarn > 0 ? tr(` · 警告 ${gWarn}`, ` · ${gWarn} warn`) : ''}
                       </span>
                       {cat === '合规红线' && (
-                        <span className="text-[11px] text-(--faint)">框架筛查，标准条文以现行原文为准</span>
+                        <span className="text-[11px] text-(--faint)">
+                          {tr('框架筛查，标准条文以现行原文为准', 'Screening only — verify against active standards')}
+                        </span>
                       )}
                     </div>
                     <div className={`divide-y divide-(--divider) rounded-lg border bg-(--surface) ${cat === '合规红线' ? 'border-(--fail-border)' : 'border-(--border)'}`}>
@@ -273,7 +299,13 @@ export function BomAuditModal({
                           <div
                             key={item.id}
                             className={`flex items-start gap-3 px-4 py-3 ${item.cellIds?.length || item.componentIds?.length ? 'cursor-pointer hover:bg-(--header)' : ''}`}
-                            title={item.cellIds?.length ? '点击在 3D 中定位问题电芯' : item.componentIds?.length ? '点击定位问题组件' : undefined}
+                            title={
+                              item.cellIds?.length
+                                ? tr('点击在 3D 中定位问题电芯', 'Click to highlight affected cells in 3D')
+                                : item.componentIds?.length
+                                  ? tr('点击定位问题组件', 'Click to highlight affected parts in 3D')
+                                  : undefined
+                            }
                             onClick={() => (item.cellIds?.length || item.componentIds?.length) && onLocate?.(item.cellIds, item.title, item.componentIds)}
                           >
                             <div className="mt-0.5 shrink-0">
@@ -289,13 +321,19 @@ export function BomAuditModal({
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-xs font-semibold text-(--ink)">{item.title}</span>
                                 <span className={`text-[12px] font-semibold ${isFail ? 'text-(--fail)' : isWarn ? 'text-(--warn)' : 'text-(--pass)'}`}>
-                                  {isFail ? '阻断' : isWarn ? '警告' : '通过'}
+                                  {isFail ? tr('阻断', 'Fail') : isWarn ? tr('警告', 'Warn') : tr('通过', 'Pass')}
                                 </span>
                               </div>
                               <p className="mt-1 text-xs leading-relaxed text-(--ink-2)">{item.detail}</p>
-                              {item.basis && <p className="mt-0.5 text-[11px] leading-relaxed text-(--faint)">依据：{item.basis}</p>}
+                              {item.basis && (
+                                <p className="mt-0.5 text-[11px] leading-relaxed text-(--faint)">
+                                  {tr('依据：', 'Basis: ')}{item.basis}
+                                </p>
+                              )}
                               {item.advice && item.status !== 'pass' && (
-                                <p className="mt-0.5 text-[11px] leading-relaxed text-(--warn-strong)">整改：{item.advice}</p>
+                                <p className="mt-0.5 text-[11px] leading-relaxed text-(--warn-strong)">
+                                  {tr('整改：', 'Action: ')}{item.advice}
+                                </p>
                               )}
                             </div>
                           </div>
@@ -311,25 +349,27 @@ export function BomAuditModal({
               {/* Cost & Weight KPI Strip */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div className="rounded-lg border border-(--border) bg-(--surface-2) px-3.5 py-2.5">
-                  <div className="text-[12px] text-(--muted)">物料小计</div>
+                  <div className="text-[12px] text-(--muted)">{tr('物料小计', 'Materials')}</div>
                   <div className="mt-0.5 text-base font-bold text-(--ink) font-mono-num">
-                    ¥{bom.materialTotalCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                    ¥{bom.materialTotalCny.toLocaleString(isEn ? 'en-US' : 'zh-CN', { minimumFractionDigits: 2 })}
                   </div>
                 </div>
                 <div className="rounded-lg border border-(--border) bg-(--surface-2) px-3.5 py-2.5">
-                  <div className="text-[12px] text-(--muted)">点焊组装工费（{bom.weldPointsCount}点）</div>
+                  <div className="text-[12px] text-(--muted)">
+                    {tr(`点焊组装工费（${bom.weldPointsCount}点）`, `Welding labor (${bom.weldPointsCount} pts)`)}
+                  </div>
                   <div className="mt-0.5 text-base font-bold text-(--ink) font-mono-num">
-                    ¥{bom.laborAndWeldingCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                    ¥{bom.laborAndWeldingCny.toLocaleString(isEn ? 'en-US' : 'zh-CN', { minimumFractionDigits: 2 })}
                   </div>
                 </div>
                 <div className="rounded-lg border border-(--ink) bg-(--accent-bg) px-4 py-3 text-white">
-                  <div className="text-[12px] text-white/75">预估总成本</div>
+                  <div className="text-[12px] text-white/75">{tr('预估总成本', 'Est. total cost')}</div>
                   <div className="mt-0.5 text-base font-bold font-mono-num">
-                    ¥{bom.grandTotalCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                    ¥{bom.grandTotalCny.toLocaleString(isEn ? 'en-US' : 'zh-CN', { minimumFractionDigits: 2 })}
                   </div>
                 </div>
                 <div className="rounded-lg border border-(--border) bg-(--surface-2) px-3.5 py-2.5">
-                  <div className="text-[12px] text-(--muted)">单位成本 / 总重</div>
+                  <div className="text-[12px] text-(--muted)">{tr('单位成本 / 总重', 'Unit cost / Weight')}</div>
                   <div className="mt-0.5 text-sm font-bold text-(--ink) font-mono-num">
                     ¥{bom.costPerWhCny}/Wh · {bom.totalWeightKg}kg
                   </div>
@@ -341,12 +381,12 @@ export function BomAuditModal({
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-(--divider) bg-(--header) text-[12px] font-semibold text-(--muted)">
-                      <th className="px-3 py-2">类别</th>
-                      <th className="px-3 py-2">名称与规格</th>
-                      <th className="px-3 py-2 text-right">数量</th>
-                      <th className="px-3 py-2 text-right">单价</th>
-                      <th className="px-3 py-2 text-right">小计</th>
-                      <th className="px-3 py-2 text-right">重量</th>
+                      <th className="px-3 py-2">{tr('类别', 'Category')}</th>
+                      <th className="px-3 py-2">{tr('名称与规格', 'Item & spec')}</th>
+                      <th className="px-3 py-2 text-right">{tr('数量', 'Qty')}</th>
+                      <th className="px-3 py-2 text-right">{tr('单价', 'Unit')}</th>
+                      <th className="px-3 py-2 text-right">{tr('小计', 'Subtotal')}</th>
+                      <th className="px-3 py-2 text-right">{tr('重量', 'Weight')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-(--divider)">
@@ -375,18 +415,18 @@ export function BomAuditModal({
                 </table>
               </div>
 
-              {/* Real Client-Side Engineering Exports */}
+              {/* Client-Side Engineering Exports */}
               <div className="space-y-2 border-t border-(--divider) pt-3">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-(--ink)">
                   <Download className="h-3.5 w-3.5" />
-                  <span>导出工程与生产交付文件（浏览器本地生成）</span>
+                  <span>{tr('导出工程与生产交付文件（浏览器本地生成）', 'Export manufacturing files (generated locally)')}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <button
                     type="button"
                     onClick={() => {
                       exportBomCsv(bom, packLabel);
-                      onNotify(`已导出 BOM 表格：OpenPack_BOM_${packLabel}.csv`);
+                      onNotify(tr(`已导出 BOM 表格：OpenPack_BOM_${packLabel}.csv`, `Exported BOM CSV (${packLabel})`));
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-2 text-xs font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft)"
                   >
@@ -397,72 +437,72 @@ export function BomAuditModal({
                     type="button"
                     onClick={() => {
                       exportLayoutDxf(cells, spec, enclosure, packLabel);
-                      onNotify(`已导出激光排布图：OpenPack_排布图_${packLabel}.dxf`);
+                      onNotify(tr(`已导出激光排布图：OpenPack_排布图_${packLabel}.dxf`, `Exported layout DXF (${packLabel})`));
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-2 text-xs font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft)"
                   >
                     <FileCode2 className="h-3.5 w-3.5 text-(--accent)" />
-                    <span>排布图 (.dxf)</span>
+                    <span>{tr('排布图 (.dxf)', 'Layout (.dxf)')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       exportSopSvg(cells, spec, enclosure, stats, packLabel);
-                      onNotify(`已导出产线 SOP 极性图：OpenPack_SOP摆芯图_${packLabel}.svg`);
+                      onNotify(tr(`已导出产线 SOP 极性图：OpenPack_SOP摆芯图_${packLabel}.svg`, `Exported SOP SVG (${packLabel})`));
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-2 text-xs font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft)"
                   >
                     <ImageIcon className="h-3.5 w-3.5 text-(--orange)" />
-                    <span>SOP 图 (.svg)</span>
+                    <span>{tr('SOP 图 (.svg)', 'SOP (.svg)')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       exportProjectJson(snapshot, stats, bom, packLabel);
-                      onNotify(`已导出方案存档：OpenPack_方案_${packLabel}.json`);
+                      onNotify(tr(`已导出方案存档：OpenPack_方案_${packLabel}.json`, `Exported project JSON (${packLabel})`));
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-2 text-xs font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft)"
                   >
                     <FileText className="h-3.5 w-3.5 text-(--ink-2)" />
-                    <span>方案 (.json)</span>
+                    <span>{tr('方案 (.json)', 'Project (.json)')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       exportStlZip(snapshot, spec, packLabel);
-                      onNotify(`已导出分件 STL：OpenPack_STL分件_${packLabel}.zip`);
+                      onNotify(tr(`已导出分件 STL：OpenPack_STL分件_${packLabel}.zip`, `Exported STL zip (${packLabel})`));
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-2 text-xs font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft)"
                   >
                     <Download className="h-3.5 w-3.5 text-(--purple)" />
-                    <span>分件 STL (.zip)</span>
+                    <span>{tr('分件 STL (.zip)', 'STL Parts (.zip)')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       exportStep(snapshot, spec, packLabel);
-                      onNotify(`已导出 STEP（faceted 壳）：OpenPack_${packLabel}.step`);
+                      onNotify(tr(`已导出 STEP（faceted 壳）：OpenPack_${packLabel}.step`, `Exported STEP (${packLabel})`));
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-2 text-xs font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft)"
                   >
                     <Download className="h-3.5 w-3.5 text-(--purple)" />
-                    <span>STEP 装配</span>
+                    <span>{tr('STEP 装配', 'STEP Shell')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       exportUnfoldDxf(snapshot, packLabel);
-                      onNotify(`已导出钣金展开图：OpenPack_钣金展开_${packLabel}.dxf`);
+                      onNotify(tr(`已导出钣金展开图：OpenPack_钣金展开_${packLabel}.dxf`, `Exported unfold DXF (${packLabel})`));
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-2 text-xs font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft)"
                   >
                     <FileCode2 className="h-3.5 w-3.5 text-(--warn-strong)" />
-                    <span>钣金展开 (.dxf)</span>
+                    <span>{tr('钣金展开 (.dxf)', 'Unfold (.dxf)')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      if (!confirmCompliance('导出报价单')) return;
+                      if (!confirmCompliance(tr('导出报价单', 'export the quote PDF'))) return;
                       const ok = openQuoteReport(
                         buildQuoteHtml({
                           projectName: packLabel,
@@ -472,19 +512,23 @@ export function BomAuditModal({
                           terms: { marginPct: 15, qty: 1, taxPct: 13, extraCny: 0 },
                           includeCosts: true,
                         }),
-                        `${packLabel} 报价单`,
+                        tr(`${packLabel} 报价单`, `${packLabel} Quote`),
                       );
-                      onNotify(ok ? '报价单已打开，打印对话框选「另存为 PDF」' : '浏览器拦截了新窗口，请允许弹窗后重试');
+                      onNotify(
+                        ok
+                          ? tr('报价单已打开，打印对话框选「另存为 PDF」', 'Quote opened — choose Save as PDF in print dialog')
+                          : tr('浏览器拦截了新窗口，请允许弹窗后重试', 'Popup blocked — allow popups and retry'),
+                      );
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-2 text-xs font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft)"
                   >
                     <FileText className="h-3.5 w-3.5 text-(--fail)" />
-                    <span>报价单 PDF</span>
+                    <span>{tr('报价单 PDF', 'Quote PDF')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      if (!confirmCompliance('导出客户报价单')) return;
+                      if (!confirmCompliance(tr('导出客户报价单', 'export the client quote'))) return;
                       const ok = openQuoteReport(
                         buildQuoteHtml({
                           projectName: packLabel,
@@ -494,19 +538,25 @@ export function BomAuditModal({
                           terms: { marginPct: 15, qty: 1, taxPct: 13, extraCny: 0 },
                           includeCosts: false,
                         }),
-                        `${packLabel} 客户报价单`,
+                        tr(`${packLabel} 客户报价单`, `${packLabel} Client Quote`),
                       );
-                      onNotify(ok ? '客户版报价单已打开（不含成本明细）' : '浏览器拦截了新窗口，请允许弹窗后重试');
+                      onNotify(
+                        ok
+                          ? tr('客户版报价单已打开（不含成本明细）', 'Client quote opened (cost breakdown hidden)')
+                          : tr('浏览器拦截了新窗口，请允许弹窗后重试', 'Popup blocked — allow popups and retry'),
+                      );
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-2 text-xs font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft)"
                   >
                     <FileText className="h-3.5 w-3.5 text-(--pass)" />
-                    <span>客户报价单</span>
+                    <span>{tr('客户报价单', 'Client Quote')}</span>
                   </button>
                 </div>
                 <p className="text-[11px] leading-relaxed text-(--muted)">
-                  STL/STEP 为包络几何（支架包络盒、箱体六面盒，开孔未布尔切除）；开孔轮廓在钣金展开 DXF 的 CUT 图层。STEP 为
-                  faceted 曲面壳，非 B-rep 实体。
+                  {tr(
+                    'STL/STEP 为包络几何（支架包络盒、箱体六面盒，开孔未布尔切除）；开孔轮廓在钣金展开 DXF 的 CUT 图层。STEP 为 faceted 曲面壳，非 B-rep 实体。',
+                    'STL/STEP are envelope meshes without boolean cutouts. Refer to the CUT layer in the unfold DXF for fabrication holes.',
+                  )}
                 </p>
               </div>
             </div>

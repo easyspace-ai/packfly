@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Copy, FolderOpen, Pencil, Plus, Trash2 } from 'lucide-react';
 import { SavedPackProject } from './StudioPanels';
+import { useI18n } from '../contexts/I18nContext';
 
 interface ProjectSwitcherProps {
   activeProjectId: string;
@@ -15,15 +16,15 @@ interface ProjectSwitcherProps {
   onOpenNewProject: () => void;
 }
 
-function formatRelativeTime(ts: number): string {
+function formatRelativeTime(ts: number, isEn: boolean): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 45) return '刚刚';
+  if (diffSec < 45) return isEn ? 'just now' : '刚刚';
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} 分钟前`;
+  if (diffMin < 60) return isEn ? `${diffMin}m ago` : `${diffMin} 分钟前`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} 小时前`;
+  if (diffHr < 24) return isEn ? `${diffHr}h ago` : `${diffHr} 小时前`;
   const diffDay = Math.floor(diffHr / 24);
-  return `${diffDay} 天前`;
+  return isEn ? `${diffDay}d ago` : `${diffDay} 天前`;
 }
 
 export function ProjectSwitcher({
@@ -38,6 +39,7 @@ export function ProjectSwitcher({
   onDeleteProject,
   onOpenNewProject,
 }: ProjectSwitcherProps) {
+  const { isEn, tr } = useI18n();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -73,14 +75,14 @@ export function ProjectSwitcher({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        title="切换或管理多个设计方案"
+        title={tr('切换或管理多个设计方案', 'Switch or manage design projects')}
         className={`flex max-w-[230px] items-center gap-2 rounded-lg border px-2.5 py-1 text-[12.5px] transition-colors ${
           open
             ? 'border-(--accent-border) bg-(--accent-soft) text-(--accent)'
             : 'border-(--border) bg-(--surface-2) text-(--ink) hover:border-(--accent-border) hover:bg-(--surface)'
         }`}
       >
-        <span className="truncate font-semibold">{projectName || '未命名方案'}</span>
+        <span className="truncate font-semibold">{projectName || tr('未命名方案', 'Untitled Pack')}</span>
         <span className="hidden shrink-0 rounded bg-(--surface)/90 px-1.5 py-0.5 font-mono-num text-[10.5px] font-semibold text-(--accent) ring-1 ring-(--accent-border) sm:inline">
           {activeParallelLabel}
         </span>
@@ -94,12 +96,11 @@ export function ProjectSwitcher({
 
       {open && (
         <div className="absolute left-0 top-10 z-50 w-[310px] overflow-hidden rounded-xl border border-(--border) bg-(--surface) shadow-[0_14px_38px_rgba(15,23,42,0.16)]">
-          {/* Active project rename bar */}
           <div className="border-b border-(--divider) bg-(--header) px-3 py-2.5">
             <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-(--muted)">
               <span className="flex items-center gap-1">
                 <FolderOpen className="h-3.5 w-3.5" />
-                当前方案（自动保存）
+                {tr('当前方案（自动保存）', 'Active project (auto-saved)')}
               </span>
               <button
                 type="button"
@@ -107,7 +108,7 @@ export function ProjectSwitcher({
                 className="flex items-center gap-1 rounded px-1.5 py-0.5 text-(--accent) hover:bg-(--accent-soft)"
               >
                 <Pencil className="h-3 w-3" />
-                <span>{editing ? '完成' : '重命名'}</span>
+                <span>{editing ? tr('完成', 'Done') : tr('重命名', 'Rename')}</span>
               </button>
             </div>
             {editing ? (
@@ -127,10 +128,11 @@ export function ProjectSwitcher({
             <div className="mt-0.5 truncate font-mono-num text-[11px] text-(--muted)">{activeSummary}</div>
           </div>
 
-          {/* All projects list */}
           <div className="cad-scroll max-h-[260px] overflow-y-auto p-1.5">
             {projects.length === 0 ? (
-              <div className="px-3 py-4 text-center text-[12px] text-(--muted)">暂无其他方案</div>
+              <div className="px-3 py-4 text-center text-[12px] text-(--muted)">
+                {tr('暂无其他方案', 'No saved projects yet')}
+              </div>
             ) : (
               <div className="space-y-0.5">
                 {projects.map((p) => {
@@ -155,14 +157,14 @@ export function ProjectSwitcher({
                             {p.name}
                           </div>
                           <div className="truncate font-mono-num text-[11px] text-(--muted)">
-                            {p.summary} · {formatRelativeTime(p.updatedAt)}
+                            {p.summary} · {formatRelativeTime(p.updatedAt, isEn)}
                           </div>
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-0.5 opacity-80 group-hover:opacity-100">
                         <button
                           type="button"
-                          title="创建副本"
+                          title={tr('创建副本', 'Duplicate')}
                           onClick={(e) => {
                             e.stopPropagation();
                             onDuplicateProject(p.id);
@@ -174,7 +176,7 @@ export function ProjectSwitcher({
                         {projects.length > 1 && (
                           <button
                             type="button"
-                            title="删除方案"
+                            title={tr('删除方案', 'Delete project')}
                             onClick={(e) => {
                               e.stopPropagation();
                               onDeleteProject(p.id);
@@ -192,7 +194,6 @@ export function ProjectSwitcher({
             )}
           </div>
 
-          {/* Footer: New project action */}
           <div className="border-t border-(--divider) bg-(--header) p-1.5">
             <button
               type="button"
@@ -203,7 +204,7 @@ export function ProjectSwitcher({
               className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-(--accent-bg) py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover)"
             >
               <Plus className="h-4 w-4" />
-              <span>新建设计方案</span>
+              <span>{tr('新建设计方案', 'New project')}</span>
             </button>
           </div>
         </div>

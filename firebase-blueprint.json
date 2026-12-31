@@ -1,0 +1,325 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and company profile metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "pro", "enterprise"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "plan", "createdAt", "updatedAt"]
+    },
+    "PackProject": {
+      "title": "PackProject",
+      "description": "Saved battery pack design project owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "snapshot": {
+          "type": "object",
+          "description": "Battery pack configuration snapshot stored as a native Firestore map."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "summary", "snapshot", "createdAt", "updatedAt"]
+    },
+    "InquiryRecord": {
+      "title": "InquiryRecord",
+      "description": "Customer inquiry and parsed requirement record owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "planned", "quoted", "confirmed", "lost"]
+        },
+        "data": {
+          "type": "object",
+          "description": "Complete inquiry document map."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "status", "data", "createdAt", "updatedAt"]
+    },
+    "PriceSettings": {
+      "title": "PriceSettings",
+      "description": "User-private material and labor price overrides.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "overrides": {
+          "type": "object",
+          "description": "Map of overridden unit prices (CNY)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "overrides", "createdAt", "updatedAt"]
+    },
+    "CatalogCell": {
+      "title": "CatalogCell",
+      "description": "Platform standard battery cell specification managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "spec": {
+          "type": "object",
+          "description": "CellSpec object stored as a native Firestore map."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "enabled", "spec", "updatedAt"]
+    },
+    "CatalogBms": {
+      "title": "CatalogBms",
+      "description": "Platform standard BMS model specification managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "object",
+          "description": "BmsModel object stored as a native Firestore map."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "label", "enabled", "model", "updatedAt"]
+    },
+    "CatalogComponent": {
+      "title": "CatalogComponent",
+      "description": "Platform enclosure component specification and optional external 3D model URL.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "modelUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "defaultPriceCny": {
+          "type": "number"
+        },
+        "spec": {
+          "type": "object",
+          "description": "EnclosureComponentSpec metadata stored as a native Firestore map."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "enabled", "spec", "updatedAt"]
+    },
+    "LeadSubmission": {
+      "title": "LeadSubmission",
+      "description": "Public contact or demo request submitted from the official landing page.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "company": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "contact": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 120
+        },
+        "planInterest": {
+          "type": "string",
+          "enum": ["free", "pro", "enterprise", "demo"]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "company", "contact", "planInterest", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile isolated to the owning user."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/PackProject" },
+      "description": "Saved battery pack design projects belonging to the user."
+    },
+    "/users/{userId}/inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/InquiryRecord" },
+      "description": "Customer inquiries and parsed requirement records belonging to the user."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PriceSettings" },
+      "description": "Private user price library overrides."
+    },
+    "/catalog_cells/{cellId}": {
+      "schema": { "$ref": "#/entities/CatalogCell" },
+      "description": "Public read-only standard battery cell library managed by verified admins."
+    },
+    "/catalog_bms/{bmsId}": {
+      "schema": { "$ref": "#/entities/CatalogBms" },
+      "description": "Public read-only standard BMS library managed by verified admins."
+    },
+    "/catalog_components/{componentId}": {
+      "schema": { "$ref": "#/entities/CatalogComponent" },
+      "description": "Public read-only enclosure component metadata and optional GLB URLs managed by verified admins."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/LeadSubmission" },
+      "description": "Public demo and consultation requests submitted from the marketing website."
+    }
+  }
+}

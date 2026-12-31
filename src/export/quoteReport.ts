@@ -1,18 +1,14 @@
 import type { PackSnapshot, PackStats } from '../types/pack';
 import type { BomSummary } from '../utils/packEngineering';
+import { computeQuoteBreakdown, type QuoteTermsInput } from '../utils/pricing';
 
 function esc(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
 }
 
-export interface QuoteTerms {
-  marginPct: number;
-  qty: number;
-  taxPct: number;
-  extraCny: number;
-}
+export type QuoteTerms = QuoteTermsInput;
 
-/** 报价单 HTML（打印为 PDF 用），含阶梯价表 */
+/** 报价单 HTML（打印为 PDF 用），与报价台共用统一核算口径 */
 export function buildQuoteHtml(params: {
   projectName: string;
   snapshot: PackSnapshot;
@@ -22,12 +18,7 @@ export function buildQuoteHtml(params: {
   includeCosts: boolean;
 }): string {
   const { projectName, snapshot, stats, bom, terms, includeCosts } = params;
-  const unitCost = bom.grandTotalCny + terms.extraCny;
-  const unitPrice = (unitCost * (1 + terms.marginPct / 100) * (1 + terms.taxPct / 100));
-  const tiers = [1, 10, 50, 100, 500].map((q) => {
-    const discount = q >= 500 ? 0.88 : q >= 100 ? 0.92 : q >= 50 ? 0.95 : q >= 10 ? 0.98 : 1;
-    return { q, unit: unitPrice * discount, total: unitPrice * discount * q };
-  });
+  const pricing = computeQuoteBreakdown(bom.grandTotalCny, terms);
   const rows = bom.items
     .map(
       (i) =>
@@ -48,11 +39,16 @@ export function buildQuoteHtml(params: {
 <tbody>${rows}</tbody></table>
 ${
   includeCosts
-    ? `<p>材料合计 ¥${bom.materialTotalCny.toFixed(2)} · 人工焊接 ¥${bom.laborAndWeldingCny.toFixed(2)} · 成本 ¥${unitCost.toFixed(2)}（¥${bom.costPerWhCny.toFixed(2)}/Wh）</p>`
+    ? `<p>材料合计 ¥${bom.materialTotalCny.toFixed(2)} · 人工焊接 ¥${bom.laborAndWeldingCny.toFixed(2)} · 附加费 ¥${terms.extraCny.toFixed(2)} · 单套成本 ¥${pricing.unitCostCny.toFixed(2)}（¥${bom.costPerWhCny.toFixed(2)}/Wh）</p>`
     : ''
 }
 <h2>阶梯报价（含税 ${terms.taxPct}%）</h2>
-<table><thead><tr><th>数量（套）</th><th class="r">含税单价</th><th class="r">总价</th></tr></thead>
-<tbody>${tiers.map((t) => `<tr${t.q === terms.qty ? ' class="total"' : ''}><td>${t.q}</td><td class="r">¥${t.unit.toFixed(2)}</td><td class="r">¥${t.total.toFixed(2)}</td></tr>`).join('')}</tbody></table>
-<p class="total">本次数量 ${terms.qty} 套，含税单价 ¥${(tiers.find((t) => t.q >= terms.qty)?.unit ?? unitPrice).toFixed(2)}</p>`;
+<table><thead><tr><th>数量（套）</th><th class="r">折扣系数</th><th class="r">未税单价</th><th class="r">含税单价</th><th class="r">含税总价</th></tr></thead>
+<tbody>${pricing.tiers
+    .map(
+      (t) =>
+        `<tr${t.qty === terms.qty ? ' class="total"' : ''}><td>${t.qty}</td><td class="r">${Math.round(t.discount * 100)}%</td><td class="r">¥${t.unitExTaxCny.toFixed(2)}</td><td class="r">¥${t.unitInclTaxCny.toFixed(2)}</td><td class="r">¥${t.totalInclTaxCny.toFixed(2)}</td></tr>`,
+    )
+    .join('')}</tbody></table>
+<p class="total">本次数量 ${terms.qty} 套（折扣 ${Math.round(pricing.appliedDiscount * 100)}%），含税单价 ¥${pricing.unitInclTaxCny.toFixed(2)}，含税总价 ¥${pricing.batchTotalInclTaxCny.toFixed(2)}</p>`;
 }

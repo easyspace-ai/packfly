@@ -1,0 +1,279 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'leven.zsh@gmail.com';
+    }
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+    function isValidOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= 0 && data[key] <= 1000000);
+    }
+
+    // Validation blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'plan', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'company', 'plan', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isValidOptionalString(data, 'photoURL', 500)
+        && isValidOptionalString(data, 'company', 120)
+        && data.plan is string && data.plan in ['free', 'pro', 'enterprise']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PackProject
+    function isValidPackProject(data, userId, projectId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'summary', 'snapshot', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'summary', 'snapshot', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == projectId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.summary is string && data.summary.size() <= 200
+        && data.snapshot is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: InquiryRecord
+    function isValidInquiryRecord(data, userId, inquiryId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'status', 'data', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'status', 'data', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == inquiryId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() <= 200
+        && data.status is string && data.status in ['pending', 'planned', 'quoted', 'confirmed', 'lost']
+        && data.data is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PriceSettings
+    function isValidPriceSettings(data, userId) {
+      return data.keys().hasAll(['ownerId', 'overrides', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'overrides', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.overrides is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: CatalogCell (non-PII platform catalog)
+    function isValidCatalogCell(data, cellId) {
+      return data.keys().hasAll(['id', 'name', 'enabled', 'spec', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'enabled', 'spec', 'updatedAt'])
+        && data.id is string && data.id == cellId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.enabled is bool
+        && data.spec is map
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: CatalogBms (non-PII platform catalog)
+    function isValidCatalogBms(data, bmsId) {
+      return data.keys().hasAll(['id', 'label', 'enabled', 'model', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'label', 'enabled', 'model', 'updatedAt'])
+        && data.id is string && data.id == bmsId && isValidId(data.id)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.enabled is bool
+        && data.model is map
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: CatalogComponent (non-PII platform catalog)
+    function isValidCatalogComponent(data, componentId) {
+      return data.keys().hasAll(['id', 'name', 'enabled', 'spec', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'enabled', 'modelUrl', 'thumbnailUrl', 'defaultPriceCny', 'spec', 'updatedAt'])
+        && data.id is string && data.id == componentId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.enabled is bool
+        && isValidOptionalString(data, 'modelUrl', 500)
+        && isValidOptionalString(data, 'thumbnailUrl', 500)
+        && isValidOptionalNumber(data, 'defaultPriceCny')
+        && data.spec is map
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: LeadSubmission (public landing page form)
+    function isValidLead(data) {
+      return data.keys().hasAll(['name', 'company', 'contact', 'planInterest', 'message', 'createdAt'])
+        && data.keys().hasOnly(['name', 'company', 'contact', 'planInterest', 'message', 'createdAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.company is string && data.company.size() >= 1 && data.company.size() <= 120
+        && data.contact is string && data.contact.size() >= 4 && data.contact.size() <= 120
+        && data.planInterest is string && data.planInterest in ['free', 'pro', 'enterprise', 'demo']
+        && data.message is string && data.message.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    // User profile (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().plan == 'free'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().plan == existing().plan
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'company', 'email', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Saved battery pack projects
+      match /projects/{projectId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidPackProject(incoming(), userId, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidPackProject(incoming(), userId, projectId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'summary', 'snapshot', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+      }
+
+      // Customer inquiries
+      match /inquiries/{inquiryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(inquiryId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(inquiryId)
+          && isValidInquiryRecord(incoming(), userId, inquiryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(inquiryId)
+          && isValidInquiryRecord(incoming(), userId, inquiryId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'data', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(inquiryId);
+      }
+
+      // Private settings (e.g., prices)
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(userId) && settingId == 'prices';
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && settingId == 'prices'
+          && isValidPriceSettings(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && settingId == 'prices'
+          && isValidPriceSettings(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['overrides', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && settingId == 'prices';
+      }
+    }
+
+    // Platform standard catalogs (non-PII, publicly readable for active entries, admin-managed writes)
+    match /catalog_cells/{cellId} {
+      allow get: if isValidId(cellId) && (resource.data.enabled == true || isAdmin());
+      allow list: if resource.data.enabled == true || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(cellId)
+        && isValidCatalogCell(incoming(), cellId)
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(cellId)
+        && isValidCatalogCell(incoming(), cellId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'enabled', 'spec', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(cellId);
+    }
+
+    match /catalog_bms/{bmsId} {
+      allow get: if isValidId(bmsId) && (resource.data.enabled == true || isAdmin());
+      allow list: if resource.data.enabled == true || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(bmsId)
+        && isValidCatalogBms(incoming(), bmsId)
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(bmsId)
+        && isValidCatalogBms(incoming(), bmsId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'enabled', 'model', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(bmsId);
+    }
+
+    match /catalog_components/{componentId} {
+      allow get: if isValidId(componentId) && (resource.data.enabled == true || isAdmin());
+      allow list: if resource.data.enabled == true || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(componentId)
+        && isValidCatalogComponent(incoming(), componentId)
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(componentId)
+        && isValidCatalogComponent(incoming(), componentId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'enabled', 'modelUrl', 'thumbnailUrl', 'defaultPriceCny', 'spec', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(componentId);
+    }
+
+    // Public lead capture form submissions (write-only for visitors, read/manage only by verified admin)
+    match /leads/{leadId} {
+      allow create: if isValidId(leadId)
+        && isValidLead(incoming())
+        && incoming().createdAt == request.time;
+      allow get, list, update, delete: if isAdmin();
+    }
+  }
+}

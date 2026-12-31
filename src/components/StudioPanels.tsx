@@ -17,13 +17,13 @@ import {
 } from 'lucide-react';
 import {
   CellModelId,
-  PackSnapshot,
   SavedPackProject,
   PackStats,
   VisibilityConfig,
   EnclosureMode,
 } from '../types/pack';
 import { DfmCheckItem } from '../utils/packEngineering';
+import { useI18n } from '../contexts/I18nContext';
 
 export type { SavedPackProject };
 
@@ -47,6 +47,15 @@ export const STUDIO_PRESETS: PresetTemplate[] = [
   { id: 'ebike_13s5p', name: '两轮车 48V 包', spec: '13S5P · 21700 NCM', modelId: '21700', series: 13, parallel: 5, layers: 1 },
 ];
 
+const PRESET_LABELS_EN: Record<string, { name: string; spec: string }> = {
+  demo_12s4p: { name: 'Demo Power Pack', spec: '12S4P · 32140 LFP' },
+  forklift_16s13p: { name: 'Forklift Pack', spec: '16S13P · 32140 · 9.98 kWh' },
+  ess_4s1p: { name: 'ESS Prismatic Module', spec: '4S1P · EVE 280Ah' },
+  blade_6s1p: { name: 'Blade Battery Pack', spec: '6S1P · 600mm Blade' },
+  pouch_8s2p: { name: 'Pouch Module', spec: '8S2P · 50Ah Pouch' },
+  ebike_13s5p: { name: 'E-Bike 48V Pack', spec: '13S5P · 21700 NMC' },
+};
+
 interface LayersDockPanelProps {
   visibility: VisibilityConfig;
   enclosureMode: EnclosureMode;
@@ -66,6 +75,7 @@ export function LayersDockPanel({
   onToggleCellsLocked,
   onFocusTab,
 }: LayersDockPanelProps) {
+  const { tr } = useI18n();
   const boxVisible = enclosureMode !== 'hidden';
   const rows: Array<{
     id: string;
@@ -77,15 +87,15 @@ export function LayersDockPanel({
     tab: 'layout' | 'box' | 'hardware';
     dot: string;
   }> = [
-    { id: 'cells', label: '电芯阵列', visible: visibility.cells !== false, locked: cellsLocked, onToggle: () => onToggleVisibility('cells'), onLock: onToggleCellsLocked, tab: 'layout', dot: '#2563eb' },
-    { id: 'holders', label: '定位支架', visible: visibility.holders, onToggle: () => onToggleVisibility('holders'), tab: 'layout', dot: '#64748b' },
-    { id: 'busbars', label: '汇流排 / 焊点', visible: visibility.busbars, onToggle: () => onToggleVisibility('busbars'), tab: 'hardware', dot: '#c97b4c' },
-    { id: 'bms', label: '采样线 / BMS', visible: visibility.bms, onToggle: () => onToggleVisibility('bms'), tab: 'hardware', dot: '#059669' },
-    { id: 'wrap', label: '包覆绝缘层', visible: visibility.wrap, onToggle: () => onToggleVisibility('wrap'), tab: 'box', dot: '#d97706' },
-    { id: 'enclosure', label: '电池箱体 / 开孔', visible: boxVisible, onToggle: onToggleEnclosureVisible, tab: 'box', dot: '#475569' },
-    { id: 'numbers', label: '顶面编号贴纸', visible: visibility.numbers, onToggle: () => onToggleVisibility('numbers'), tab: 'layout', dot: '#111827' },
-    { id: 'dimensions', label: '尺寸标注', visible: visibility.dimensions, onToggle: () => onToggleVisibility('dimensions'), tab: 'box', dot: '#6366f1' },
-    { id: 'currentFlow', label: '电流路径动画', visible: visibility.currentFlow, onToggle: () => onToggleVisibility('currentFlow'), tab: 'hardware', dot: '#0284c7' },
+    { id: 'cells', label: tr('电芯阵列', 'Cell Array'), visible: visibility.cells !== false, locked: cellsLocked, onToggle: () => onToggleVisibility('cells'), onLock: onToggleCellsLocked, tab: 'layout', dot: '#2563eb' },
+    { id: 'holders', label: tr('定位支架', 'Cell Holders'), visible: visibility.holders, onToggle: () => onToggleVisibility('holders'), tab: 'layout', dot: '#64748b' },
+    { id: 'busbars', label: tr('汇流排 / 焊点', 'Busbars / Welds'), visible: visibility.busbars, onToggle: () => onToggleVisibility('busbars'), tab: 'hardware', dot: '#c97b4c' },
+    { id: 'bms', label: tr('采样线 / BMS', 'Harness / BMS'), visible: visibility.bms, onToggle: () => onToggleVisibility('bms'), tab: 'hardware', dot: '#059669' },
+    { id: 'wrap', label: tr('包覆绝缘层', 'Insulation Wrap'), visible: visibility.wrap, onToggle: () => onToggleVisibility('wrap'), tab: 'box', dot: '#d97706' },
+    { id: 'enclosure', label: tr('电池箱体 / 开孔', 'Enclosure / Cutouts'), visible: boxVisible, onToggle: onToggleEnclosureVisible, tab: 'box', dot: '#475569' },
+    { id: 'numbers', label: tr('顶面编号贴纸', 'Number Stickers'), visible: visibility.numbers, onToggle: () => onToggleVisibility('numbers'), tab: 'layout', dot: '#111827' },
+    { id: 'dimensions', label: tr('尺寸标注', 'Dimensions'), visible: visibility.dimensions, onToggle: () => onToggleVisibility('dimensions'), tab: 'box', dot: '#6366f1' },
+    { id: 'currentFlow', label: tr('电流路径动画', 'Current Flow'), visible: visibility.currentFlow, onToggle: () => onToggleVisibility('currentFlow'), tab: 'hardware', dot: '#0284c7' },
   ];
 
   return (
@@ -115,7 +125,7 @@ export function LayersDockPanel({
             {row.id !== 'cells' && (
               <button
                 type="button"
-                title={row.visible ? '隐藏图层' : '显示图层'}
+                title={row.visible ? tr('隐藏图层', 'Hide layer') : tr('显示图层', 'Show layer')}
                 onClick={(e) => {
                   e.stopPropagation();
                   row.onToggle();
@@ -130,7 +140,11 @@ export function LayersDockPanel({
             {row.onLock && (
               <button
                 type="button"
-                title={row.locked ? '已锁定：点击解锁电芯编辑' : '锁定电芯防止误拖/误删'}
+                title={
+                  row.locked
+                    ? tr('已锁定：点击解锁电芯编辑', 'Locked: click to unlock cell editing')
+                    : tr('锁定电芯防止误拖/误删', 'Lock cells to prevent accidental drag/delete')
+                }
                 onClick={(e) => {
                   e.stopPropagation();
                   row.onLock?.();
@@ -174,6 +188,7 @@ export function ProjectsDockPanel({
   onImportJson,
   stats,
 }: ProjectsDockPanelProps) {
+  const { isEn, tr } = useI18n();
   const fileRef = useRef<HTMLInputElement>(null);
   const [showPresets, setShowPresets] = useState(false);
 
@@ -184,7 +199,7 @@ export function ProjectsDockPanel({
           type="text"
           value={projectName}
           onChange={(e) => onChangeProjectName(e.target.value)}
-          placeholder="输入方案名称"
+          placeholder={tr('输入方案名称', 'Project name')}
           className="min-w-0 flex-1 rounded-lg border border-(--border) bg-(--surface-2) px-2.5 py-1.5 text-[12.5px] font-medium text-(--ink) transition-colors focus:border-(--accent) focus:bg-(--surface) focus:outline-none"
         />
         <button
@@ -193,7 +208,7 @@ export function ProjectsDockPanel({
           className="flex shrink-0 items-center gap-1 rounded-lg bg-(--accent-bg) px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover)"
         >
           <Save className="h-3.5 w-3.5" />
-          <span>保存</span>
+          <span>{tr('保存', 'Save')}</span>
         </button>
       </div>
 
@@ -208,7 +223,7 @@ export function ProjectsDockPanel({
           }`}
         >
           <Plus className="h-3.5 w-3.5" />
-          <span>方案模板</span>
+          <span>{tr('方案模板', 'Templates')}</span>
         </button>
         <button
           type="button"
@@ -216,7 +231,7 @@ export function ProjectsDockPanel({
           className="flex items-center justify-center gap-1 rounded-lg border border-(--border) bg-(--surface) py-1.5 text-[12px] font-medium text-(--ink) transition-colors hover:bg-(--header)"
         >
           <Download className="h-3.5 w-3.5" />
-          <span>导出 JSON</span>
+          <span>{tr('导出 JSON', 'Export JSON')}</span>
         </button>
       </div>
 
@@ -226,7 +241,7 @@ export function ProjectsDockPanel({
         className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-(--border-strong) bg-(--surface-2) py-1.5 text-[12px] font-medium text-(--ink-2) transition-colors hover:border-(--accent) hover:bg-(--accent-soft) hover:text-(--accent)"
       >
         <Upload className="h-3.5 w-3.5" />
-        <span>导入方案 / 旧版 JSON</span>
+        <span>{tr('导入方案 / 旧版 JSON', 'Import project / JSON')}</span>
       </button>
       <input
         ref={fileRef}
@@ -247,21 +262,30 @@ export function ProjectsDockPanel({
 
       {showPresets && (
         <div className="space-y-1.5 rounded-lg border border-(--accent-border) bg-(--accent-soft) p-2">
-          <div className="px-1 text-[11px] font-semibold text-(--accent)">快速切换标准包模板</div>
-          {STUDIO_PRESETS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => {
-                onApplyPreset(p);
-                setShowPresets(false);
-              }}
-              className="flex w-full flex-col rounded-md border border-transparent bg-(--surface) px-2.5 py-1.5 text-left transition-colors hover:border-(--accent-border) hover:shadow-xs"
-            >
-              <span className="text-[12px] font-semibold text-(--ink)">{p.name}</span>
-              <span className="text-[11px] text-(--muted) font-mono-num">{p.spec}</span>
-            </button>
-          ))}
+          <div className="px-1 text-[11px] font-semibold text-(--accent)">
+            {tr('快速切换标准包模板', 'Standard pack templates')}
+          </div>
+          {STUDIO_PRESETS.map((p) => {
+            const en = PRESET_LABELS_EN[p.id];
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  onApplyPreset(p);
+                  setShowPresets(false);
+                }}
+                className="flex w-full flex-col rounded-md border border-transparent bg-(--surface) px-2.5 py-1.5 text-left transition-colors hover:border-(--accent-border) hover:shadow-xs"
+              >
+                <span className="text-[12px] font-semibold text-(--ink)">
+                  {isEn && en ? en.name : p.name}
+                </span>
+                <span className="text-[11px] text-(--muted) font-mono-num">
+                  {isEn && en ? en.spec : p.spec}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -269,13 +293,16 @@ export function ProjectsDockPanel({
         <div className="flex items-center justify-between text-[11.5px] text-(--muted)">
           <span className="flex items-center gap-1.5 font-medium">
             <FolderOpen className="h-3.5 w-3.5" />
-            本地存档 ({projects.length})
+            {tr(`本地存档 (${projects.length})`, `Saved (${projects.length})`)}
           </span>
           <span className="font-mono-num font-semibold text-(--ink-soft)">{stats.energyKwh} kWh</span>
         </div>
         {projects.length === 0 ? (
           <p className="rounded-lg bg-(--header) px-3 py-2.5 text-[11.5px] leading-relaxed text-(--muted)">
-            工程库暂无存档。点击上方「保存」即可存入浏览器本地空间。
+            {tr(
+              '工程库暂无存档。点击上方「保存」即可存入浏览器本地空间。',
+              'No saved projects yet. Click Save above to store locally.',
+            )}
           </p>
         ) : (
           <div className="space-y-1.5">
@@ -291,7 +318,7 @@ export function ProjectsDockPanel({
                 </div>
                 <button
                   type="button"
-                  title="删除存档"
+                  title={tr('删除存档', 'Delete')}
                   onClick={(e) => {
                     e.stopPropagation();
                     onDeleteProject(p.id);
@@ -316,6 +343,7 @@ interface HealthDockPanelProps {
 }
 
 export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPanelProps) {
+  const { tr } = useI18n();
   const fails = checks.filter((c) => c.status === 'fail');
   const warns = checks.filter((c) => c.status === 'warn');
   const compliance = checks.filter((c) => c.category === '合规红线');
@@ -333,10 +361,10 @@ export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPan
           />
           <span className="font-semibold text-(--ink)">
             {fails.length > 0
-              ? `${fails.length} 项阻断`
+              ? tr(`${fails.length} 项阻断`, `${fails.length} blocking`)
               : warns.length > 0
-                ? `${warns.length} 项警告`
-                : '全部通过'}
+                ? tr(`${warns.length} 项警告`, `${warns.length} warnings`)
+                : tr('全部通过', 'All passed')}
           </span>
         </div>
         <button
@@ -345,7 +373,7 @@ export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPan
           className="flex shrink-0 items-center gap-1 rounded-md border border-(--border) bg-(--surface) px-2.5 py-1 text-[11.5px] font-medium text-(--ink) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft) hover:text-(--accent)"
         >
           <ClipboardCheck className="h-3.5 w-3.5" />
-          <span>完整报告</span>
+          <span>{tr('完整报告', 'Full report')}</span>
         </button>
       </div>
 
@@ -361,9 +389,13 @@ export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPan
                 : 'border-(--pass-border) bg-(--pass-soft) text-(--pass-strong)'
           }`}
         >
-          <span>合规红线 {compliance.length} 项</span>
+          <span>{tr(`合规红线 ${compliance.length} 项`, `Compliance (${compliance.length})`)}</span>
           <span>
-            {complianceFails > 0 ? `阻断 ${complianceFails}` : complianceWarns > 0 ? `警告 ${complianceWarns}` : '全部通过'}
+            {complianceFails > 0
+              ? tr(`阻断 ${complianceFails}`, `${complianceFails} blocking`)
+              : complianceWarns > 0
+                ? tr(`警告 ${complianceWarns}`, `${complianceWarns} warnings`)
+                : tr('全部通过', 'All passed')}
           </span>
         </button>
       )}
@@ -376,7 +408,7 @@ export function HealthDockPanel({ checks, onOpenModal, onLocate }: HealthDockPan
             <div
               key={item.id}
               onClick={() => (item.cellIds?.length || item.componentIds?.length ? onLocate?.(item.cellIds, item.title, item.componentIds) : onOpenModal('dfm'))}
-              title={item.cellIds?.length ? '点击在 3D 中定位问题电芯' : undefined}
+              title={item.cellIds?.length ? tr('点击在 3D 中定位问题电芯', 'Click to locate affected cells in 3D') : undefined}
               className="flex cursor-pointer items-start gap-2 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-(--divider) hover:bg-(--header)"
             >
               <div className="mt-0.5 shrink-0">

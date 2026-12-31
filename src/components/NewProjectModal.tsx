@@ -3,6 +3,7 @@ import { Plus, Save, X } from 'lucide-react';
 import { CellModelId } from '../types/pack';
 import { CELL_SPECS } from '../utils/packMath';
 import { PresetTemplate, STUDIO_PRESETS } from './StudioPanels';
+import { useI18n } from '../contexts/I18nContext';
 
 export interface NewProjectPayload {
   name: string;
@@ -22,14 +23,23 @@ interface NewProjectModalProps {
   onCreate: (payload: NewProjectPayload) => void;
 }
 
-const CELL_OPTIONS: Array<{ id: CellModelId; label: string; hint: string }> = [
-  { id: '32140', label: '32140 圆柱', hint: 'LFP · 15Ah' },
-  { id: '21700', label: '21700 圆柱', hint: 'NCM · 5Ah' },
-  { id: '18650', label: '18650 圆柱', hint: 'NCM · 3.2Ah' },
-  { id: 'eve280', label: 'EVE 280Ah 方壳', hint: 'LFP · 280Ah' },
-  { id: 'blade600', label: '600mm 刀片', hint: 'LFP · 180Ah' },
-  { id: 'pouch50', label: '50Ah 软包', hint: 'NCM · 50Ah' },
+const CELL_OPTIONS: Array<{ id: CellModelId; label: string; labelEn: string; hint: string }> = [
+  { id: '32140', label: '32140 圆柱', labelEn: '32140 Cyl', hint: 'LFP · 15Ah' },
+  { id: '21700', label: '21700 圆柱', labelEn: '21700 Cyl', hint: 'NCM · 5Ah' },
+  { id: '18650', label: '18650 圆柱', labelEn: '18650 Cyl', hint: 'NCM · 3.2Ah' },
+  { id: 'eve280', label: 'EVE 280Ah 方壳', labelEn: 'EVE 280Ah', hint: 'LFP · 280Ah' },
+  { id: 'blade600', label: '600mm 刀片', labelEn: '600mm Blade', hint: 'LFP · 180Ah' },
+  { id: 'pouch50', label: '50Ah 软包', labelEn: '50Ah Pouch', hint: 'NCM · 50Ah' },
 ];
+
+const PRESET_NAME_EN: Record<string, string> = {
+  '32140-12s4p': '32140 E-Forklift',
+  '21700-14s6p': '21700 Scooter',
+  '18650-13s5p': '18650 E-Bike',
+  'eve280-16s1p': '48V ESS Rack',
+  'blade-16s1p': 'Blade Pack',
+  'pouch-12s2p': 'Pouch Module',
+};
 
 export function NewProjectModal({
   open,
@@ -38,6 +48,7 @@ export function NewProjectModal({
   onClose,
   onCreate,
 }: NewProjectModalProps) {
+  const { isEn, tr } = useI18n();
   const [name, setName] = useState(defaultName);
   const [mode, setMode] = useState<'preset' | 'custom'>('preset');
   const [selectedPresetId, setSelectedPresetId] = useState<string>(STUDIO_PRESETS[0].id);
@@ -66,7 +77,7 @@ export function NewProjectModal({
     setParallel(preset.parallel);
     setLayers(preset.layers ?? 1);
     if (!name.trim() || name === defaultName) {
-      setName(`${preset.name}`);
+      setName(isEn ? (PRESET_NAME_EN[preset.id] ?? preset.name) : preset.name);
     }
   };
 
@@ -120,12 +131,12 @@ export function NewProjectModal({
             <span className="flex h-6 w-6 items-center justify-center rounded-md bg-(--accent-soft) text-(--accent)">
               <Plus className="h-4 w-4" />
             </span>
-            <h2 className="text-[14.5px] font-bold text-(--ink)">新建方案</h2>
+            <h2 className="text-[14.5px] font-bold text-(--ink)">{tr('新建方案', 'New project')}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭"
+            aria-label={tr('关闭', 'Close')}
             className="rounded-lg p-1 text-(--muted) transition-colors hover:bg-(--chip) hover:text-(--ink)"
           >
             <X className="h-4 w-4" />
@@ -135,13 +146,13 @@ export function NewProjectModal({
         {/* Body */}
         <div className="space-y-4 p-5 text-[12.5px]">
           <label className="block space-y-1.5">
-            <span className="font-semibold text-(--ink)">方案名称</span>
+            <span className="font-semibold text-(--ink)">{tr('方案名称', 'Project name')}</span>
             <input
               type="text"
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例如：48V 叉车动力包 V2"
+              placeholder={tr('例如：48V 叉车动力包 V2', 'e.g. 48V Forklift Pack V2')}
               className="w-full rounded-lg border border-(--border) bg-(--surface-2) px-3 py-2 text-[13px] font-medium text-(--ink) transition-colors focus:border-(--accent) focus:bg-(--surface) focus:outline-none"
             />
           </label>
@@ -155,7 +166,7 @@ export function NewProjectModal({
                 mode === 'preset' ? 'bg-(--surface) text-(--accent) shadow-xs' : 'text-(--ink-2) hover:text-(--ink)'
               }`}
             >
-              从标准模板新建
+              {tr('从标准模板新建', 'Start from template')}
             </button>
             <button
               type="button"
@@ -164,7 +175,7 @@ export function NewProjectModal({
                 mode === 'custom' ? 'bg-(--surface) text-(--accent) shadow-xs' : 'text-(--ink-2) hover:text-(--ink)'
               }`}
             >
-              自定义电芯与串并
+              {tr('自定义电芯与串并', 'Custom cell & S/P')}
             </button>
           </div>
 
@@ -184,7 +195,7 @@ export function NewProjectModal({
                     }`}
                   >
                     <span className={`text-[13px] font-semibold ${active ? 'text-(--accent)' : 'text-(--ink)'}`}>
-                      {preset.name}
+                      {isEn ? (PRESET_NAME_EN[preset.id] ?? preset.name) : preset.name}
                     </span>
                     <span className="mt-0.5 font-mono-num text-[11.5px] text-(--muted)">{preset.spec}</span>
                   </button>
@@ -194,7 +205,7 @@ export function NewProjectModal({
           ) : (
             <div className="space-y-3 rounded-xl border border-(--divider) bg-(--surface-2) p-3.5">
               <div className="space-y-1.5">
-                <span className="text-[12px] font-semibold text-(--ink-2)">电芯规格</span>
+                <span className="text-[12px] font-semibold text-(--ink-2)">{tr('电芯规格', 'Cell model')}</span>
                 <div className="grid grid-cols-3 gap-1.5">
                   {CELL_OPTIONS.map((opt) => (
                     <button
@@ -207,7 +218,7 @@ export function NewProjectModal({
                           : 'border-(--border) bg-(--surface) text-(--ink) hover:bg-(--muted-bg)'
                       }`}
                     >
-                      <span className="text-[12px] font-semibold">{opt.label}</span>
+                      <span className="text-[12px] font-semibold">{isEn ? opt.labelEn : opt.label}</span>
                       <span className="font-mono-num text-[10.5px] text-(--muted)">{opt.hint}</span>
                     </button>
                   ))}
@@ -216,7 +227,7 @@ export function NewProjectModal({
 
               <div className="grid grid-cols-3 gap-3">
                 <label className="space-y-1">
-                  <span className="text-[12px] font-medium text-(--ink-2)">串联数 (S)</span>
+                  <span className="text-[12px] font-medium text-(--ink-2)">{tr('串联数 (S)', 'Series (S)')}</span>
                   <input
                     type="number"
                     min={1}
@@ -227,7 +238,7 @@ export function NewProjectModal({
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[12px] font-medium text-(--ink-2)">并联数 (P)</span>
+                  <span className="text-[12px] font-medium text-(--ink-2)">{tr('并联数 (P)', 'Parallel (P)')}</span>
                   <input
                     type="number"
                     min={1}
@@ -238,15 +249,15 @@ export function NewProjectModal({
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[12px] font-medium text-(--ink-2)">垂直叠层</span>
+                  <span className="text-[12px] font-medium text-(--ink-2)">{tr('垂直叠层', 'Layers')}</span>
                   <select
                     value={layers}
                     onChange={(e) => setLayers(Number(e.target.value))}
                     className="w-full rounded-lg border border-(--border) bg-(--surface) px-2.5 py-1.5 font-mono-num text-[13px] font-semibold text-(--ink) focus:border-(--accent) focus:outline-none"
                   >
-                    <option value={1}>1 层</option>
-                    <option value={2}>2 层</option>
-                    <option value={3}>3 层</option>
+                    <option value={1}>{tr('1 层', '1 Layer')}</option>
+                    <option value={2}>{tr('2 层', '2 Layers')}</option>
+                    <option value={3}>{tr('3 层', '3 Layers')}</option>
                   </select>
                 </label>
               </div>
@@ -256,10 +267,10 @@ export function NewProjectModal({
           {/* Live Spec Preview Bar */}
           <div className="flex items-center justify-between rounded-xl border border-(--accent-border) bg-(--accent-soft) px-3.5 py-2.5 font-mono-num text-[12px]">
             <span className="font-semibold text-(--accent)">
-              {previewS}S{previewP}P{previewL > 1 ? ` · ${previewL}层` : ''}
+              {previewS}S{previewP}P{previewL > 1 ? tr(` · ${previewL}层`, ` · ${previewL}L`) : ''}
             </span>
             <span className="text-(--ink-soft)">
-              共 <strong>{totalCells}</strong> 支 · <strong>{nomV}V</strong> · <strong>{kwh} kWh</strong>
+              {tr('共 ', 'Total ')}<strong>{totalCells}</strong>{tr(' 支 · ', ' cells · ')}<strong>{nomV}V</strong> · <strong>{kwh} kWh</strong>
             </span>
           </div>
 
@@ -272,7 +283,10 @@ export function NewProjectModal({
             />
             <span className="flex items-center gap-1">
               <Save className="h-3.5 w-3.5 text-(--muted)" />
-              创建前将当前「{currentProjectName}」自动存入本地工程库
+              {tr(
+                `创建前将当前「${currentProjectName}」自动存入本地工程库`,
+                `Save "${currentProjectName}" to local library first`,
+              )}
             </span>
           </label>
         </div>
@@ -284,14 +298,14 @@ export function NewProjectModal({
             onClick={onClose}
             className="rounded-lg border border-(--border) bg-(--surface) px-4 py-1.5 text-[12.5px] font-medium text-(--ink-2) transition-colors hover:bg-(--muted-bg) hover:text-(--ink)"
           >
-            取消
+            {tr('取消', 'Cancel')}
           </button>
           <button
             type="submit"
             className="flex items-center gap-1.5 rounded-lg bg-(--accent-bg) px-4 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover)"
           >
             <Plus className="h-4 w-4" />
-            <span>立即创建</span>
+            <span>{tr('立即创建', 'Create project')}</span>
           </button>
         </div>
       </form>

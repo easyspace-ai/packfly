@@ -184,29 +184,59 @@ import {
 } from './utils/subtitleStyle';
 import { ACTIVE_PROJECT_KEY, PROJECTS_KEY, formatTimeNow, loadSavedProjects } from './utils/projectStore';
 import { DEMO_FRAME_BOTTOM_RESERVE, aspectFrameRect } from './utils/demoFraming';
+import { AccountMenu } from './components/AccountMenu';
+import { LanguageToggle } from './components/LanguageToggle';
+import { useAuth } from './contexts/AuthContext';
+import { useI18n } from './contexts/I18nContext';
+import {
+  fmtCellName,
+  fmtComponentShortName,
+  fmtExportAspectLabel,
+  fmtSubtitleColorLabel,
+} from './utils/i18nData';
+import {
+  deleteCloudProject,
+  listCloudInquiries,
+  listCloudProjects,
+  loadCloudPriceOverrides,
+  saveCloudInquiry,
+  saveCloudPriceOverrides,
+  saveCloudProject,
+} from './services/cloudStore';
 
 type DeskId = 'design' | 'intake' | 'quote' | 'demo' | 'workshop';
 
-const DESK_TABS: Array<{ id: DeskId; label: string }> = [
-  { id: 'design', label: '设计' },
-  { id: 'intake', label: '接单' },
-  { id: 'quote', label: '报价' },
-  { id: 'demo', label: '演示' },
-  { id: 'workshop', label: '车间' },
+const DESK_TABS: Array<{ id: DeskId; label: string; labelEn: string }> = [
+  { id: 'design', label: '设计', labelEn: 'Design' },
+  { id: 'intake', label: '接单', labelEn: 'Inquiry' },
+  { id: 'quote', label: '报价', labelEn: 'Quote' },
+  { id: 'demo', label: '演示', labelEn: 'Demo' },
+  { id: 'workshop', label: '车间', labelEn: 'Workshop' },
 ];
 
-const RAIL_TOOLS: Array<{ id: InteractionMode; label: string; key: string; icon: typeof MousePointer2 }> = [
-  { id: 'orbit', label: '视角旋转', key: '1', icon: MousePointer2 },
-  { id: 'move', label: '拖动电芯', key: '2', icon: Move },
-  { id: 'copy', label: '单个复制', key: '3', icon: Copy },
-  { id: 'batchCopy', label: '整体复制(横/纵)', key: '6', icon: CopyPlus },
-  { id: 'polarity', label: '翻转极性', key: '4', icon: RefreshCw },
-  { id: 'component', label: '面板组件', key: '5', icon: Box },
-  { id: 'wiring', label: '手工走线', key: 'W', icon: Cable },
-  { id: 'enclosure', label: '箱体异形拖拽', key: '7', icon: Pentagon },
+const RAIL_TOOLS: Array<{ id: InteractionMode; label: string; labelEn: string; key: string; icon: typeof MousePointer2 }> = [
+  { id: 'orbit', label: '视角旋转', labelEn: 'Orbit view', key: '1', icon: MousePointer2 },
+  { id: 'move', label: '拖动电芯', labelEn: 'Move cell', key: '2', icon: Move },
+  { id: 'copy', label: '单个复制', labelEn: 'Copy cell', key: '3', icon: Copy },
+  { id: 'batchCopy', label: '整体复制(横/纵)', labelEn: 'Batch copy (row/col)', key: '6', icon: CopyPlus },
+  { id: 'polarity', label: '翻转极性', labelEn: 'Flip polarity', key: '4', icon: RefreshCw },
+  { id: 'component', label: '面板组件', labelEn: 'Components', key: '5', icon: Box },
+  { id: 'wiring', label: '手工走线', labelEn: 'Manual wiring', key: 'W', icon: Cable },
+  { id: 'enclosure', label: '箱体异形拖拽', labelEn: 'Edit enclosure outline', key: '7', icon: Pentagon },
 ];
 
-export default function App() {
+export default function App({
+  onBackToHome,
+  onOpenAdmin,
+}: {
+  onBackToHome?: () => void;
+  onOpenAdmin?: () => void;
+} = {}) {
+  const { user, authReady } = useAuth();
+  const { locale, isEn, tr } = useI18n();
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const cloudHydratedUidRef = useRef<string | null>(null);
+  const priceSyncTimerRef = useRef<number | null>(null);
   const initialBootstrap = useMemo(() => {
     const storedList = loadSavedProjects();
     let storedActiveId = '';
@@ -444,6 +474,7 @@ export default function App() {
         hasBms: snapshot.bms !== undefined,
         bmsTempProbes: snapshot.bms?.tempProbes,
         bmsCurrentA: snapshot.bms?.currentA,
+        lang: locale,
       }),
     [
       snapshot.cells,
@@ -466,6 +497,7 @@ export default function App() {
       snapshot.useCase,
       snapshot.inquiryRef,
       inquiries,
+      locale,
     ],
   );
 
@@ -484,8 +516,9 @@ export default function App() {
         lid: snapshot.lid,
         outline: snapshot.outline,
         bmsModelId: snapshot.bms?.modelId,
+        lang: locale,
       }),
-    [snapshot.cells, spec, snapshot.enclosure, busbarConfig, components, stats, loadCurrentA, prices, snapshot.holder, snapshot.bms, snapshot.lid, snapshot.outline],
+    [snapshot.cells, spec, snapshot.enclosure, busbarConfig, components, stats, loadCurrentA, prices, snapshot.holder, snapshot.bms, snapshot.lid, snapshot.outline, locale],
   );
 
   const dfmFailCount = dfmChecks.filter((c) => c.status === 'fail').length;
@@ -1021,9 +1054,14 @@ export default function App() {
       setSelectedCellId(null);
       setInteractionMode('component');
       if (enclosureMode === 'hidden') setEnclosureMode('solid');
-      showToast(`已添加「${compSpec.shortName}」，可拖到任意面`);
+      showToast(
+        tr(
+          `已添加「${compSpec.shortName}」，可拖到任意面`,
+          `Added ${fmtComponentShortName(type, true)} — drag onto any face`,
+        ),
+      );
     },
-    [components, snapshot, enclosureMode, commitSnapshot, showToast],
+    [components, snapshot, enclosureMode, commitSnapshot, showToast, tr],
   );
 
   const handleMoveComponent = useCallback(
@@ -1199,9 +1237,14 @@ export default function App() {
       setSelectedCellId(null);
       setWiringSourceId(null);
       requestCamera('iso');
-      showToast(`已切换为 ${nextSpec.name}（${defaultS}S${defaultP}P）`);
+      showToast(
+        tr(
+          `已切换为 ${nextSpec.name}（${defaultS}S${defaultP}P）`,
+          `Switched to ${fmtCellName(nextSpec, true)} (${defaultS}S${defaultP}P)`,
+        ),
+      );
     },
-    [lockGuard, stats.seriesCount, stats.avgParallel, snapshot, layers, commitSnapshot, requestCamera, showToast],
+    [lockGuard, stats.seriesCount, stats.avgParallel, snapshot, layers, commitSnapshot, requestCamera, showToast, tr],
   );
 
   const handleChangeGridPattern = useCallback(
@@ -1377,9 +1420,9 @@ export default function App() {
       setSelectedCellId(null);
       setWiringSourceId(null);
       requestCamera('iso');
-      showToast(`已载入模板：${preset.name}`);
+      showToast(tr(`已载入模板：${preset.name}`, `Loaded template: ${preset.name}`));
     },
-    [snapshot, commitSnapshot, requestCamera, showToast],
+    [snapshot, commitSnapshot, requestCamera, showToast, tr],
   );
 
   /* ---------- 询盘闭环 ---------- */
@@ -1622,8 +1665,16 @@ export default function App() {
       // ignore
     }
     setSavedAt(formatTimeNow());
-    showToast(`已保存至本地工程库：${cleanName}`);
-  }, [projectName, stats, snapshot, savedProjects, showToast]);
+    if (user && user.emailVerified && !readOnlyShare) {
+      setCloudSyncing(true);
+      void saveCloudProject(user.uid, newEntry)
+        .then(() => showToast(`已保存到本地与云端：${cleanName}`))
+        .catch(() => showToast(`已保存至本地工程库（云端同步稍后重试）：${cleanName}`))
+        .finally(() => setCloudSyncing(false));
+    } else {
+      showToast(`已保存至本地工程库：${cleanName}`);
+    }
+  }, [projectName, stats, snapshot, savedProjects, showToast, user, readOnlyShare]);
 
   // Auto-sync current edits into the active project entry inside savedProjects & localStorage
   useEffect(() => {
@@ -1820,10 +1871,91 @@ export default function App() {
           // ignore
         }
       }
+      if (user && user.emailVerified && !readOnlyShare) {
+        void deleteCloudProject(user.uid, id).catch(() => {
+          // ignore network errors on delete
+        });
+      }
       showToast('已删除方案');
     },
-    [savedProjects, activeProjectId, showToast],
+    [savedProjects, activeProjectId, showToast, user, readOnlyShare],
   );
+
+  // Hydrate cloud data once per authenticated verified user session
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || readOnlyShare) return;
+    if (cloudHydratedUidRef.current === user.uid) return;
+    cloudHydratedUidRef.current = user.uid;
+
+    let cancelled = false;
+    setCloudSyncing(true);
+    void Promise.all([
+      listCloudProjects(user.uid).catch(() => [] as SavedPackProject[]),
+      listCloudInquiries(user.uid).catch(() => [] as Inquiry[]),
+      loadCloudPriceOverrides(user.uid).catch(() => null),
+    ])
+      .then(([cloudProjects, cloudInquiries, cloudPrices]) => {
+        if (cancelled) return;
+        if (cloudProjects.length > 0) {
+          setSavedProjects((localList) => {
+            const byId = new Map<string, SavedPackProject>();
+            for (const p of localList) byId.set(p.id, p);
+            for (const cp of cloudProjects) {
+              const existingLocal = byId.get(cp.id);
+              if (!existingLocal || cp.updatedAt >= existingLocal.updatedAt) {
+                byId.set(cp.id, cp);
+              }
+            }
+            const merged = Array.from(byId.values())
+              .sort((a, b) => b.updatedAt - a.updatedAt)
+              .slice(0, 30);
+            try {
+              localStorage.setItem(PROJECTS_KEY, JSON.stringify(merged));
+            } catch {
+              // ignore
+            }
+            return merged;
+          });
+        }
+        if (cloudInquiries.length > 0) {
+          setInquiries((localInq) => mergeInquiries(localInq, cloudInquiries));
+        }
+        if (cloudPrices && Object.keys(cloudPrices).length > 0) {
+          setPrices(cloudPrices);
+          savePriceOverrides(cloudPrices);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCloudSyncing(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, readOnlyShare]);
+
+  const handleSyncAllLocalToCloud = useCallback(async () => {
+    if (!user || readOnlyShare) return;
+    if (!user.emailVerified) {
+      showToast('请先完成邮箱验证后再同步到云端');
+      return;
+    }
+    setCloudSyncing(true);
+    try {
+      for (const proj of savedProjects.slice(0, 20)) {
+        await saveCloudProject(user.uid, proj);
+      }
+      for (const inq of inquiries.slice(0, 25)) {
+        await saveCloudInquiry(user.uid, inq);
+      }
+      await saveCloudPriceOverrides(user.uid, prices);
+      showToast(`已将 ${Math.min(savedProjects.length, 20)} 个工程与询盘同步至云端`);
+    } catch {
+      showToast('部分数据云端同步失败，请稍后重试');
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, [user, readOnlyShare, savedProjects, inquiries, prices, showToast]);
 
   const handleImportJson = useCallback(
     (text: string) => {
@@ -2058,8 +2190,8 @@ export default function App() {
   const demoDurationSec = DEMO_DURATIONS[demoScript];
   const isDemoDesk = activeDesk === 'demo';
   const demoFrame = useMemo(
-    () => (isDemoDesk ? demoFrameAt(demoProgress, demoScript) : null),
-    [isDemoDesk, demoProgress, demoScript],
+    () => (isDemoDesk ? demoFrameAt(demoProgress, demoScript, locale) : null),
+    [isDemoDesk, demoProgress, demoScript, locale],
   );
   const demoDetail = demoFrame
     ? fillDemoDetail(demoFrame.detail, {
@@ -2361,7 +2493,7 @@ export default function App() {
   const handleExportSnapshotPng = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
-      showToast('画布尚未就绪，请稍后重试');
+      showToast(tr('画布尚未就绪，请稍后重试', 'Canvas not ready — please try again'));
       return;
     }
     try {
@@ -2376,20 +2508,21 @@ export default function App() {
       a.href = off.toDataURL('image/png');
       a.download = `OpenPack_${projectName}_${parallelLabel}_${demoAspect}.png`;
       a.click();
-      showToast(`已导出${EXPORT_ASPECTS[demoAspect].label}截图 (.png)`);
+      const aspectLbl = fmtExportAspectLabel(demoAspect, EXPORT_ASPECTS[demoAspect].label, isEn);
+      showToast(tr(`已导出${aspectLbl}截图 (.png)`, `Exported ${aspectLbl} snapshot (.png)`));
     } catch {
-      showToast('截图导出失败，请重试');
+      showToast(tr('截图导出失败，请重试', 'Snapshot export failed — please retry'));
     }
-  }, [projectName, parallelLabel, demoAspect, drawCompositeFrame, showToast]);
+  }, [projectName, parallelLabel, demoAspect, drawCompositeFrame, showToast, tr, isEn]);
 
   const handleExportGif = useCallback(async () => {
     const canvas = canvasRef.current;
     if (!canvas) {
-      showToast('画布尚未就绪，请稍后重试');
+      showToast(tr('画布尚未就绪，请稍后重试', 'Canvas not ready — please try again'));
       return;
     }
     try {
-      showToast('正在录制 GIF…');
+      showToast(tr('正在录制 GIF…', 'Recording GIF…'));
       setDemoCameraActive(true);
       setDemoProgress(0);
       applyDemoFrame(0, demoScript);
@@ -2409,12 +2542,12 @@ export default function App() {
       }
       setDemoPlaying(false);
       downloadBlob(encodeGif(frames) as BlobPart, `OpenPack_演示_${parallelLabel}.gif`, 'image/gif');
-      showToast(`已导出 GIF：OpenPack_演示_${parallelLabel}.gif`);
+      showToast(tr(`已导出 GIF：OpenPack_演示_${parallelLabel}.gif`, `Exported GIF (${parallelLabel})`));
     } catch {
       setDemoPlaying(false);
-      showToast('GIF 导出失败，可改用 WebM 视频导出');
+      showToast(tr('GIF 导出失败，可改用 WebM 视频导出', 'GIF export failed — try WebM video export'));
     }
-  }, [applyDemoFrame, demoScript, demoAspect, drawCompositeFrame, parallelLabel, showToast]);
+  }, [applyDemoFrame, demoScript, demoAspect, drawCompositeFrame, parallelLabel, showToast, tr]);
 
   const handleStartRecordVideo = useCallback(() => {
     if (isRecording) {
@@ -2423,7 +2556,12 @@ export default function App() {
     }
     const canvas = canvasRef.current;
     if (!canvas || typeof MediaRecorder === 'undefined') {
-      showToast('当前浏览器不支持 WebM 视频录制，请改用导出 GIF 或截图');
+      showToast(
+        tr(
+          '当前浏览器不支持 WebM 视频录制，请改用导出 GIF 或截图',
+          'WebM recording is not supported in this browser — export GIF or PNG instead',
+        ),
+      );
       return;
     }
     try {
@@ -2433,14 +2571,24 @@ export default function App() {
       off.height = H;
       const ctx = off.getContext('2d');
       if (!ctx || typeof off.captureStream !== 'function') {
-        showToast('当前浏览器不支持合成视频导出，请改用导出 GIF');
+        showToast(
+          tr(
+            '当前浏览器不支持合成视频导出，请改用导出 GIF',
+            'Composite video export unavailable — export GIF instead',
+          ),
+        );
         return;
       }
       const stream = off.captureStream(30);
       const mimeTypes = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
       const mimeType = mimeTypes.find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
       if (!mimeType) {
-        showToast('当前浏览器不支持 WebM 编码，请改用导出 GIF');
+        showToast(
+          tr(
+            '当前浏览器不支持 WebM 编码，请改用导出 GIF',
+            'WebM codec unavailable — export GIF instead',
+          ),
+        );
         return;
       }
       const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });
@@ -2453,11 +2601,12 @@ export default function App() {
         drawCompositeFrame(ctx, W, H);
         compositeRaf = requestAnimationFrame(paint);
       };
+      const aspectLbl = fmtExportAspectLabel(demoAspect, EXPORT_ASPECTS[demoAspect].label, isEn);
       recorder.onstop = () => {
         cancelAnimationFrame(compositeRaf);
         stream.getTracks().forEach((tr) => tr.stop());
         if (recordedChunksRef.current.length === 0) {
-          showToast('录制未捕获到画面数据，请重试或改用 GIF');
+          showToast(tr('录制未捕获到画面数据，请重试或改用 GIF', 'No video frames captured — retry or use GIF'));
           return;
         }
         const blob = new Blob(recordedChunksRef.current, { type: mimeType });
@@ -2467,7 +2616,7 @@ export default function App() {
         a.download = `OpenPack_演示_${parallelLabel}_${demoAspect}.webm`;
         a.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-        showToast(`已导出${EXPORT_ASPECTS[demoAspect].label}演示视频 (.webm)`);
+        showToast(tr(`已导出${aspectLbl}演示视频 (.webm)`, `Exported ${aspectLbl} video (.webm)`));
       };
       mediaRecorderRef.current = recorder;
       setDemoCameraActive(true);
@@ -2481,12 +2630,17 @@ export default function App() {
       recordTimerRef.current = window.setInterval(() => {
         setRecordElapsedSec((s) => s + 1);
       }, 1000);
-      showToast(`开始录制${EXPORT_ASPECTS[demoAspect].label}演示视频，播放完成后自动下载`);
+      showToast(
+        tr(
+          `开始录制${aspectLbl}演示视频，播放完成后自动下载`,
+          `Recording ${aspectLbl} video — downloads automatically when finished`,
+        ),
+      );
     } catch {
       setIsRecording(false);
-      showToast('视频录制启动失败，请改用导出 GIF');
+      showToast(tr('视频录制启动失败，请改用导出 GIF', 'Recording failed to start — try GIF export'));
     }
-  }, [isRecording, stopRecording, applyDemoFrame, demoScript, demoAspect, drawCompositeFrame, parallelLabel, showToast]);
+  }, [isRecording, stopRecording, applyDemoFrame, demoScript, demoAspect, drawCompositeFrame, parallelLabel, showToast, tr, isEn]);
 
   const demoPhaseLabel = demoFrame?.title ?? '';
 
@@ -2500,9 +2654,12 @@ export default function App() {
       {/* Panel Header Tab */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-(--divider) bg-(--header) px-3.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="text-[13px] font-semibold text-(--ink) whitespace-nowrap">3D 视口</span>
+          <span className="text-[13px] font-semibold text-(--ink) whitespace-nowrap">
+            {tr('3D 视口', '3D Viewport')}
+          </span>
           <span className="hidden truncate text-[12px] font-mono-num text-(--muted) sm:inline">
-            {parallelLabel} · {stats.cellCount} 支{stats.layerCount > 1 ? ` · ${stats.layerCount}层` : ''} · {stats.nominalVoltage}V · {stats.capacityAh}Ah
+            {parallelLabel} · {stats.cellCount} {tr('支', 'cells')}
+            {stats.layerCount > 1 ? ` · ${stats.layerCount}${tr('层', 'L')}` : ''} · {stats.nominalVoltage}V · {stats.capacityAh}Ah
           </span>
         </div>
         <div className="flex items-center gap-1.5 text-[12px] shrink-0">
@@ -2511,7 +2668,7 @@ export default function App() {
             onClick={() => requestCamera('fit')}
             className="rounded-md px-2 py-1 font-medium text-(--ink-2) transition-colors hover:bg-(--chip) hover:text-(--ink) whitespace-nowrap"
           >
-            适配视角
+            {tr('适配视角', 'Fit view')}
           </button>
         </div>
       </div>
@@ -2524,10 +2681,10 @@ export default function App() {
             <div className="flex items-center rounded-lg border border-(--border) bg-(--muted-bg) p-0.5">
               {(
                 [
-                  { id: 'xray', label: '透视' },
-                  { id: 'solid', label: '实体' },
-                  { id: 'cutaway', label: '剖切' },
-                  { id: 'hidden', label: '无箱' },
+                  { id: 'xray', label: tr('透视', 'X-Ray') },
+                  { id: 'solid', label: tr('实体', 'Solid') },
+                  { id: 'cutaway', label: tr('剖切', 'Section') },
+                  { id: 'hidden', label: tr('无箱', 'Hidden') },
                 ] as Array<{ id: EnclosureMode; label: string }>
               ).map((m) => (
                 <button
@@ -2550,10 +2707,10 @@ export default function App() {
             {/* Quick view toggles */}
             {(
               [
-                { key: 'dimensions', label: '标注' },
-                { key: 'numbers', label: '编号' },
-                { key: 'wrap', label: '包覆' },
-                { key: 'currentFlow', label: '电流' },
+                { key: 'dimensions', label: tr('标注', 'Dims') },
+                { key: 'numbers', label: tr('编号', 'IDs') },
+                { key: 'wrap', label: tr('包覆', 'Wrap') },
+                { key: 'currentFlow', label: tr('电流', 'Current') },
               ] as Array<{ key: keyof VisibilityConfig; label: string }>
             ).map((t) => (
               <button
@@ -2573,17 +2730,17 @@ export default function App() {
             <button
               type="button"
               onClick={handleAutoFitEnclosure}
-              title="箱体自动贴合当前电芯"
+              title={tr('箱体自动贴合当前电芯', 'Auto-fit enclosure around cells')}
               className="rounded-md border border-(--border) bg-(--surface) px-2.5 py-1 text-[12px] font-medium text-(--ink-2) transition-colors hover:bg-(--header) hover:text-(--ink) whitespace-nowrap"
             >
-              自动贴合
+              {tr('自动贴合', 'Auto-fit')}
             </button>
 
             <span className="h-4 w-px bg-(--chip)" aria-hidden="true" />
 
             {/* Compact Explode Slider */}
             <label className="flex items-center gap-2 text-[12px] font-medium text-(--ink-2) whitespace-nowrap">
-              <span>展开</span>
+              <span>{tr('展开', 'Explode')}</span>
               <input
                 type="range"
                 min={0}
@@ -2614,7 +2771,7 @@ export default function App() {
                     sectionAxis === 'z' ? 'bg-(--accent-bg) text-white' : 'text-(--ink-2) hover:text-(--ink)'
                   }`}
                 >
-                  沿 Z
+                  {tr('沿 Z', 'Axis Z')}
                 </button>
                 <button
                   type="button"
@@ -2623,7 +2780,7 @@ export default function App() {
                     sectionAxis === 'x' ? 'bg-(--accent-bg) text-white' : 'text-(--ink-2) hover:text-(--ink)'
                   }`}
                 >
-                  沿 X
+                  {tr('沿 X', 'Axis X')}
                 </button>
                 <input
                   type="range"
@@ -2661,8 +2818,14 @@ export default function App() {
         {interactionMode === 'wiring' && (
           <div className="absolute left-1/2 top-3 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-(--ink-bg) px-4 py-1.5 text-[12.5px] font-medium text-(--on-ink-bg) shadow-lg">
             {wiringSourceId
-              ? '手工走线：起点已选（高亮电芯），再点终点电芯生成跨接排 · 点同一支取消'
-              : '手工走线：点击第一支电芯的顶面作为起点'}
+              ? tr(
+                  '手工走线：起点已选（高亮电芯），再点终点电芯生成跨接排 · 点同一支取消',
+                  'Manual wire: start selected (highlighted) — click target cell to bridge, or click same cell to cancel',
+                )
+              : tr(
+                  '手工走线：点击第一支电芯的顶面作为起点',
+                  'Manual wire: click the top of the first cell to start',
+                )}
           </div>
         )}
         <PackViewport3D
@@ -2731,26 +2894,26 @@ export default function App() {
 
         {/* Floating ViewCube Pad (top-right inside viewport) */}
         <div
-          aria-label="视角方向预设"
+          aria-label={tr('视角方向预设', 'Camera view presets')}
           className="absolute right-3.5 top-3.5 z-10 grid w-[96px] grid-cols-3 gap-0.5 rounded-xl border border-(--border) bg-(--surface) p-1.5 text-[11.5px] font-medium text-(--ink-2) shadow-[0_2px_10px_rgba(15,23,42,0.08)]"
         >
           <span />
           <button type="button" onClick={() => requestCamera('top')} className="rounded-md py-1 transition-colors hover:bg-(--accent-soft) hover:text-(--accent)">
-            顶
+            {tr('顶', 'T')}
           </button>
           <span />
           <button type="button" onClick={() => requestCamera('left')} className="rounded-md py-1 transition-colors hover:bg-(--accent-soft) hover:text-(--accent)">
-            左
+            {tr('左', 'L')}
           </button>
           <button type="button" onClick={() => requestCamera('front')} className="rounded-md py-1 transition-colors hover:bg-(--accent-soft) hover:text-(--accent)">
-            前
+            {tr('前', 'F')}
           </button>
           <button type="button" onClick={() => requestCamera('right')} className="rounded-md py-1 transition-colors hover:bg-(--accent-soft) hover:text-(--accent)">
-            右
+            {tr('右', 'R')}
           </button>
           <span />
           <button type="button" onClick={() => requestCamera('bottom')} className="rounded-md py-1 transition-colors hover:bg-(--accent-soft) hover:text-(--accent)">
-            底
+            {tr('底', 'B')}
           </button>
           <span />
           <button
@@ -2758,7 +2921,7 @@ export default function App() {
             onClick={() => requestCamera('iso')}
             className="col-span-3 mt-1 rounded-md border-t border-(--divider) pt-1 font-semibold text-(--ink) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
           >
-            等轴
+            {tr('等轴', 'ISO')}
           </button>
         </div>
 
@@ -2779,20 +2942,20 @@ export default function App() {
         {showRefillPrompt && !isDemo && (
           <div className="absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-xl border border-(--fail-border) bg-(--fail-soft) px-3.5 py-2 text-[12.5px] font-medium text-(--fail-strong) shadow-[0_4px_14px_rgba(15,23,42,0.1)]">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>轮廓已变，有电芯越界/干涉</span>
+            <span>{tr('轮廓已变，有电芯越界/干涉', 'Outline changed — some cells are out of bounds')}</span>
             <button
               type="button"
               onClick={handleRefillOutline}
               className="rounded-md bg-(--accent-bg) px-2.5 py-1 font-semibold text-white transition-colors hover:bg-(--accent-bg-hover)"
             >
-              按轮廓重新填充
+              {tr('按轮廓重新填充', 'Refill to outline')}
             </button>
             <button
               type="button"
               onClick={() => setShowRefillPrompt(false)}
               className="rounded-md border border-(--fail-border) bg-(--surface) px-2.5 py-1 text-(--fail-strong) transition-colors hover:bg-(--fail-soft)"
             >
-              保留排布
+              {tr('保留排布', 'Keep layout')}
             </button>
           </div>
         )}
@@ -2808,27 +2971,27 @@ export default function App() {
             <span className="text-(--faint)">|</span>
             <span className="font-medium text-(--ink-2)">
               {cellsLocked
-                ? '电芯已锁定'
+                ? tr('电芯已锁定', 'Cells locked')
                 : interactionMode === 'copy'
-                  ? '单个复制(Shift批量)'
+                  ? tr('单个复制(Shift批量)', 'Copy cell (Shift: batch)')
                   : interactionMode === 'batchCopy'
-                    ? '整体复制(横/纵)'
+                    ? tr('整体复制(横/纵)', 'Batch copy (row/col)')
                     : interactionMode === 'move'
-                      ? '拖拽移动'
+                      ? tr('拖拽移动', 'Drag to move')
                       : interactionMode === 'polarity'
-                        ? '点击翻极性'
+                        ? tr('点击翻极性', 'Click to flip polarity')
                         : interactionMode === 'component'
-                          ? '拖面板组件'
+                          ? tr('拖面板组件', 'Drag panel parts')
                           : interactionMode === 'wiring'
-                            ? '点两芯跨接'
+                            ? tr('点两芯跨接', 'Click 2 cells to wire')
                             : interactionMode === 'enclosure'
-                              ? '拖箱体异形'
-                              : '自由旋转'}
+                              ? tr('拖箱体异形', 'Drag outline vertices')
+                              : tr('自由旋转', 'Free orbit')}
             </span>
             <button
               type="button"
               onClick={() => requestCamera('fit')}
-              title="适配视图 (F)"
+              title={tr('适配视图 (F)', 'Fit view (F)')}
               className="rounded-md p-1 text-(--ink-2) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
             >
               <Maximize2 className="h-3.5 w-3.5" />
@@ -2845,18 +3008,18 @@ export default function App() {
                 {isRecording && (
                   <span className="flex shrink-0 items-center gap-1 rounded-md bg-(--fail-soft) px-1.5 py-0.5 text-[11px] font-semibold text-(--fail)">
                     <span className="h-2 w-2 rounded-full bg-(--fail)" />
-                    录制中
+                    {tr('录制中', 'REC')}
                   </span>
                 )}
               </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px] font-mono-num">
-                <span className="text-(--muted)">串联组合</span>
+                <span className="text-(--muted)">{tr('串联组合', 'Config')}</span>
                 <span className="text-right font-semibold text-(--ink)">{parallelLabel}</span>
-                <span className="text-(--muted)">标称电压</span>
+                <span className="text-(--muted)">{tr('标称电压', 'Voltage')}</span>
                 <span className="text-right font-semibold text-(--ink)">{stats.nominalVoltage} V</span>
-                <span className="text-(--muted)">总能量</span>
+                <span className="text-(--muted)">{tr('总能量', 'Energy')}</span>
                 <span className="text-right font-semibold text-(--ink)">{stats.energyKwh} kWh</span>
-                <span className="text-(--muted)">预估重量</span>
+                <span className="text-(--muted)">{tr('预估重量', 'Weight')}</span>
                 <span className="text-right font-semibold text-(--ink)">{stats.totalWeightKg} kg</span>
               </div>
               <div className="mt-0.5 flex items-center gap-1 border-t border-(--divider) pt-2.5">
@@ -2869,12 +3032,12 @@ export default function App() {
                       enclosureMode === m ? 'bg-(--accent-bg) text-white' : 'bg-(--muted-bg) text-(--ink-2) hover:text-(--ink)'
                     }`}
                   >
-                    {m === 'xray' ? '透视' : m === 'solid' ? '实色' : '剖切'}
+                    {m === 'xray' ? tr('透视', 'X-Ray') : m === 'solid' ? tr('实色', 'Solid') : tr('剖切', 'Section')}
                   </button>
                 ))}
               </div>
               <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
-                <span>结构展开</span>
+                <span>{tr('结构展开', 'Explode')}</span>
                 <input
                   type="range"
                   min={0}
@@ -2924,8 +3087,13 @@ export default function App() {
               })()}
             >
               <span className="absolute left-2 top-2 rounded-md bg-(--accent-bg) px-2 py-0.5 text-[11px] font-bold text-white">
-                {EXPORT_ASPECTS[demoAspect].label} · {EXPORT_ASPECTS[demoAspect].width}×
-                {EXPORT_ASPECTS[demoAspect].height} 导出范围
+                {isEn
+                  ? demoAspect === 'vertical'
+                    ? '9:16 Portrait'
+                    : '16:9 Landscape'
+                  : EXPORT_ASPECTS[demoAspect].label}{' '}
+                · {EXPORT_ASPECTS[demoAspect].width}×{EXPORT_ASPECTS[demoAspect].height}{' '}
+                {tr('导出范围', 'Export frame')}
               </span>
             {/* 字幕条预览：挂在取景框内（left/right 内边距），cqw 按框宽缩放，
                 长文案自动缩字号，与导出合成同口径，永不溢出框外 */}
@@ -2987,20 +3155,20 @@ export default function App() {
             {subtitlePanelOpen && (
               <div className="studio-panel absolute bottom-[92px] right-3.5 z-30 flex max-h-[calc(100%-120px)] w-[264px] flex-col gap-3 overflow-y-auto rounded-xl p-4 shadow-[0_10px_36px_rgba(15,23,42,0.18)]">
                 <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-bold text-(--ink)">字幕样式</span>
+                  <span className="text-[13px] font-bold text-(--ink)">{tr('字幕样式', 'Caption style')}</span>
                   <button
                     type="button"
                     onClick={() => setSubtitleStyle({ ...DEFAULT_SUBTITLE_STYLE })}
                     className="text-[11.5px] font-medium text-(--accent) hover:underline"
                   >
-                    恢复默认
+                    {tr('恢复默认', 'Reset')}
                   </button>
                 </div>
                 <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
-                  <span>字体大小</span>
+                  <span>{tr('字体大小', 'Font size')}</span>
                   <span className="flex items-center gap-2">
                     <input
-                      aria-label="字幕字体大小"
+                      aria-label={tr('字幕字体大小', 'Caption font size')}
                       type="range"
                       min={24}
                       max={64}
@@ -3015,14 +3183,17 @@ export default function App() {
                   </span>
                 </label>
                 <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
-                  <span>颜色</span>
+                  <span>{tr('颜色', 'Color')}</span>
                   <span className="flex items-center gap-1.5">
                     {SUBTITLE_COLOR_PRESETS.map((c) => (
                       <button
                         key={c.value}
                         type="button"
-                        title={c.label}
-                        aria-label={`字幕颜色${c.label}`}
+                        title={fmtSubtitleColorLabel(c.value, c.label, isEn)}
+                        aria-label={tr(
+                          `字幕颜色${c.label}`,
+                          `Caption color ${fmtSubtitleColorLabel(c.value, c.label, true)}`,
+                        )}
                         onClick={() => setSubtitleStyle((s) => ({ ...s, color: c.value }))}
                         className={`h-5 w-5 rounded-full border-2 ${
                           subtitleStyle.color === c.value
@@ -3033,7 +3204,7 @@ export default function App() {
                       />
                     ))}
                     <input
-                      aria-label="字幕自定义颜色"
+                      aria-label={tr('字幕自定义颜色', 'Custom caption color')}
                       type="color"
                       value={subtitleStyle.color}
                       onChange={(e) => setSubtitleStyle((s) => ({ ...s, color: e.target.value }))}
@@ -3042,10 +3213,10 @@ export default function App() {
                   </span>
                 </div>
                 <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
-                  <span>描边粗细</span>
+                  <span>{tr('描边粗细', 'Outline width')}</span>
                   <span className="flex items-center gap-2">
                     <input
-                      aria-label="字幕描边粗细"
+                      aria-label={tr('字幕描边粗细', 'Caption outline width')}
                       type="range"
                       min={0}
                       max={12}
@@ -3060,9 +3231,9 @@ export default function App() {
                   </span>
                 </label>
                 <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
-                  <span>描边颜色</span>
+                  <span>{tr('描边颜色', 'Outline color')}</span>
                   <input
-                    aria-label="字幕描边颜色"
+                    aria-label={tr('字幕描边颜色', 'Caption outline color')}
                     type="color"
                     value={subtitleStyle.strokeColor}
                     onChange={(e) =>
@@ -3072,10 +3243,10 @@ export default function App() {
                   />
                 </div>
                 <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
-                  <span>背景条透明度</span>
+                  <span>{tr('背景条透明度', 'Background opacity')}</span>
                   <span className="flex items-center gap-2">
                     <input
-                      aria-label="字幕背景条透明度"
+                      aria-label={tr('字幕背景条透明度', 'Caption background opacity')}
                       type="range"
                       min={0}
                       max={1}
@@ -3092,13 +3263,13 @@ export default function App() {
                   </span>
                 </label>
                 <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
-                  <span>位置</span>
+                  <span>{tr('位置', 'Position')}</span>
                   <span className="flex items-center rounded-lg border border-(--border) bg-(--muted-bg) p-0.5">
                     {(
                       [
-                        { id: 'top', label: '上' },
-                        { id: 'middle', label: '中' },
-                        { id: 'bottom', label: '下' },
+                        { id: 'top', label: tr('上', 'Top') },
+                        { id: 'middle', label: tr('中', 'Mid') },
+                        { id: 'bottom', label: tr('下', 'Bot') },
                       ] as Array<{ id: SubtitlePosition; label: string }>
                     ).map((p) => (
                       <button
@@ -3117,9 +3288,9 @@ export default function App() {
                   </span>
                 </div>
                 <label className="flex items-center justify-between gap-2 text-[12px] font-medium text-(--ink-2)">
-                  <span>粗体</span>
+                  <span>{tr('粗体', 'Bold')}</span>
                   <input
-                    aria-label="字幕粗体"
+                    aria-label={tr('字幕粗体', 'Bold captions')}
                     type="checkbox"
                     checked={subtitleStyle.bold}
                     onChange={(e) => setSubtitleStyle((s) => ({ ...s, bold: e.target.checked }))}
@@ -3127,7 +3298,10 @@ export default function App() {
                   />
                 </label>
                 <p className="text-[11px] leading-relaxed text-(--muted)">
-                  预览与导出视频/截图/GIF 同口径；顶部参数卡跟随底条透明度与粗体。
+                  {tr(
+                    '预览与导出视频/截图/GIF 同口径；顶部参数卡跟随底条透明度与粗体。',
+                    'Preview matches exported video/PNG/GIF. Top spec card follows opacity and bold.',
+                  )}
                 </p>
               </div>
             )}
@@ -3138,9 +3312,9 @@ export default function App() {
               <div className="flex items-center rounded-lg border border-(--border) bg-(--muted-bg) p-0.5 text-[12px]">
                 {(
                   [
-                    { id: 'assembly', label: '装配叙事' },
-                    { id: 'orbit', label: '成品环绕' },
-                    { id: 'explode', label: '爆炸拆解' },
+                    { id: 'assembly', label: tr('装配叙事', 'Assembly') },
+                    { id: 'orbit', label: tr('成品环绕', 'Orbit') },
+                    { id: 'explode', label: tr('爆炸拆解', 'Explode') },
                   ] as const
                 ).map((s) => (
                   <button
@@ -3170,13 +3344,13 @@ export default function App() {
                 className="flex items-center gap-1.5 rounded-lg bg-(--accent-bg) px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover) whitespace-nowrap"
               >
                 {demoPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                <span>{demoPlaying ? '暂停' : '播放动画'}</span>
+                <span>{demoPlaying ? tr('暂停', 'Pause') : tr('播放动画', 'Play')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleResetDemoAnim}
-                title="重置到开头"
+                title={tr('重置到开头', 'Reset to start')}
                 className="rounded-lg border border-(--border) bg-(--surface) p-1.5 text-(--ink-2) transition-colors hover:bg-(--header) hover:text-(--ink)"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -3187,7 +3361,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleDemoStep(-1)}
-                    title="上一步"
+                    title={tr('上一步', 'Previous step')}
                     className="rounded-lg border border-(--border) bg-(--surface) p-1.5 text-(--ink-2) transition-colors hover:bg-(--header) hover:text-(--ink)"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
@@ -3195,7 +3369,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleDemoStep(1)}
-                    title="下一步"
+                    title={tr('下一步', 'Next step')}
                     className="rounded-lg border border-(--border) bg-(--surface) p-1.5 text-(--ink-2) transition-colors hover:bg-(--header) hover:text-(--ink)"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -3231,7 +3405,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setDemoSpeed((s) => (s === 0.5 ? 1 : s === 1 ? 1.5 : s === 1.5 ? 2 : 0.5))}
-                title="切换播放倍速"
+                title={tr('切换播放倍速', 'Cycle playback speed')}
                 className="rounded-md border border-(--border) bg-(--surface) px-2 py-1 font-mono-num text-[11.5px] font-semibold text-(--ink-soft) hover:bg-(--header) whitespace-nowrap"
               >
                 {demoSpeed}×
@@ -3240,7 +3414,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setDemoLoop((v) => !v)}
-                title={demoLoop ? '循环播放：开' : '循环播放：关'}
+                title={demoLoop ? tr('循环播放：开', 'Loop: On') : tr('循环播放：关', 'Loop: Off')}
                 className={`rounded-md border px-2 py-1 text-[11.5px] font-semibold whitespace-nowrap ${
                   demoLoop
                     ? 'border-(--accent-border) bg-(--accent-soft) text-(--accent)'
@@ -3248,41 +3422,49 @@ export default function App() {
                 }`}
               >
                 <Repeat className="mr-0.5 inline h-3 w-3" />
-                循环
+                {tr('循环', 'Loop')}
               </button>
               <div className="flex items-center rounded-lg border border-(--border) bg-(--muted-bg) p-0.5 text-[12px]">
-                {(Object.values(EXPORT_ASPECTS)).map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => {
-                      setDemoAspect(a.id);
-                      showToast(`已切到${a.label}，导出 ${a.width}×${a.height}，取景框内为成片范围`);
-                    }}
-                    className={`rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors ${
-                      demoAspect === a.id ? 'bg-(--surface) text-(--accent) shadow-xs' : 'text-(--ink-2) hover:text-(--ink)'
-                    }`}
-                  >
-                    {a.label}
-                  </button>
-                ))}
+                {(Object.values(EXPORT_ASPECTS)).map((a) => {
+                  const lbl = fmtExportAspectLabel(a.id, a.label, isEn);
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        setDemoAspect(a.id);
+                        showToast(
+                          tr(
+                            `已切到${a.label}，导出 ${a.width}×${a.height}，取景框内为成片范围`,
+                            `Switched to ${lbl} (${a.width}×${a.height})`,
+                          ),
+                        );
+                      }}
+                      className={`rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors ${
+                        demoAspect === a.id ? 'bg-(--surface) text-(--accent) shadow-xs' : 'text-(--ink-2) hover:text-(--ink)'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
               </div>
               <button
                 type="button"
                 onClick={() => setDemoSubtitles((v) => !v)}
-                title="字幕条开关（导出同步）"
+                title={tr('字幕条开关（导出同步）', 'Toggle captions (synced to export)')}
                 className={`rounded-md border px-2 py-1 text-[11.5px] font-semibold whitespace-nowrap ${
                   demoSubtitles
                     ? 'border-(--accent-border) bg-(--accent-soft) text-(--accent)'
                     : 'border-(--border) bg-(--surface) text-(--muted)'
                 }`}
               >
-                字幕
+                {tr('字幕', 'Captions')}
               </button>
               <button
                 type="button"
                 onClick={() => setSubtitlePanelOpen((v) => !v)}
-                title="字幕样式设置（字号/颜色/描边/底条/位置，导出同步）"
+                title={tr('字幕样式设置（字号/颜色/描边/底条/位置，导出同步）', 'Caption style settings')}
                 className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11.5px] font-semibold whitespace-nowrap ${
                   subtitlePanelOpen
                     ? 'border-(--accent-border) bg-(--accent-soft) text-(--accent)'
@@ -3290,17 +3472,16 @@ export default function App() {
                 }`}
               >
                 <Captions className="h-3.5 w-3.5" />
-                字幕样式
+                {tr('字幕样式', 'Style')}
               </button>
 
-              {/* 缩放：滚轮/双指捏合同口径；百分比点击复位并恢复脚本相机 */}
               <div
                 className="flex items-center rounded-lg border border-(--border) bg-(--muted-bg) p-0.5 text-[12px]"
-                title="演示缩放（滚轮 / 双指捏合 / 按钮，播放时不被冲掉）"
+                title={tr('演示缩放（滚轮 / 双指捏合 / 按钮，播放时不被冲掉）', 'Demo zoom (persists during playback)')}
               >
                 <button
                   type="button"
-                  aria-label="缩小演示画面"
+                  aria-label={tr('缩小演示画面', 'Zoom out')}
                   onClick={() => handleDemoZoomStep(1 / 1.25)}
                   className="rounded-md px-1.5 py-1 text-(--ink-2) transition-colors hover:bg-(--surface) hover:text-(--ink)"
                 >
@@ -3309,14 +3490,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleDemoZoomReset}
-                  title="缩放复位 100% 并恢复脚本相机"
+                  title={tr('缩放复位 100% 并恢复脚本相机', 'Reset zoom to 100%')}
                   className="min-w-[46px] rounded-md px-1 py-1 font-mono-num text-[11.5px] font-semibold text-(--ink-2) transition-colors hover:bg-(--surface) hover:text-(--ink)"
                 >
                   {Math.round(demoZoom * 100)}%
                 </button>
                 <button
                   type="button"
-                  aria-label="放大演示画面"
+                  aria-label={tr('放大演示画面', 'Zoom in')}
                   onClick={() => handleDemoZoomStep(1.25)}
                   className="rounded-md px-1.5 py-1 text-(--ink-2) transition-colors hover:bg-(--surface) hover:text-(--ink)"
                 >
@@ -3333,7 +3514,7 @@ export default function App() {
                 className="flex items-center gap-1 rounded-lg border border-(--border) bg-(--surface) px-2.5 py-1.5 text-[12px] font-medium text-(--ink) transition-colors hover:bg-(--header) whitespace-nowrap"
               >
                 <Camera className="h-3.5 w-3.5 text-(--ink-2)" />
-                <span>截图</span>
+                <span>{tr('截图', 'Snapshot')}</span>
               </button>
 
               {/* Record & Export WebM Video */}
@@ -3349,12 +3530,12 @@ export default function App() {
                 {isRecording ? (
                   <>
                     <Square className="h-3 w-3 fill-current" />
-                    <span>停止并导出 · {recordElapsedSec}s</span>
+                    <span>{tr(`停止并导出 · ${recordElapsedSec}s`, `Stop & export · ${recordElapsedSec}s`)}</span>
                   </>
                 ) : (
                   <>
                     <Video className="h-3.5 w-3.5" />
-                    <span>导出视频 (.webm)</span>
+                    <span>{tr('导出视频 (.webm)', 'Export video (.webm)')}</span>
                   </>
                 )}
               </button>
@@ -3363,7 +3544,7 @@ export default function App() {
                 onClick={handleExportGif}
                 className="flex items-center gap-1 rounded-lg border border-(--border) bg-(--surface) px-2.5 py-1.5 text-[12px] font-medium text-(--ink) transition-colors hover:bg-(--header) whitespace-nowrap"
               >
-                <span>导出 GIF</span>
+                <span>{tr('导出 GIF', 'Export GIF')}</span>
               </button>
             </div>
           </>
@@ -3388,7 +3569,7 @@ export default function App() {
           <ProjectSwitcher
             activeProjectId={activeProjectId}
             projectName={projectName}
-            activeSummary={`${stats.seriesCount}S${Math.round(stats.avgParallel)}P · ${stats.cellCount}支 · ${stats.energyKwh}kWh`}
+            activeSummary={`${stats.seriesCount}S${Math.round(stats.avgParallel)}P · ${stats.cellCount}${tr('支', ' cells')} · ${stats.energyKwh}kWh`}
             activeParallelLabel={parallelLabel}
             projects={savedProjects}
             onRenameActive={setProjectName}
@@ -3401,8 +3582,8 @@ export default function App() {
           <button
             type="button"
             onClick={() => setNewProjectOpen(true)}
-            title="新建方案"
-            aria-label="新建方案"
+            title={tr('新建方案', 'New project')}
+            aria-label={tr('新建方案', 'New project')}
             className="flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-(--ink-2) transition-colors hover:border-(--accent-border) hover:bg-(--accent-soft) hover:text-(--accent)"
           >
             <Plus className="h-4 w-4" />
@@ -3410,7 +3591,7 @@ export default function App() {
 
           <span className="hidden h-5 w-px bg-(--chip) sm:block" aria-hidden="true" />
 
-          <nav aria-label="工作台切换" className="flex items-center gap-1">
+          <nav aria-label={tr('工作台切换', 'Workspace desks')} className="flex items-center gap-1">
             {DESK_TABS.map((desk) => (
               <button
                 key={desk.id}
@@ -3422,13 +3603,13 @@ export default function App() {
                     : 'text-(--ink-2) hover:bg-(--muted-bg) hover:text-(--ink)'
                 }`}
               >
-                {desk.label}
+                {isEn ? desk.labelEn : desk.label}
               </button>
             ))}
           </nav>
         </div>
 
-        {/* Right: View Menu + Undo/Redo + Save */}
+        {/* Right: View Menu + Undo/Redo + Language + Save */}
         <div className="flex items-center gap-1.5 shrink-0">
           <div className="relative">
             <button
@@ -3437,33 +3618,35 @@ export default function App() {
               className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-(--ink-2) transition-colors hover:bg-(--muted-bg) hover:text-(--ink) whitespace-nowrap"
             >
               <LayoutGrid className="h-4 w-4" />
-              <span className="hidden sm:inline">视图</span>
+              <span className="hidden sm:inline">{tr('视图', 'View')}</span>
             </button>
             {viewMenuOpen && (
               <div
                 className="absolute right-0 top-10 z-40 w-56 rounded-xl border border-(--border) bg-(--surface) p-1.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] text-[12.5px]"
                 onMouseLeave={() => setViewMenuOpen(false)}
               >
-                <div className="px-2.5 pb-1 pt-1 text-[11px] font-semibold text-(--faint)">面板显隐（可拖动标题栏停靠）</div>
+                <div className="px-2.5 pb-1 pt-1 text-[11px] font-semibold text-(--faint)">
+                  {tr('面板显隐（可拖动标题栏停靠）', 'Panels (drag title bars to dock)')}
+                </div>
                 {(
                   [
-                    { id: 'layers', label: '层级面板' },
-                    { id: 'projects', label: '工程库面板' },
-                    { id: 'properties', label: '属性面板' },
-                    { id: 'health', label: '体检面板' },
+                    { id: 'layers', label: tr('层级面板', 'Layers') },
+                    { id: 'projects', label: tr('工程库面板', 'Projects') },
+                    { id: 'properties', label: tr('属性面板', 'Properties') },
+                    { id: 'health', label: tr('体检面板', 'DFM Health') },
                   ] as Array<{ id: DockPanelId; label: string }>
                 ).map((item) => {
                   const cfg = dockLayout.panels[item.id];
                   const zoneLabel =
                     !cfg.visible
-                      ? '隐藏'
+                      ? tr('隐藏', 'Hidden')
                       : cfg.zone === 'left'
-                        ? '左侧'
+                        ? tr('左侧', 'Left')
                         : cfg.zone === 'right'
-                          ? '右侧'
+                          ? tr('右侧', 'Right')
                           : cfg.zone === 'bottom'
-                            ? '底部'
-                            : '浮动';
+                            ? tr('底部', 'Bottom')
+                            : tr('浮动', 'Float');
                   return (
                     <button
                       key={item.id}
@@ -3478,53 +3661,60 @@ export default function App() {
                     </button>
                   );
                 })}
-                <div className="mt-1 border-t border-(--divider) px-2.5 pb-1 pt-2 text-[11px] font-semibold text-(--faint)">布局预设</div>
+                <div className="mt-1 border-t border-(--divider) px-2.5 pb-1 pt-2 text-[11px] font-semibold text-(--faint)">
+                  {tr('布局预设', 'Layouts')}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
                     setDockLayout(createDefaultDockLayout());
                     setViewMenuOpen(false);
-                    showToast('已恢复标准双栏布局');
+                    showToast(tr('已恢复标准双栏布局', 'Restored standard split layout'));
                   }}
                   className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-(--ink) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
                 >
-                  <span>标准双栏</span>
+                  <span>{tr('标准双栏', 'Standard split')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setDockLayout(createBottomDockLayout());
                     setViewMenuOpen(false);
-                    showToast('已切换为底部停靠布局');
+                    showToast(tr('已切换为底部停靠布局', 'Switched to bottom dock layout'));
                   }}
                   className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-(--ink) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
                 >
-                  <span>底部停靠</span>
+                  <span>{tr('底部停靠', 'Bottom dock')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setDockLayout(createFocusDockLayout());
                     setViewMenuOpen(false);
-                    showToast('已切换为专注视口布局');
+                    showToast(tr('已切换为专注视口布局', 'Switched to focus viewport layout'));
                   }}
                   className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium text-(--ink) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
                 >
-                  <span>专注视口</span>
+                  <span>{tr('专注视口', 'Focus viewport')}</span>
                 </button>
               </div>
             )}
           </div>
+
+          <LanguageToggle variant="studio" />
 
           <button
             type="button"
             onClick={() => {
               const next = nextThemeMode(themeMode);
               setThemeMode(next);
-              showToast(`主题：${themeModeLabel(next)}`);
+              showToast(`${tr('主题：', 'Theme: ')}${themeModeLabel(next)}`);
             }}
-            title={`主题：${themeModeLabel(themeMode)}（点击切换 浅色/深色/跟随系统）`}
-            aria-label="切换主题"
+            title={tr(
+              `主题：${themeModeLabel(themeMode)}（点击切换 浅色/深色/跟随系统）`,
+              `Theme: ${themeModeLabel(themeMode)} (click to cycle Light/Dark/System)`,
+            )}
+            aria-label={tr('切换主题', 'Switch theme')}
             className="rounded-lg p-1.5 text-(--ink-2) transition-colors hover:bg-(--muted-bg) hover:text-(--ink)"
           >
             {themeMode === 'light' ? (
@@ -3539,7 +3729,7 @@ export default function App() {
             type="button"
             disabled={past.length === 0}
             onClick={handleUndo}
-            title="撤销 (Ctrl+Z)"
+            title={tr('撤销 (Ctrl+Z)', 'Undo (Ctrl+Z)')}
             className="rounded-lg p-1.5 text-(--ink-2) transition-colors hover:bg-(--muted-bg) hover:text-(--ink) disabled:opacity-35"
           >
             <Undo2 className="h-4 w-4" />
@@ -3548,33 +3738,39 @@ export default function App() {
             type="button"
             disabled={future.length === 0}
             onClick={handleRedo}
-            title="重做 (Ctrl+Y)"
+            title={tr('重做 (Ctrl+Y)', 'Redo (Ctrl+Y)')}
             className="rounded-lg p-1.5 text-(--ink-2) transition-colors hover:bg-(--muted-bg) hover:text-(--ink) disabled:opacity-35"
           >
             <Redo2 className="h-4 w-4" />
           </button>
           {readOnlyShare && (
             <span className="rounded-full bg-(--warn-soft) px-2.5 py-1 text-[11px] font-semibold text-(--warn-strong)">
-              只读分享
+              {tr('只读分享', 'Read-only')}
             </span>
           )}
           <button
             type="button"
             onClick={handleCopyShareLink}
-            title="复制只读分享链接（不含价格）"
+            title={tr('复制只读分享链接（不含价格）', 'Copy read-only share link (prices hidden)')}
             className="flex items-center gap-1.5 rounded-lg border border-(--border) bg-(--surface) px-3 py-1.5 text-[12.5px] font-semibold text-(--ink) transition-colors hover:bg-(--muted-bg) whitespace-nowrap"
           >
-            <span className="hidden sm:inline">分享</span>
+            <span className="hidden sm:inline">{tr('分享', 'Share')}</span>
           </button>
           <button
             type="button"
             onClick={handleSaveProject}
-            title="保存到本地工程库 (Ctrl+S)"
+            title={tr('保存到本地与云端工程库 (Ctrl+S)', 'Save to local & cloud library (Ctrl+S)')}
             className="flex items-center gap-1.5 rounded-lg bg-(--accent-bg) px-3 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-(--accent-bg-hover) whitespace-nowrap"
           >
             <Save className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">保存</span>
+            <span className="hidden sm:inline">{tr('保存', 'Save')}</span>
           </button>
+          <AccountMenu
+            syncing={cloudSyncing}
+            onSyncAllLocal={() => void handleSyncAllLocalToCloud()}
+            onBackToHome={onBackToHome}
+            onOpenAdmin={onOpenAdmin}
+          />
         </div>
       </header>
 
@@ -3583,17 +3779,18 @@ export default function App() {
         {/* Left 46px Tool Rail with Cobalt Active Indicator Bar */}
         {isDesign && (
           <aside
-            aria-label="快捷工具栏"
+            aria-label={tr('快捷工具栏', 'Tool rail')}
             className="flex w-[46px] shrink-0 flex-col items-center gap-1.5 border-r border-(--border) bg-(--surface) py-2.5"
           >
             {RAIL_TOOLS.map((tool) => {
               const Icon = tool.icon;
               const active = interactionMode === tool.id;
+              const toolLabel = isEn ? tool.labelEn : tool.label;
               return (
                 <button
                   key={tool.id}
                   type="button"
-                  title={`${tool.label} (${tool.key})`}
+                  title={`${toolLabel} (${tool.key})`}
                   onClick={() => {
                     if (tool.id === 'enclosure') enterEnclosureMode();
                     else setInteractionMode(tool.id);
@@ -3797,6 +3994,14 @@ export default function App() {
                     onChangePrices={(p) => {
                       setPrices(p);
                       savePriceOverrides(p);
+                      if (user && user.emailVerified && !readOnlyShare) {
+                        if (priceSyncTimerRef.current) window.clearTimeout(priceSyncTimerRef.current);
+                        priceSyncTimerRef.current = window.setTimeout(() => {
+                          void saveCloudPriceOverrides(user.uid, p).catch(() => {
+                            // ignore transient error
+                          });
+                        }, 1500);
+                      }
                     }}
                     onUpdateCutout={(id, patch) =>
                       commitSnapshot({

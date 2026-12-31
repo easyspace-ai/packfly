@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { useI18n } from '../contexts/I18nContext';
+import { fmtOutlineSelectionLabel } from '../utils/i18nData';
 import {
   BusbarConfig,
   CameraViewPreset,
@@ -198,6 +200,30 @@ const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _hitPoint = new THREE.Vector3();
 
 export function PackViewport3D(props: PackViewportProps) {
+  const { isEn, tr } = useI18n();
+  const isEnRef = useRef(isEn);
+  isEnRef.current = isEn;
+  const trRef = useRef(tr);
+  trRef.current = tr;
+  const fmtSurface = (surf: EnclosureSurface): string => {
+    const t = trRef.current;
+    if (surf.id === 'TOP2') return t('阶梯盖·阶梯区顶面', 'Stepped Lid · Upper');
+    if (surf.id === 'DOME') return t('凸盖顶面', 'Dome Top');
+    if (surf.id === 'RISER') return t('阶梯立面', 'Step Riser');
+    if (surf.kind === 'top') return t('顶盖', 'Top Lid');
+    if (surf.kind === 'bottom') return t('底面', 'Bottom');
+    const dirMap: Record<string, string> = {
+      front: 'Front',
+      back: 'Back',
+      left: 'Left',
+      right: 'Right',
+      top: 'Top',
+      bottom: 'Bottom',
+    };
+    const zhDir = surf.legacyFace ? surfaceLabel(surf) : `侧壁 ${surf.id} · ${Math.round(surf.lengthMm)}mm`;
+    const enDir = surf.legacyFace ? ` · ${dirMap[surf.legacyFace] ?? surf.legacyFace}` : '';
+    return t(zhDir, `Wall ${surf.id}${enDir} · ${Math.round(surf.lengthMm)}mm`);
+  };
   const mountRef = useRef<HTMLDivElement | null>(null);
   const axisCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const propsRef = useRef(props);
@@ -3124,7 +3150,7 @@ export function PackViewport3D(props: PackViewportProps) {
             renderer.domElement.setPointerCapture(e.pointerId);
             updateCursor();
             p.onDragFeedback(
-              `拖动：${outlineSelectionLabel(p.outline ?? rectOutline(p.enclosure), sel, p.enclosure.innerH, { keepOuts: p.keepOuts, lid: p.lid })}`,
+              `${trRef.current('拖动：', 'Dragging: ')}${fmtOutlineSelectionLabel(p.outline ?? rectOutline(p.enclosure), sel, p.enclosure.innerH, { keepOuts: p.keepOuts, lid: p.lid }, isEnRef.current)}`,
               'ok',
             );
             requestRender();
@@ -3173,8 +3199,14 @@ export function PackViewport3D(props: PackViewportProps) {
           updateCursor();
           p.onDragFeedback(
             sel.kind === 'height'
-              ? `拖动改箱高：内高 ${Math.round(p.enclosure.innerH)} mm`
-              : `拖动${sel.kind === 'vertex' ? '顶点' : '侧壁'}：${outlineSelectionLabel(startOutline, sel, p.enclosure.innerH)}`,
+              ? trRef.current(
+                  `拖动改箱高：内高 ${Math.round(p.enclosure.innerH)} mm`,
+                  `Drag height: inner H ${Math.round(p.enclosure.innerH)} mm`,
+                )
+              : `${trRef.current(
+                  `拖动${sel.kind === 'vertex' ? '顶点' : '侧壁'}：`,
+                  `Drag ${sel.kind === 'vertex' ? 'vertex' : 'wall'}: `,
+                )}${fmtOutlineSelectionLabel(startOutline, sel, p.enclosure.innerH, undefined, isEnRef.current)}`,
             'ok',
           );
           requestRender();
@@ -3206,10 +3238,19 @@ export function PackViewport3D(props: PackViewportProps) {
           updateCursor();
           p.onDragFeedback(
             axis === 'x'
-              ? `拖动调整箱体内宽: ${Math.round(p.enclosure.innerW)} mm`
+              ? trRef.current(
+                  `拖动调整箱体内宽: ${Math.round(p.enclosure.innerW)} mm`,
+                  `Drag to resize inner width: ${Math.round(p.enclosure.innerW)} mm`,
+                )
               : axis === 'z'
-                ? `拖动调整箱体内深: ${Math.round(p.enclosure.innerD)} mm`
-                : `拖动调整箱体内高: ${Math.round(p.enclosure.innerH)} mm`,
+                ? trRef.current(
+                    `拖动调整箱体内深: ${Math.round(p.enclosure.innerD)} mm`,
+                    `Drag to resize inner depth: ${Math.round(p.enclosure.innerD)} mm`,
+                  )
+                : trRef.current(
+                    `拖动调整箱体内高: ${Math.round(p.enclosure.innerH)} mm`,
+                    `Drag to resize inner height: ${Math.round(p.enclosure.innerH)} mm`,
+                  ),
             'ok',
           );
           return;
@@ -3251,7 +3292,10 @@ export function PackViewport3D(props: PackViewportProps) {
               setProxyHighlight(surf.id, 0.16);
               updateCursor();
               p.onDragFeedback(
-                `拖动组件：${surfaceLabel(surf)}（可拖到任意面）`,
+                trRef.current(
+                  `拖动组件：${fmtSurface(surf)}（可拖到任意面）`,
+                  `Dragging component: ${fmtSurface(surf)} (drop on any face)`,
+                ),
                 'ok',
               );
               requestRender();
@@ -3305,7 +3349,13 @@ export function PackViewport3D(props: PackViewportProps) {
           controls.enabled = false;
           renderer.domElement.setPointerCapture(e.pointerId);
           updateCursor();
-          p.onDragFeedback('整体复制：横向拖出整列(+S) / 纵向拖出整行(+P)', 'ok');
+          p.onDragFeedback(
+            trRef.current(
+              '整体复制：横向拖出整列(+S) / 纵向拖出整行(+P)',
+              'Batch copy: drag horizontally for columns (+S) / vertically for rows (+P)',
+            ),
+            'ok',
+          );
           requestRender();
           return;
         }
@@ -3329,7 +3379,15 @@ export function PackViewport3D(props: PackViewportProps) {
           updateGhost(cell.x, cell.z, !wantCopy, { x: cell.x, z: cell.z });
           updateCursor();
           p.onDragFeedback(
-            wantCopy ? '复制拖拽：拖至空位释放生成新电芯（按住 Shift 整体复制）' : '移动拖拽：自动吸附阵列网格',
+            wantCopy
+              ? trRef.current(
+                  '复制拖拽：拖至空位释放生成新电芯（按住 Shift 整体复制）',
+                  'Copy drag: release on an empty slot to add a cell (hold Shift to batch copy)',
+                )
+              : trRef.current(
+                  '移动拖拽：自动吸附阵列网格',
+                  'Move drag: snaps automatically to array grid',
+                ),
             'ok',
           );
           requestRender();
@@ -3364,7 +3422,10 @@ export function PackViewport3D(props: PackViewportProps) {
             const innerH = Math.max(p.spec.heightMm + 16, Math.min(420, snappedH));
             nextEnclosure = { ...d.startEnclosure, innerH };
             candidate = d.startOutline;
-            readout = `箱体内高 H = ${innerH} mm`;
+            readout = trRef.current(
+              `箱体内高 H = ${innerH} mm`,
+              `Inner height H = ${innerH} mm`,
+            );
           } else if (_raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
             const hitX = _hitPoint.x / MM;
             const hitZ = _hitPoint.z / MM;
@@ -3376,13 +3437,13 @@ export function PackViewport3D(props: PackViewportProps) {
                 snapOn,
                 p.outlineLocks,
               );
-              readout = outlineSelectionLabel(candidate, d.sel, p.enclosure.innerH);
+              readout = fmtOutlineSelectionLabel(candidate, d.sel, p.enclosure.innerH, undefined, isEnRef.current);
             } else if (d.sel.kind === 'edge') {
               const n = edgeOutwardNormal(d.startOutline, d.sel.index);
               const delta = (hitX - d.startHitX) * n.x + (hitZ - d.startHitZ) * n.z;
               const res = translateEdge(d.startOutline, d.sel.index, delta, snapOn, p.outlineLocks);
               candidate = res.outline;
-              readout = `${outlineSelectionLabel(candidate, d.sel, p.enclosure.innerH)} · 偏移 ${res.appliedDeltaMm >= 0 ? '+' : ''}${res.appliedDeltaMm} mm`;
+              readout = `${fmtOutlineSelectionLabel(candidate, d.sel, p.enclosure.innerH, undefined, isEnRef.current)} · ${trRef.current('偏移', 'Offset')} ${res.appliedDeltaMm >= 0 ? '+' : ''}${res.appliedDeltaMm} mm`;
             }
           } else {
             return;
@@ -3400,11 +3461,22 @@ export function PackViewport3D(props: PackViewportProps) {
             applyOutlineThrottled(() => propsRef.current.onOutlineDrag?.(out, enc, 'move', true));
             const outCount = p.clearance.outOfBoundsCellIds.size;
             p.onDragFeedback(
-              outCount > 0 ? `${readout} · ${outCount} 支电芯越界（松手后可重新填充）` : readout,
+              outCount > 0
+                ? trRef.current(
+                    `${readout} · ${outCount} 支电芯越界（松手后可重新填充）`,
+                    `${readout} · ${outCount} cell(s) out of bounds (refill after release)`,
+                  )
+                : readout,
               outCount > 0 ? 'warn' : 'ok',
             );
           } else {
-            p.onDragFeedback('轮廓自交或边太短，松手将回退', 'warn');
+            p.onDragFeedback(
+              trRef.current(
+                '轮廓自交或边太短，松手将回退',
+                'Outline self-intersects or edge too short; will revert on release',
+              ),
+              'warn',
+            );
           }
           requestRender();
           return;
@@ -3458,14 +3530,19 @@ export function PackViewport3D(props: PackViewportProps) {
             return;
           }
           d.currentPartial = partial;
-          readout = outlineSelectionLabel(outlineNow, d.sel, p.enclosure.innerH, {
+          readout = fmtOutlineSelectionLabel(outlineNow, d.sel, p.enclosure.innerH, {
             keepOuts: partial.keepOuts ?? p.keepOuts,
             lid: partial.lid ?? p.lid,
-          });
+          }, isEnRef.current);
           applyOutlineThrottled(() => propsRef.current.onEnclosurePartDrag?.(partial, 'move'));
           const outCount = p.clearance.outOfBoundsCellIds.size;
           p.onDragFeedback(
-            outCount > 0 ? `${readout} · ${outCount} 支电芯越界/压禁布区` : readout,
+            outCount > 0
+              ? trRef.current(
+                  `${readout} · ${outCount} 支电芯越界/压禁布区`,
+                  `${readout} · ${outCount} cell(s) out of bounds or in keep-out`,
+                )
+              : readout,
             outCount > 0 ? 'warn' : 'ok',
           );
           requestRender();
@@ -3501,14 +3578,23 @@ export function PackViewport3D(props: PackViewportProps) {
               const vInfo = p.componentValidations[activeDrag.compId];
               if (vInfo?.internalConflict) {
                 p.onDragFeedback(
-                  `警告：${surfaceLabel(surf)} 内部深度不足，与电芯干涉 (可用 ${vInfo.availableDepthMm}mm)`,
+                  trRef.current(
+                    `警告：${fmtSurface(surf)} 内部深度不足，与电芯干涉 (可用 ${vInfo.availableDepthMm}mm)`,
+                    `Warning: insufficient depth on ${fmtSurface(surf)}, interferes with cells (${vInfo.availableDepthMm}mm free)`,
+                  ),
                   'warn',
                 );
               } else if (vInfo?.overlapsIds.length) {
-                p.onDragFeedback(`警告：与同面其他组件重叠`, 'warn');
+                p.onDragFeedback(
+                  trRef.current(
+                    `警告：与同面其他组件重叠`,
+                    `Warning: overlaps another component on this face`,
+                  ),
+                  'warn',
+                );
               } else {
                 p.onDragFeedback(
-                  `${surfaceLabel(surf)} · U=${clamped.u} mm, V=${clamped.v} mm`,
+                  `${fmtSurface(surf)} · U=${clamped.u} mm, V=${clamped.v} mm`,
                   'ok',
                 );
               }
@@ -3542,10 +3628,10 @@ export function PackViewport3D(props: PackViewportProps) {
           p.onResizeEnclosure(next, false);
           p.onDragFeedback(
             activeDrag.axis === 'x'
-              ? `箱体内宽 W = ${next.innerW} mm`
+              ? trRef.current(`箱体内宽 W = ${next.innerW} mm`, `Inner width W = ${next.innerW} mm`)
               : activeDrag.axis === 'z'
-                ? `箱体内深 D = ${next.innerD} mm`
-                : `箱体内高 H = ${next.innerH} mm`,
+                ? trRef.current(`箱体内深 D = ${next.innerD} mm`, `Inner depth D = ${next.innerD} mm`)
+                : trRef.current(`箱体内高 H = ${next.innerH} mm`, `Inner height H = ${next.innerH} mm`),
             'ok',
           );
           return;
@@ -3569,7 +3655,13 @@ export function PackViewport3D(props: PackViewportProps) {
               activeDrag.candidates = [];
               activeDrag.valid = false;
               clearBatchGhosts();
-              p.onDragFeedback('继续横向拖出整列(+S) 或纵向拖出整行(+P)', 'ok');
+              p.onDragFeedback(
+                trRef.current(
+                  '继续横向拖出整列(+S) 或纵向拖出整行(+P)',
+                  'Keep dragging horizontally for columns (+S) or vertically for rows (+P)',
+                ),
+                'ok',
+              );
               requestRender();
               return;
             }
@@ -3617,19 +3709,32 @@ export function PackViewport3D(props: PackViewportProps) {
             }
 
             const valid = candidates.length > 0 && !hasCollision;
-            const axisText = horiz ? '横向整体复制' : '纵向整体复制';
-            const unitText = horiz ? '列' : '行';
             const electricalText = horiz ? `+${stepCount}S` : `+${stepCount}P`;
-            const label = `${axisText}：+${stepCount} ${unitText}（共 ${candidates.length} 支 · ${electricalText}）`;
+            const label = trRef.current(
+              `${horiz ? '横向整体复制' : '纵向整体复制'}：+${stepCount} ${horiz ? '列' : '行'}（共 ${candidates.length} 支 · ${electricalText}）`,
+              `${horiz ? 'Horizontal batch copy' : 'Vertical batch copy'}: +${stepCount} ${horiz ? (stepCount > 1 ? 'cols' : 'col') : (stepCount > 1 ? 'rows' : 'row')} (${candidates.length} cells · ${electricalText})`,
+            );
             activeDrag.candidates = candidates;
             activeDrag.valid = valid;
             activeDrag.label = label;
 
             updateBatchGhosts(candidates, valid && !hasOut, layerIdx);
             if (hasCollision) {
-              p.onDragFeedback(`${label} · 目标位置存在干涉，请拖向空旷侧`, 'warn');
+              p.onDragFeedback(
+                trRef.current(
+                  `${label} · 目标位置存在干涉，请拖向空旷侧`,
+                  `${label} · Collision detected; drag to an open side`,
+                ),
+                'warn',
+              );
             } else if (hasOut) {
-              p.onDragFeedback(`${label} · 超出箱体，释放后可点「自动贴合」`, 'warn');
+              p.onDragFeedback(
+                trRef.current(
+                  `${label} · 超出箱体，释放后可点「自动贴合」`,
+                  `${label} · Exceeds enclosure; click Auto-Fit after release`,
+                ),
+                'warn',
+              );
             } else {
               p.onDragFeedback(label, 'ok');
             }
@@ -3670,18 +3775,37 @@ export function PackViewport3D(props: PackViewportProps) {
           const dx = round2(snapped.x - activeDrag.sourceX);
           const dz = round2(snapped.z - activeDrag.sourceZ);
           if (check.collidesCell) {
-            p.onDragFeedback(`与相邻电芯干涉，请拖至空位`, 'warn');
+            p.onDragFeedback(
+              trRef.current(
+                '与相邻电芯干涉，请拖至空位',
+                'Collides with adjacent cell; drag to an empty slot',
+              ),
+              'warn',
+            );
           } else if (check.outOfBounds) {
             p.onDragFeedback(
-              `已超出箱体内壁 (ΔX ${dx}, ΔZ ${dz} mm) · 释放后可点「自动贴合」`,
+              trRef.current(
+                `已超出箱体内壁 (ΔX ${dx}, ΔZ ${dz} mm) · 释放后可点「自动贴合」`,
+                `Outside inner wall (ΔX ${dx}, ΔZ ${dz} mm) · Click Auto-Fit after release`,
+              ),
               'warn',
             );
           } else if (sameSpot && activeDrag.kind === 'cell_copy') {
-            p.onDragFeedback(`向四周拖出以复制电芯`, 'ok');
-          } else {
-            const gapTxt = check.nearestGapMm !== null ? ` · 净距 ${check.nearestGapMm.toFixed(1)} mm` : '';
             p.onDragFeedback(
-              `${activeDrag.kind === 'cell_copy' ? '复制' : '移动'} → ΔX ${dx >= 0 ? '+' : ''}${dx}, ΔZ ${dz >= 0 ? '+' : ''}${dz} mm${gapTxt}`,
+              trRef.current('向四周拖出以复制电芯', 'Drag outward to duplicate cell'),
+              'ok',
+            );
+          } else {
+            const gapTxt =
+              check.nearestGapMm !== null
+                ? ` · ${trRef.current('净距', 'Gap')} ${check.nearestGapMm.toFixed(1)} mm`
+                : '';
+            const act =
+              activeDrag.kind === 'cell_copy'
+                ? trRef.current('复制', 'Copy')
+                : trRef.current('移动', 'Move');
+            p.onDragFeedback(
+              `${act} → ΔX ${dx >= 0 ? '+' : ''}${dx}, ΔZ ${dz >= 0 ? '+' : ''}${dz} mm${gapTxt}`,
               'ok',
             );
           }
@@ -3794,7 +3918,13 @@ export function PackViewport3D(props: PackViewportProps) {
             'revert',
             false,
           );
-          propsRef.current.onDragFeedback('轮廓不合法，已回退到拖动前', 'warn');
+          propsRef.current.onDragFeedback(
+            trRef.current(
+              '轮廓不合法，已回退到拖动前',
+              'Invalid outline; reverted to previous shape',
+            ),
+            'warn',
+          );
           window.setTimeout(() => propsRef.current.onDragFeedback(null), 1600);
         }
         rebuildOutlineHandles();
@@ -4017,8 +4147,10 @@ export function PackViewport3D(props: PackViewportProps) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-(--muted-bg) text-(--ink)">
         <div className="rounded-xl border border-(--border) bg-(--surface) px-6 py-5 text-center shadow-sm">
-          <p className="text-sm font-semibold">3D 渲染上下文已中断</p>
-          <p className="mt-1 text-xs text-(--muted)">请刷新页面以恢复交互式电池包视图。</p>
+          <p className="text-sm font-semibold">{tr('3D 渲染上下文已中断', '3D WebGL context lost')}</p>
+          <p className="mt-1 text-xs text-(--muted)">
+            {tr('请刷新页面以恢复交互式电池包视图。', 'Please refresh the page to restore the 3D viewport.')}
+          </p>
         </div>
       </div>
     );
@@ -4038,15 +4170,18 @@ export function PackViewport3D(props: PackViewportProps) {
         className="pointer-events-none absolute bottom-3.5 left-3.5 z-10 h-[66px] w-[66px] opacity-95"
       />
 
-      {/* 大阵列性能档位提示 + 手动覆盖（自动降级不丢数据，画质可强制） */}
       {props.cells.length > 240 && (
         <div className="absolute bottom-3.5 right-3.5 z-10 flex items-center gap-2 rounded-lg border border-(--border) bg-(--surface)/92 px-2.5 py-1.5 text-[11px] text-(--ink-soft) shadow-xs">
           <span>
-            {props.cells.length} 支 · 性能档位 {perfTierLabel(perfSettings(props.cells.length, perfMode).tier)}
-            {perfMode === 'auto' ? '（自动降级）' : ''}
+            {props.cells.length} {tr('支 · 性能档位 ', 'cells · Perf ')}
+            {(() => {
+              const rawTier = perfTierLabel(perfSettings(props.cells.length, perfMode).tier);
+              return tr(rawTier, rawTier === '画质' ? 'Quality' : rawTier === '均衡' ? 'Balanced' : 'Fluid');
+            })()}
+            {perfMode === 'auto' ? tr('（自动降级）', ' (auto)') : ''}
           </span>
           <select
-            aria-label="性能档位"
+            aria-label={tr('性能档位', 'Performance tier')}
             className="rounded border border-(--border) bg-(--surface) px-1 py-0.5 text-[11px]"
             value={perfMode}
             onChange={(e) => {
@@ -4055,13 +4190,13 @@ export function PackViewport3D(props: PackViewportProps) {
               try {
                 localStorage.setItem('openpack_perf_mode', v);
               } catch {
-                // 本地偏好存不了不影响使用
+                // ignore storage failure
               }
             }}
           >
-            <option value="auto">自动</option>
-            <option value="fluid">流畅优先</option>
-            <option value="quality">画质优先</option>
+            <option value="auto">{tr('自动', 'Auto')}</option>
+            <option value="fluid">{tr('流畅优先', 'Performance')}</option>
+            <option value="quality">{tr('画质优先', 'Quality')}</option>
           </select>
         </div>
       )}

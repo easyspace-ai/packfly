@@ -150,6 +150,41 @@ export const ASSEMBLY_STEPS: AssemblyStep[] = [
   },
 ];
 
+const ASSEMBLY_STEPS_EN: Record<string, { title: string; detail: string }> = {
+  enclosure: {
+    title: '1 · Enclosure Ready',
+    detail: 'Outer {dims} mm · Sheet-metal housing',
+  },
+  holder: {
+    title: '2 · Holders & Insulation',
+    detail: 'Cell holders + FR4 epoxy liner for vibration & isolation',
+  },
+  cells: {
+    title: '3 · Cell Array Placement',
+    detail: '{sp} · {voltage}V · {capacity}Ah',
+  },
+  busbar: {
+    title: '4 · Busbar Welding',
+    detail: 'Series/parallel busbars welded with B+/B− terminals',
+  },
+  bms: {
+    title: '5 · Sense Harness & BMS',
+    detail: 'Per-cell voltage sensing + protection board',
+  },
+  wrap: {
+    title: '6 · Wrap & Sealing',
+    detail: 'Insulation wrap + perimeter gasket seal',
+  },
+  lid: {
+    title: '7 · Lid & Panel Mounts',
+    detail: 'Lid fastened with external ports & display',
+  },
+  hero: {
+    title: 'Final Pack Showcase',
+    detail: '{sp} · {voltage}V · {capacity}Ah · {energy}kWh',
+  },
+};
+
 export interface DemoFrame {
   script: DemoScriptId;
   progress: number;
@@ -195,7 +230,12 @@ export function assemblyStepBounds(): Array<{ start: number; end: number }> {
   });
 }
 
-export function demoFrameAt(progress: number, script: DemoScriptId): DemoFrame {
+export function demoFrameAt(
+  progress: number,
+  script: DemoScriptId,
+  lang: 'zh' | 'en' = 'zh',
+): DemoFrame {
+  const isEn = lang === 'en';
   const p = clamp01(progress);
   if (script === 'orbit') {
     return {
@@ -203,7 +243,7 @@ export function demoFrameAt(progress: number, script: DemoScriptId): DemoFrame {
       progress: p,
       stepIndex: ASSEMBLY_STEPS.length - 1,
       stepProgress: p,
-      title: '成品环绕展示',
+      title: isEn ? '360° Product Orbit' : '成品环绕展示',
       detail: '{sp} · {voltage}V · {capacity}Ah · {energy}kWh',
       visibleLayers: [...DEMO_LAYERS],
       highlight: null,
@@ -222,8 +262,10 @@ export function demoFrameAt(progress: number, script: DemoScriptId): DemoFrame {
       progress: p,
       stepIndex: 4,
       stepProgress: p,
-      title: '结构爆炸拆解',
-      detail: '盖板 / 组件 / 汇流排 / BMS / 电芯 / 箱体分层展开',
+      title: isEn ? 'Exploded View' : '结构爆炸拆解',
+      detail: isEn
+        ? 'Lid / Components / Busbar / BMS / Cells / Enclosure'
+        : '盖板 / 组件 / 汇流排 / BMS / 电芯 / 箱体分层展开',
       visibleLayers: [...DEMO_LAYERS],
       highlight: null,
       enclosureMode: 'xray',
@@ -264,13 +306,14 @@ export function demoFrameAt(progress: number, script: DemoScriptId): DemoFrame {
       : stepIndex > ASSEMBLY_STEPS.findIndex((s) => s.id === 'cells')
         ? 1
         : 0;
+  const enCopy = isEn ? ASSEMBLY_STEPS_EN[step.id] : undefined;
   return {
     script,
     progress: p,
     stepIndex,
     stepProgress,
-    title: step.title,
-    detail: step.detail,
+    title: enCopy ? enCopy.title : step.title,
+    detail: enCopy ? enCopy.detail : step.detail,
     visibleLayers: DEMO_LAYERS.filter((l) => visible.has(l)),
     highlight: step.id === 'hero' ? null : step.highlight,
     enclosureMode: step.enclosureMode,

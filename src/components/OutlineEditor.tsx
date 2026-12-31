@@ -3,6 +3,7 @@ import { Plus, Trash2, X } from 'lucide-react';
 import type { CellInstance, CellSpec, EnclosureDims, KeepOutZone, OutlinePoint } from '../types/pack';
 import { getCellFootprintMm } from '../utils/packMath';
 import { isSimplePolygon, outlinePresets, polygonArea, rectOutline } from '../utils/outline';
+import { useI18n } from '../contexts/I18nContext';
 
 interface OutlineEditorProps {
   open: boolean;
@@ -20,6 +21,7 @@ const W = 760;
 const H = 560;
 
 export function OutlineEditor({ open, enclosure, outline, keepOuts, cells, spec, onClose, onApply, onFill }: OutlineEditorProps) {
+  const { tr } = useI18n();
   const [pts, setPts] = useState<OutlinePoint[]>(() => outline ?? rectOutline(enclosure));
   const [zones, setZones] = useState<KeepOutZone[]>(() => keepOuts ?? []);
   const [snap, setSnap] = useState(true);
@@ -61,8 +63,13 @@ export function OutlineEditor({ open, enclosure, outline, keepOuts, cells, spec,
       <div className="flex max-h-[92vh] w-[1120px] max-w-full flex-col overflow-hidden rounded-2xl bg-(--surface) shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-(--divider) px-5 py-3.5">
           <div>
-            <div className="text-[15px] font-bold text-(--ink)">异形仓轮廓编辑（俯视图）</div>
-            <div className="text-[12px] text-(--muted)">拖顶点改形状 · 点边中点加顶点 · 双击顶点删除 · 红区为禁布区（轮拱/线束）</div>
+            <div className="text-[15px] font-bold text-(--ink)">{tr('异形仓轮廓编辑（俯视图）', 'Custom outline editor (top view)')}</div>
+            <div className="text-[12px] text-(--muted)">
+              {tr(
+                '拖顶点改形状 · 点边中点加顶点 · 双击顶点删除 · 红区为禁布区（轮拱/线束）',
+                'Drag vertices to reshape · click edge midpoint to add · double-click vertex to delete · red zones are keep-outs',
+              )}
+            </div>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-(--muted) hover:bg-(--muted-bg)"><X className="h-5 w-5" /></button>
         </div>
@@ -108,7 +115,7 @@ export function OutlineEditor({ open, enclosure, outline, keepOuts, cells, spec,
                 return (
                   <circle key={`mid-${i}`} cx={px((p.x + q.x) / 2)} cy={py((p.z + q.z) / 2)} r={5} fill="#fff" stroke="#1d4ed8" strokeWidth={1.4} className="cursor-copy"
                     onClick={() => setPts((prev) => [...prev.slice(0, i + 1), { x: Math.round((p.x + q.x) / 2), z: Math.round((p.z + q.z) / 2) }, ...prev.slice(i + 1)])}>
-                    <title>点击加顶点</title>
+                    <title>{tr('点击加顶点', 'Click to add vertex')}</title>
                   </circle>
                 );
               })}
@@ -124,43 +131,54 @@ export function OutlineEditor({ open, enclosure, outline, keepOuts, cells, spec,
           </div>
           <div className="w-[280px] shrink-0 space-y-4 overflow-y-auto border-l border-(--divider) p-4 text-[12.5px]">
             <div>
-              <div className="mb-1.5 font-bold text-(--ink)">形状预设</div>
+              <div className="mb-1.5 font-bold text-(--ink)">{tr('形状预设', 'Shape presets')}</div>
               <div className="flex flex-wrap gap-1.5">
-                {([['矩形', rectOutline(enclosure)], ['L 形', presets.l], ['T 形', presets.t], ['U 形', presets.u], ['切角', presets.chamfer]] as const).map(([label, shape]) => (
+                {([
+                  [tr('矩形', 'Rect'), rectOutline(enclosure)],
+                  [tr('L 形', 'L-shape'), presets.l],
+                  [tr('T 形', 'T-shape'), presets.t],
+                  [tr('U 形', 'U-shape'), presets.u],
+                  [tr('切角', 'Chamfer'), presets.chamfer],
+                ] as const).map(([label, shape]) => (
                   <button key={label} type="button" onClick={() => setPts(shape)} className="rounded-lg border border-(--border) px-2.5 py-1.5 font-medium hover:border-(--accent-border) hover:bg-(--accent-soft)">{label}</button>
                 ))}
               </div>
               <label className="mt-2 flex items-center gap-1.5 text-(--ink-2)">
-                <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> 5mm 吸附
+                <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> {tr('5mm 吸附', 'Snap to 5mm')}
               </label>
               <div className={`mt-2 rounded-lg px-2.5 py-2 ${simple ? 'bg-(--pass-soft) text-(--pass-strong)' : 'bg-(--fail-soft) text-(--fail-strong)'}`}>
-                {simple ? `轮廓合法 · 面积 ${(polygonArea(pts) / 10000).toFixed(1)} dm² · ${pts.length} 顶点` : '轮廓自交，修正后才能应用'}
+                {simple
+                  ? tr(
+                      `轮廓合法 · 面积 ${(polygonArea(pts) / 10000).toFixed(1)} dm² · ${pts.length} 顶点`,
+                      `Valid outline · ${(polygonArea(pts) / 10000).toFixed(1)} dm² · ${pts.length} vertices`,
+                    )
+                  : tr('轮廓自交，修正后才能应用', 'Self-intersecting polygon — fix before applying')}
               </div>
             </div>
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="font-bold text-(--ink)">禁布区 ({zones.length})</span>
+                <span className="font-bold text-(--ink)">{tr(`禁布区 (${zones.length})`, `Keep-out zones (${zones.length})`)}</span>
                 <span className="flex gap-1">
-                  <button type="button" className="rounded-md border border-(--border) px-2 py-1 hover:bg-(--header)" onClick={() => setZones((z) => [...z, { id: `ko_${Date.now()}`, shape: 'rect', x: 0, z: 0, w: 120, d: 80, label: '禁布区' }])}><Plus className="inline h-3.5 w-3.5" /> 矩形</button>
-                  <button type="button" className="rounded-md border border-(--border) px-2 py-1 hover:bg-(--header)" onClick={() => setZones((z) => [...z, { id: `ko_${Date.now()}`, shape: 'circle', x: 0, z: 0, w: 100, d: 100, label: '禁布区' }])}><Plus className="inline h-3.5 w-3.5" /> 圆形</button>
+                  <button type="button" className="rounded-md border border-(--border) px-2 py-1 hover:bg-(--header)" onClick={() => setZones((z) => [...z, { id: `ko_${Date.now()}`, shape: 'rect', x: 0, z: 0, w: 120, d: 80, label: tr('禁布区', 'Keep-out') }])}><Plus className="inline h-3.5 w-3.5" /> {tr('矩形', 'Rect')}</button>
+                  <button type="button" className="rounded-md border border-(--border) px-2 py-1 hover:bg-(--header)" onClick={() => setZones((z) => [...z, { id: `ko_${Date.now()}`, shape: 'circle', x: 0, z: 0, w: 100, d: 100, label: tr('禁布区', 'Keep-out') }])}><Plus className="inline h-3.5 w-3.5" /> {tr('圆形', 'Circle')}</button>
                 </span>
               </div>
               {zones.map((z) => (
                 <div key={z.id} className={`mb-1.5 rounded-lg border px-2.5 py-2 ${selZone === z.id ? 'border-(--fail-border) bg-(--fail-soft)' : 'border-(--divider)'}`}>
                   <div className="flex items-center justify-between">
-                    <span className="font-medium">{z.shape === 'circle' ? '圆形' : '矩形'} ({z.x},{z.z})</span>
+                    <span className="font-medium">{z.shape === 'circle' ? tr('圆形', 'Circle') : tr('矩形', 'Rect')} ({z.x},{z.z})</span>
                     <button type="button" onClick={() => setZones((prev) => prev.filter((v) => v.id !== z.id))} className="text-(--fail)"><Trash2 className="h-3.5 w-3.5" /></button>
                   </div>
                   <div className="mt-1 flex gap-2">
-                    <label className="flex items-center gap-1">宽<input type="number" value={z.w} className="w-16 rounded border border-(--border) px-1.5 py-0.5" onChange={(e) => setZones((prev) => prev.map((v) => (v.id === z.id ? { ...v, w: Math.max(10, Number(e.target.value) || 10), d: v.shape === 'circle' ? Math.max(10, Number(e.target.value) || 10) : v.d } : v)))} /></label>
-                    {z.shape === 'rect' && <label className="flex items-center gap-1">深<input type="number" value={z.d} className="w-16 rounded border border-(--border) px-1.5 py-0.5" onChange={(e) => setZones((prev) => prev.map((v) => (v.id === z.id ? { ...v, d: Math.max(10, Number(e.target.value) || 10) } : v)))} /></label>}
+                    <label className="flex items-center gap-1">{tr('宽', 'W')}<input type="number" value={z.w} className="w-16 rounded border border-(--border) px-1.5 py-0.5" onChange={(e) => setZones((prev) => prev.map((v) => (v.id === z.id ? { ...v, w: Math.max(10, Number(e.target.value) || 10), d: v.shape === 'circle' ? Math.max(10, Number(e.target.value) || 10) : v.d } : v)))} /></label>
+                    {z.shape === 'rect' && <label className="flex items-center gap-1">{tr('深', 'D')}<input type="number" value={z.d} className="w-16 rounded border border-(--border) px-1.5 py-0.5" onChange={(e) => setZones((prev) => prev.map((v) => (v.id === z.id ? { ...v, d: Math.max(10, Number(e.target.value) || 10) } : v)))} /></label>}
                   </div>
                 </div>
               ))}
             </div>
             {sel !== null && pts[sel] && (
               <div>
-                <div className="mb-1.5 font-bold text-(--ink)">顶点 {sel + 1} 坐标 (mm)</div>
+                <div className="mb-1.5 font-bold text-(--ink)">{tr(`顶点 ${sel + 1} 坐标 (mm)`, `Vertex ${sel + 1} (mm)`)}</div>
                 <div className="flex gap-2">
                   <label className="flex items-center gap-1">x<input type="number" value={pts[sel].x} className="w-20 rounded border border-(--border) px-1.5 py-1" onChange={(e) => setPts((prev) => prev.map((p, i) => (i === sel ? { ...p, x: Number(e.target.value) || 0 } : p)))} /></label>
                   <label className="flex items-center gap-1">z<input type="number" value={pts[sel].z} className="w-20 rounded border border-(--border) px-1.5 py-1" onChange={(e) => setPts((prev) => prev.map((p, i) => (i === sel ? { ...p, z: Number(e.target.value) || 0 } : p)))} /></label>
@@ -170,10 +188,10 @@ export function OutlineEditor({ open, enclosure, outline, keepOuts, cells, spec,
           </div>
         </div>
         <div className="flex items-center justify-between border-t border-(--divider) px-5 py-3">
-          <button type="button" className="text-[12.5px] font-medium text-(--muted) hover:text-(--fail)" onClick={() => { onApply(undefined, []); onClose(); }}>恢复矩形仓</button>
+          <button type="button" className="text-[12.5px] font-medium text-(--muted) hover:text-(--fail)" onClick={() => { onApply(undefined, []); onClose(); }}>{tr('恢复矩形仓', 'Reset to rectangle')}</button>
           <div className="flex gap-2">
-            <button type="button" disabled={!simple} onClick={() => { onFill(pts, zones); onClose(); }} className="rounded-lg border border-(--accent) px-4 py-2 text-[13px] font-semibold text-(--accent) disabled:opacity-40 hover:bg-(--accent-soft)">应用并自动填充排布</button>
-            <button type="button" disabled={!simple} onClick={() => { onApply(pts, zones); onClose(); }} className="rounded-lg bg-(--accent-bg) px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40 hover:bg-(--accent-bg-hover)">应用轮廓</button>
+            <button type="button" disabled={!simple} onClick={() => { onFill(pts, zones); onClose(); }} className="rounded-lg border border-(--accent) px-4 py-2 text-[13px] font-semibold text-(--accent) disabled:opacity-40 hover:bg-(--accent-soft)">{tr('应用并自动填充排布', 'Apply & auto-fill cells')}</button>
+            <button type="button" disabled={!simple} onClick={() => { onApply(pts, zones); onClose(); }} className="rounded-lg bg-(--accent-bg) px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40 hover:bg-(--accent-bg-hover)">{tr('应用轮廓', 'Apply outline')}</button>
           </div>
         </div>
       </div>

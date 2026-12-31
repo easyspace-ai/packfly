@@ -23,6 +23,14 @@ import type { PriceOverrides } from '../data/prices';
 import { bmsFeatureLabels, bmsModelTitle, bmsSeriesInRange, getBmsModel } from '../data/bmsLibrary';
 import { runComplianceChecks } from './compliance';
 import type { LabelInfo, WrapConfig } from '../types/pack';
+import {
+  fmtBmsFeatureLabels,
+  fmtBmsModelTitle,
+  fmtCellName,
+  fmtComponentName,
+  fmtComponentShortName,
+  fmtVariantLabel,
+} from './i18nData';
 
 export interface DfmCheckItem {
   id: string;
@@ -167,6 +175,8 @@ export function runDfmAudit(params: {
   hasBms?: boolean;
   bmsTempProbes?: number;
   bmsCurrentA?: number;
+  /** 输出语言，默认 'zh' */
+  lang?: 'zh' | 'en';
 }): DfmCheckItem[] {
   const {
     cells,
@@ -181,6 +191,8 @@ export function runDfmAudit(params: {
     stats,
   } = params;
 
+  const isEn = params.lang === 'en';
+  const t = (zh: string, en: string) => (isEn ? en : zh);
   const items: DfmCheckItem[] = [];
 
   const groups = new Map<number, CellInstance[]>();
@@ -202,10 +214,16 @@ export function runDfmAudit(params: {
   items.push({
     id: 'sp_balance',
     category: '电气安全',
-    title: '串并容量一致性',
+    title: t('串并容量一致性', 'Series/Parallel Balance'),
     detail: imbalanced
-      ? `检测到各串并联支数不一致（${stats.minParallel}P ~ ${stats.maxParallel}P），会导致木桶效应过充过放。`
-      : `全部 ${stats.seriesCount} 串均为 ${stats.minParallel}P，支数完全均衡。`,
+      ? t(
+          `检测到各串并联支数不一致（${stats.minParallel}P ~ ${stats.maxParallel}P），会导致木桶效应过充过放。`,
+          `Unbalanced parallel counts detected (${stats.minParallel}P–${stats.maxParallel}P), risking overcharge/over-discharge.`,
+        )
+      : t(
+          `全部 ${stats.seriesCount} 串均为 ${stats.minParallel}P，支数完全均衡。`,
+          `All ${stats.seriesCount} series groups are evenly balanced at ${stats.minParallel}P.`,
+        ),
     status: imbalanced ? 'fail' : 'pass',
     cellIds: abnormalCellIds.length > 0 ? abnormalCellIds : undefined,
   });
@@ -219,11 +237,17 @@ export function runDfmAudit(params: {
   items.push({
     id: 'polarity_short',
     category: '电气安全',
-    title: '同串极性防误短接',
+    title: t('同串极性防误短接', 'Same-Group Polarity Check'),
     detail:
       mixedGroups.length > 0
-        ? `第 ${mixedGroups.join(', ')} 串内存在正负朝向混装，直接并联汇流排将导致短路！`
-        : '所有串联组内电芯朝向一致，未发现误短接风险。',
+        ? t(
+            `第 ${mixedGroups.join(', ')} 串内存在正负朝向混装，直接并联汇流排将导致短路！`,
+            `Mixed polarity orientations inside group(s) ${mixedGroups.join(', ')} — busbar welding will dead-short!`,
+          )
+        : t(
+            '所有串联组内电芯朝向一致，未发现误短接风险。',
+            'All cells share consistent orientation within each series group.',
+          ),
     status: mixedGroups.length > 0 ? 'fail' : 'pass',
     cellIds:
       mixedGroups.length > 0
@@ -234,17 +258,33 @@ export function runDfmAudit(params: {
   // 3. Busbar current density & temperature rise
   const thermal = estimateBusbarThermal(loadCurrentA, spec, busbarConfig, stats.seriesCount);
   const matLabel =
-    busbarConfig.material === 'copper' ? '紫铜' : busbarConfig.material === 'nickel' ? '纯镍' : '镀锡铜';
+    busbarConfig.material === 'copper'
+      ? t('紫铜', 'Copper')
+      : busbarConfig.material === 'nickel'
+        ? t('纯镍', 'Nickel')
+        : t('镀锡铜', 'Tinned copper');
   items.push({
     id: 'busbar_thermal',
     category: '热与过流',
-    title: `汇流排过流温升（${loadCurrentA}A 持续）`,
+    title: t(
+      `汇流排过流温升（${loadCurrentA}A 持续）`,
+      `Busbar Thermal Rise (${loadCurrentA}A cont.)`,
+    ),
     detail:
       thermal.status === 'hot'
-        ? `${matLabel} ${busbarConfig.thicknessMm.toFixed(1)}mm 电流密度达 ${thermal.currentDensityAmm2} A/mm²，预估温升 +${thermal.estTempRiseC}°C，建议换用紫铜或加厚。`
+        ? t(
+            `${matLabel} ${busbarConfig.thicknessMm.toFixed(1)}mm 电流密度达 ${thermal.currentDensityAmm2} A/mm²，预估温升 +${thermal.estTempRiseC}°C，建议换用紫铜或加厚。`,
+            `${matLabel} ${busbarConfig.thicknessMm.toFixed(1)}mm reaches ${thermal.currentDensityAmm2} A/mm² (+${thermal.estTempRiseC}°C rise). Use thicker copper.`,
+          )
         : thermal.status === 'warm'
-          ? `电流密度 ${thermal.currentDensityAmm2} A/mm²，预估温升 +${thermal.estTempRiseC}°C，功耗 ${thermal.totalJouleLossW}W。`
-          : `截面积 ${thermal.busbarAreaMm2} mm²，电流密度 ${thermal.currentDensityAmm2} A/mm²，温升 +${thermal.estTempRiseC}°C（充裕）。`,
+          ? t(
+              `电流密度 ${thermal.currentDensityAmm2} A/mm²，预估温升 +${thermal.estTempRiseC}°C，功耗 ${thermal.totalJouleLossW}W。`,
+              `Current density ${thermal.currentDensityAmm2} A/mm², est. rise +${thermal.estTempRiseC}°C, loss ${thermal.totalJouleLossW}W.`,
+            )
+          : t(
+              `截面积 ${thermal.busbarAreaMm2} mm²，电流密度 ${thermal.currentDensityAmm2} A/mm²，温升 +${thermal.estTempRiseC}°C（充裕）。`,
+              `Area ${thermal.busbarAreaMm2} mm², density ${thermal.currentDensityAmm2} A/mm², rise +${thermal.estTempRiseC}°C (healthy margin).`,
+            ),
     status: thermal.status === 'hot' ? 'fail' : thermal.status === 'warm' ? 'warn' : 'pass',
   });
 
@@ -252,13 +292,22 @@ export function runDfmAudit(params: {
   items.push({
     id: 'holder_wall',
     category: '结构装配',
-    title: '电芯间隙与支架壁厚',
+    title: t('电芯间隙与支架壁厚', 'Cell Gap & Holder Wall'),
     detail:
       gapMm < 1.0
-        ? `当前间隙仅 ${gapMm.toFixed(1)} mm，注塑支架筋壁过薄易断裂，建议 ≥ 1.2 mm。`
+        ? t(
+            `当前间隙仅 ${gapMm.toFixed(1)} mm，注塑支架筋壁过薄易断裂，建议 ≥ 1.2 mm。`,
+            `Gap is only ${gapMm.toFixed(1)} mm — molded holder ribs may crack. Recommend ≥ 1.2 mm.`,
+          )
         : gapMm < 1.5
-          ? `间隙 ${gapMm.toFixed(1)} mm，建议优先使用阻燃 PC/ABS 高刚性料或增加散热风道。`
-          : `间隙 ${gapMm.toFixed(1)} mm，兼顾定位强度与模组散热裕度。`,
+          ? t(
+              `间隙 ${gapMm.toFixed(1)} mm，建议优先使用阻燃 PC/ABS 高刚性料或增加散热风道。`,
+              `Gap ${gapMm.toFixed(1)} mm — use rigid flame-retardant PC/ABS or add airflow channels.`,
+            )
+          : t(
+              `间隙 ${gapMm.toFixed(1)} mm，兼顾定位强度与模组散热裕度。`,
+              `Gap ${gapMm.toFixed(1)} mm provides strong holder ribs and cooling margin.`,
+            ),
     status: gapMm < 1.0 ? 'fail' : gapMm < 1.5 ? 'warn' : 'pass',
   });
 
@@ -268,14 +317,26 @@ export function runDfmAudit(params: {
   items.push({
     id: 'cell_enclosure_clearance',
     category: '箱体与开孔',
-    title: '电芯与箱体内壁余量',
+    title: t('电芯与箱体内壁余量', 'Cell-to-Wall Clearance'),
     detail: hasCellCollision
-      ? `发现 ${clearance.collidingCellIds.size} 支电芯存在几何重叠，请拖动分开。`
+      ? t(
+          `发现 ${clearance.collidingCellIds.size} 支电芯存在几何重叠，请拖动分开。`,
+          `${clearance.collidingCellIds.size} cell(s) overlap geometrically — drag to separate.`,
+        )
       : hasOob
-        ? `${clearance.outOfBoundsCellIds.size} 支电芯超出箱体内壁，请点击「贴合箱体」或扩大尺寸。`
+        ? t(
+            `${clearance.outOfBoundsCellIds.size} 支电芯超出箱体内壁，请点击「贴合箱体」或扩大尺寸。`,
+            `${clearance.outOfBoundsCellIds.size} cell(s) exceed inner walls — click Auto-Fit or enlarge enclosure.`,
+          )
         : clearance.top < 0
-          ? `箱体内高不足（顶余量 ${clearance.top.toFixed(1)} mm），无法容纳汇流排与绝缘盖。`
-          : `水平最小余量 ${clearance.minHorizontal.toFixed(1)} mm · 顶部 ${clearance.top.toFixed(1)} mm。`,
+          ? t(
+              `箱体内高不足（顶余量 ${clearance.top.toFixed(1)} mm），无法容纳汇流排与绝缘盖。`,
+              `Insufficient inner height (top clearance ${clearance.top.toFixed(1)} mm) for busbar & lid.`,
+            )
+          : t(
+              `水平最小余量 ${clearance.minHorizontal.toFixed(1)} mm · 顶部 ${clearance.top.toFixed(1)} mm。`,
+              `Min horizontal ${clearance.minHorizontal.toFixed(1)} mm · Top ${clearance.top.toFixed(1)} mm.`,
+            ),
     status: hasCellCollision || hasOob || clearance.top < 0 ? 'fail' : clearance.status === 'tight' ? 'warn' : 'pass',
     cellIds:
       hasCellCollision || hasOob
@@ -289,13 +350,22 @@ export function runDfmAudit(params: {
   items.push({
     id: 'panel_components',
     category: '箱体与开孔',
-    title: '箱体面板组件纵深与间距',
+    title: t('箱体面板组件纵深与间距', 'Panel Component Depth & Spacing'),
     detail:
       conflictComps.length > 0
-        ? `${conflictComps.length} 个组件存在内部深度碰撞或重叠（${conflictComps.map((c) => COMPONENT_SPECS[c.type].shortName).join('、')}）。`
+        ? t(
+            `${conflictComps.length} 个组件存在内部深度碰撞或重叠（${conflictComps.map((c) => COMPONENT_SPECS[c.type].shortName).join('、')}）。`,
+            `${conflictComps.length} component(s) have internal depth clash or overlap (${conflictComps.map((c) => fmtComponentShortName(c.type, true)).join(', ')}).`,
+          )
         : edgeComps.length > 0
-          ? `${edgeComps.length} 个组件靠近箱体折弯边缘，建议内移 ≥ 5 mm 避开焊缝/胶条。`
-          : `全部 ${components.length} 个面板组件开孔间距与内部接线深度校验通过。`,
+          ? t(
+              `${edgeComps.length} 个组件靠近箱体折弯边缘，建议内移 ≥ 5 mm 避开焊缝/胶条。`,
+              `${edgeComps.length} component(s) near bend edge — move inward ≥ 5 mm from weld seam/gasket.`,
+            )
+          : t(
+              `全部 ${components.length} 个面板组件开孔间距与内部接线深度校验通过。`,
+              `All ${components.length} mounted component(s) pass spacing and internal depth checks.`,
+            ),
     status: conflictComps.length > 0 ? 'fail' : edgeComps.length > 0 ? 'warn' : 'pass',
   });
 
@@ -308,13 +378,22 @@ export function runDfmAudit(params: {
     items.push({
       id: 'enclosure_cutouts',
       category: '箱体与开孔',
-      title: '箱体开孔校验',
+      title: t('箱体开孔校验', 'Enclosure Cutout Check'),
       detail:
         bad.length > 0
-          ? `${bad.length} 个开孔冲突：${bad.slice(0, 3).map((c) => `「${c.label}」${c.conflictReason ?? '越界/重叠'}`).join('；')}${bad.length > 3 ? '…' : ''}。开孔尺寸为行业通用值，待供应商校准。`
+          ? t(
+              `${bad.length} 个开孔冲突：${bad.slice(0, 3).map((c) => `「${c.label}」${c.conflictReason ?? '越界/重叠'}`).join('；')}${bad.length > 3 ? '…' : ''}。开孔尺寸为行业通用值，待供应商校准。`,
+              `${bad.length} cutout clash(es): ${bad.slice(0, 3).map((c) => `"${c.label}" ${c.conflictReason ?? 'OOB/overlap'}`).join('; ')}${bad.length > 3 ? '…' : ''}. Standard hole sizes — verify with vendor.`,
+            )
           : cuts.length === 0
-            ? '当前无箱体开孔（组件自动开孔未开启或无组件）。'
-            : `全部 ${cuts.length} 个开孔（组件自动孔 ${autoCount} · 手动孔 ${cuts.length - autoCount}）边界与间距校验通过，随展开 DXF 落孔。开孔尺寸为行业通用值，待供应商校准。`,
+            ? t(
+                '当前无箱体开孔（组件自动开孔未开启或无组件）。',
+                'No cutouts defined (auto-cutout disabled or no components placed).',
+              )
+            : t(
+                `全部 ${cuts.length} 个开孔（组件自动孔 ${autoCount} · 手动孔 ${cuts.length - autoCount}）边界与间距校验通过，随展开 DXF 落孔。开孔尺寸为行业通用值，待供应商校准。`,
+                `All ${cuts.length} cutout(s) (${autoCount} auto · ${cuts.length - autoCount} manual) pass edge & spacing checks. Verify specs with vendor.`,
+              ),
       status: bad.length > 0 ? 'fail' : 'pass',
       componentIds: badCompIds.length > 0 ? badCompIds : undefined,
     });
@@ -348,15 +427,24 @@ export function runDfmAudit(params: {
     items.push({
       id: 'lid_geometry',
       category: '箱体与开孔',
-      title: '盖型几何与区域净高',
+      title: t('盖型几何与区域净高', 'Lid Geometry & Clearance'),
       detail:
         failIssues.length > 0
           ? `${desc}。${failIssues.map((i) => i.message).join('；')}`
           : tightIds.length > 0
-            ? `${desc}。${tightIds.length} 支电芯在盖面低区净高不足（最小顶余量 ${minAllow.toFixed(1)} mm，含支架/汇流排 12mm 预留），请移入高区、加大阶梯/凸起或增高内高。`
+            ? t(
+                `${desc}。${tightIds.length} 支电芯在盖面低区净高不足（最小顶余量 ${minAllow.toFixed(1)} mm，含支架/汇流排 12mm 预留），请移入高区、加大阶梯/凸起或增高内高。`,
+                `${tightIds.length} cell(s) lack headroom under lower lid zone (min ${minAllow.toFixed(1)} mm incl. 12mm allowance). Raise lid or inner height.`,
+              )
             : warnIssues.length > 0
-              ? `${desc}。${warnIssues.map((i) => i.message).join('；')}区域最小顶余量 ${Number.isFinite(minAllow) ? minAllow.toFixed(1) : '—'} mm。`
-              : `${desc}。区域净高校验通过，最小顶余量 ${Number.isFinite(minAllow) ? minAllow.toFixed(1) : '—'} mm（含 12mm 预留）。`,
+              ? t(
+                  `${desc}。${warnIssues.map((i) => i.message).join('；')}区域最小顶余量 ${Number.isFinite(minAllow) ? minAllow.toFixed(1) : '—'} mm。`,
+                  `${warnIssues.map((i) => i.message).join('; ')} Min zone headroom: ${Number.isFinite(minAllow) ? minAllow.toFixed(1) : '—'} mm.`,
+                )
+              : t(
+                  `${desc}。区域净高校验通过，最小顶余量 ${Number.isFinite(minAllow) ? minAllow.toFixed(1) : '—'} mm（含 12mm 预留）。`,
+                  `Lid zone headroom OK — min ${Number.isFinite(minAllow) ? minAllow.toFixed(1) : '—'} mm (incl. 12mm allowance).`,
+                ),
       status:
         failIssues.length > 0 || tightIds.length > 0
           ? 'fail'
@@ -384,13 +472,22 @@ export function runDfmAudit(params: {
   items.push({
     id: 'swelling_clearance',
     category: '结构装配',
-    title: `膨胀余量校核（${swellingPct}%）`,
+    title: t(`膨胀余量校核（${swellingPct}%）`, `Swelling Clearance (${swellingPct}%)`),
     detail:
       minSwellMargin < 0
-        ? `膨胀后包络超出内腔 ${Math.abs(minSwellMargin).toFixed(1)} mm（宽余量 ${marginW.toFixed(1)} / 深 ${marginD.toFixed(1)} / 高 ${marginH.toFixed(1)} mm），盖不上盖或挤压电芯。口径：阵列包络按膨胀率等比放大的最不利估算，未计泡棉压缩吸收。`
+        ? t(
+            `膨胀后包络超出内腔 ${Math.abs(minSwellMargin).toFixed(1)} mm（宽余量 ${marginW.toFixed(1)} / 深 ${marginD.toFixed(1)} / 高 ${marginH.toFixed(1)} mm），盖不上盖或挤压电芯。口径：阵列包络按膨胀率等比放大的最不利估算，未计泡棉压缩吸收。`,
+            `Swelled pack exceeds cavity by ${Math.abs(minSwellMargin).toFixed(1)} mm (W ${marginW.toFixed(1)} / D ${marginD.toFixed(1)} / H ${marginH.toFixed(1)} mm). Worst-case uniform scaling without foam absorption.`,
+          )
         : minSwellMargin < 3
-          ? `膨胀后最小余量仅 ${minSwellMargin.toFixed(1)} mm（宽 ${marginW.toFixed(1)} / 深 ${marginD.toFixed(1)} / 高 ${marginH.toFixed(1)} mm），建议预留泡棉压缩量复核。口径：包络等比放大最不利估算，未计泡棉吸收。`
-          : `膨胀 ${swellingPct}% 后最小余量 ${minSwellMargin.toFixed(1)} mm（宽 ${marginW.toFixed(1)} / 深 ${marginD.toFixed(1)} / 高 ${marginH.toFixed(1)} mm）。口径：包络等比放大最不利估算，未计泡棉吸收。`,
+          ? t(
+              `膨胀后最小余量仅 ${minSwellMargin.toFixed(1)} mm（宽 ${marginW.toFixed(1)} / 深 ${marginD.toFixed(1)} / 高 ${marginH.toFixed(1)} mm），建议预留泡棉压缩量复核。口径：包络等比放大最不利估算，未计泡棉吸收。`,
+              `Min swelled margin is ${minSwellMargin.toFixed(1)} mm (W ${marginW.toFixed(1)} / D ${marginD.toFixed(1)} / H ${marginH.toFixed(1)} mm). Verify foam compression buffer.`,
+            )
+          : t(
+              `膨胀 ${swellingPct}% 后最小余量 ${minSwellMargin.toFixed(1)} mm（宽 ${marginW.toFixed(1)} / 深 ${marginD.toFixed(1)} / 高 ${marginH.toFixed(1)} mm）。口径：包络等比放大最不利估算，未计泡棉吸收。`,
+              `Min margin at ${swellingPct}% swelling: ${minSwellMargin.toFixed(1)} mm (W ${marginW.toFixed(1)} / D ${marginD.toFixed(1)} / H ${marginH.toFixed(1)} mm). Worst-case estimate.`,
+            ),
     status: minSwellMargin < 0 ? 'fail' : minSwellMargin < 3 ? 'warn' : 'pass',
   });
 
@@ -400,10 +497,16 @@ export function runDfmAudit(params: {
     items.push({
       id: 'sampling_order',
       category: '电气安全',
-      title: 'BMS 采样线序',
+      title: t('BMS 采样线序', 'BMS Sense Wire Order'),
       detail: match
-        ? `BMS ${params.bmsSeries}S 与方案 ${stats.seriesCount}S 一致，采样线 B0–B${stats.seriesCount} 共 ${stats.seriesCount + 1} 根，逐根对应串组电位节点。`
-        : `BMS 额定 ${params.bmsSeries}S 与方案 ${stats.seriesCount}S 不匹配：采样线 B0–B${params.bmsSeries} 与串组电位节点错位，接线将导致采样电压错序、烧板甚至起火风险，必须更换 ${stats.seriesCount}S 保护板。`,
+        ? t(
+            `BMS ${params.bmsSeries}S 与方案 ${stats.seriesCount}S 一致，采样线 B0–B${stats.seriesCount} 共 ${stats.seriesCount + 1} 根，逐根对应串组电位节点。`,
+            `BMS ${params.bmsSeries}S matches ${stats.seriesCount}S pack (${stats.seriesCount + 1} sense leads B0–B${stats.seriesCount}).`,
+          )
+        : t(
+            `BMS 额定 ${params.bmsSeries}S 与方案 ${stats.seriesCount}S 不匹配：采样线 B0–B${params.bmsSeries} 与串组电位节点错位，接线将导致采样电压错序、烧板甚至起火风险，必须更换 ${stats.seriesCount}S 保护板。`,
+            `BMS ${params.bmsSeries}S mismatches ${stats.seriesCount}S pack — sense taps will mis-wire and damage BMS. Switch to a ${stats.seriesCount}S BMS.`,
+          ),
       status: match ? 'pass' : 'fail',
     });
   }
@@ -411,6 +514,8 @@ export function runDfmAudit(params: {
   // 8b. BMS 型号匹配（串数范围 / 电流档 / 外形能否装进内腔）
   const bmsModel = getBmsModel(params.bmsModelId);
   if (bmsModel) {
+    const titleStr = isEn ? fmtBmsModelTitle(bmsModel, true) : bmsModelTitle(bmsModel);
+    const featStr = (isEn ? fmtBmsFeatureLabels(bmsModel, true) : bmsFeatureLabels(bmsModel)).join(' · ');
     const inRange = bmsSeriesInRange(bmsModel, stats.seriesCount);
     const currentOk = bmsModel.currentA >= loadCurrentA;
     const fitsBox =
@@ -418,27 +523,39 @@ export function runDfmAudit(params: {
     const problems: string[] = [];
     if (!inRange) {
       problems.push(
-        `方案 ${stats.seriesCount}S 超出 ${bmsModelTitle(bmsModel)} 串数范围 ${bmsModel.seriesMin}–${bmsModel.seriesMax}S，采样排线针数不匹配，必须换型号`,
+        t(
+          `方案 ${stats.seriesCount}S 超出 ${titleStr} 串数范围 ${bmsModel.seriesMin}–${bmsModel.seriesMax}S，采样排线针数不匹配，必须换型号`,
+          `${stats.seriesCount}S is outside ${titleStr} range (${bmsModel.seriesMin}–${bmsModel.seriesMax}S). Select a matching BMS`,
+        ),
       );
     }
     if (!currentOk) {
       problems.push(
-        `型号持续电流 ${bmsModel.currentA}A 小于负载 ${loadCurrentA}A，满载会过流保护/烧 MOS，请升一档`,
+        t(
+          `型号持续电流 ${bmsModel.currentA}A 小于负载 ${loadCurrentA}A，满载会过流保护/烧 MOS，请升一档`,
+          `BMS continuous rating (${bmsModel.currentA}A) is below load (${loadCurrentA}A). Upgrade current tier`,
+        ),
       );
     }
     if (!fitsBox) {
       problems.push(
-        `板子外形 ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}mm 超出内腔 ${Math.round(enclosure.innerW)}×${Math.round(enclosure.innerD)}mm，装不下（3D 按真实尺寸成形，请核对）`,
+        t(
+          `板子外形 ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}mm 超出内腔 ${Math.round(enclosure.innerW)}×${Math.round(enclosure.innerD)}mm，装不下（3D 按真实尺寸成形，请核对）`,
+          `Board ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}mm exceeds cavity ${Math.round(enclosure.innerW)}×${Math.round(enclosure.innerD)}mm`,
+        ),
       );
     }
     items.push({
       id: 'bms_model_match',
       category: '电气安全',
-      title: `BMS 型号匹配（${bmsModelTitle(bmsModel)}）`,
+      title: t(`BMS 型号匹配（${titleStr}）`, `BMS Model Match (${titleStr})`),
       detail:
         problems.length > 0
-          ? problems.join('；') + '。'
-          : `${bmsModelTitle(bmsModel)}：${stats.seriesCount}S 在 ${bmsModel.seriesMin}–${bmsModel.seriesMax}S 范围内，持续 ${bmsModel.currentA}A ≥ 负载 ${loadCurrentA}A，外形 ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}×${bmsModel.dimsMm.t}mm 可装入内腔；${bmsFeatureLabels(bmsModel).join(' · ')}。型号尺寸/价格为行业通用值，待供应商校准。`,
+          ? problems.join(isEn ? '; ' : '；') + (isEn ? '.' : '。')
+          : t(
+              `${titleStr}：${stats.seriesCount}S 在 ${bmsModel.seriesMin}–${bmsModel.seriesMax}S 范围内，持续 ${bmsModel.currentA}A ≥ 负载 ${loadCurrentA}A，外形 ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}×${bmsModel.dimsMm.t}mm 可装入内腔；${featStr}。型号尺寸/价格为行业通用值，待供应商校准。`,
+              `${titleStr}: ${stats.seriesCount}S fits ${bmsModel.seriesMin}–${bmsModel.seriesMax}S, ${bmsModel.currentA}A ≥ ${loadCurrentA}A load, ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}×${bmsModel.dimsMm.t}mm fits cavity (${featStr}).`,
+            ),
       status: !inRange || !currentOk ? 'fail' : !fitsBox ? 'warn' : 'pass',
     });
   }
@@ -450,8 +567,11 @@ export function runDfmAudit(params: {
       items.push({
         id: 'outline_clearance',
         category: '箱体与开孔',
-        title: '异形仓轮廓与禁布区',
-        detail: '仓体轮廓存在自交、重复顶点或退化边，无法可靠判定电芯落位与下料边界，请先修正轮廓。',
+        title: t('异形仓轮廓与禁布区', 'Custom Outline & Keep-Out'),
+        detail: t(
+          '仓体轮廓存在自交、重复顶点或退化边，无法可靠判定电芯落位与下料边界，请先修正轮廓。',
+          'Enclosure outline self-intersects or has degenerate edges — fix outline before placing cells.',
+        ),
         status: 'fail',
       });
     } else {
@@ -470,11 +590,17 @@ export function runDfmAudit(params: {
       items.push({
         id: 'outline_clearance',
         category: '箱体与开孔',
-        title: '异形仓轮廓与禁布区',
+        title: t('异形仓轮廓与禁布区', 'Custom Outline & Keep-Out'),
         detail:
           badCells.length > 0
-            ? `发现 ${badCells.length} 支电芯超出异形轮廓或压入禁布区，请点击本项定位并移入可用区域。`
-            : `全部 ${cells.length} 支电芯均在异形轮廓内且避开禁布区；单层面积利用率约 ${(utilization * 100).toFixed(1)}%（电芯 footprint 总面积/轮廓面积${layerCount > 1 ? `，按 ${layerCount} 层摊算` : ''}）。`,
+            ? t(
+                `发现 ${badCells.length} 支电芯超出异形轮廓或压入禁布区，请点击本项定位并移入可用区域。`,
+                `${badCells.length} cell(s) fall outside outline or enter a keep-out zone — click to locate.`,
+              )
+            : t(
+                `全部 ${cells.length} 支电芯均在异形轮廓内且避开禁布区；单层面积利用率约 ${(utilization * 100).toFixed(1)}%（电芯 footprint 总面积/轮廓面积${layerCount > 1 ? `，按 ${layerCount} 层摊算` : ''}）。`,
+                `All ${cells.length} cell(s) fit cleanly inside outline & keep-outs (~${(utilization * 100).toFixed(1)}% area utilization${layerCount > 1 ? ` across ${layerCount} layers` : ''}).`,
+              ),
         status: badCells.length > 0 ? 'fail' : 'pass',
         cellIds: badCells.length > 0 ? badCells.map((cell) => cell.id) : undefined,
       });
@@ -498,6 +624,7 @@ export function runDfmAudit(params: {
     labelInfo: params.labelInfo,
     useCase: params.useCase,
     dfmItems: items,
+    lang: params.lang,
   })) {
     items.push({ ...c, category: '合规红线' });
   }
@@ -520,19 +647,23 @@ export function computeBom(params: {
   outline?: OutlinePoint[];
   /** BMS 选型库型号 id；提供时 BOM 按型号计价/计重 */
   bmsModelId?: string;
+  /** 输出语言，默认 'zh' */
+  lang?: 'zh' | 'en';
 }): BomSummary {
   const { cells, spec, enclosure, busbarConfig, components, stats, loadCurrentA } = params;
+  const isEn = params.lang === 'en';
+  const t = (zh: string, en: string) => (isEn ? en : zh);
   const items: BomLineItem[] = [];
 
   // 1. Cells
   const cellUnitPrice = params.prices?.cellUnitPriceCny ?? spec.unitPriceCny ?? CELL_UNIT_PRICE_CNY[spec.id] ?? 20;
   items.push({
     id: 'bom_cells',
-    category: '电芯',
-    name: spec.name,
+    category: t('电芯', 'Cells'),
+    name: fmtCellName(spec, isEn),
     spec: `${spec.chemistry} · ${spec.nominalVoltage}V · ${spec.capacityAh}Ah`,
     qty: cells.length,
-    unit: '支',
+    unit: t('支', 'pcs'),
     unitPriceCny: cellUnitPrice,
     subtotalCny: round2(cells.length * cellUnitPrice),
     weightKg: round2((cells.length * spec.weightG) / 1000),
@@ -542,11 +673,11 @@ export function computeBom(params: {
   const holderUnit = params.holderUnitPriceCny ?? params.prices?.holderUnitCny ?? round2(12 + cells.length * 0.45);
   items.push({
     id: 'bom_holders',
-    category: '结构与绝缘',
-    name: '上下定位支架（阻燃 PC/ABS）',
-    spec: `匹配 ${cells.length} 孔阵列 · UL94 V-0`,
+    category: t('结构与绝缘', 'Structure & Insulation'),
+    name: t('上下定位支架（阻燃 PC/ABS）', 'Top/Bottom Cell Holders (FR PC/ABS)'),
+    spec: t(`匹配 ${cells.length} 孔阵列 · UL94 V-0`, `${cells.length}-cell array · UL94 V-0`),
     qty: 2,
-    unit: '片',
+    unit: t('片', 'pcs'),
     unitPriceCny: holderUnit,
     subtotalCny: round2(holderUnit * 2),
     weightKg: round2(cells.length * 0.008),
@@ -557,11 +688,11 @@ export function computeBom(params: {
   const fr4Price = round2(18 + areaM2 * 95);
   items.push({
     id: 'bom_fr4',
-    category: '结构与绝缘',
-    name: 'FR4 环氧绝缘垫板',
+    category: t('结构与绝缘', 'Structure & Insulation'),
+    name: t('FR4 环氧绝缘垫板', 'FR4 Epoxy Insulation Liner'),
     spec: `${Math.round(enclosure.innerW)}×${Math.round(enclosure.innerD)}×1.5 mm`,
     qty: 1,
-    unit: '套',
+    unit: t('套', 'set'),
     unitPriceCny: fr4Price,
     subtotalCny: fr4Price,
     weightKg: round2(areaM2 * 2.8),
@@ -581,15 +712,22 @@ export function computeBom(params: {
   }
   const busbarWeightKg = round2(Math.max(0.08, (busbarVolCm3 * density) / 1000));
   const busbarMatName =
-    busbarConfig.material === 'copper' ? '紫铜' : busbarConfig.material === 'nickel' ? '纯镍' : '镀锡铜';
+    busbarConfig.material === 'copper'
+      ? t('紫铜', 'Copper')
+      : busbarConfig.material === 'nickel'
+        ? t('纯镍', 'Nickel')
+        : t('镀锡铜', 'Tinned Copper');
   const busbarCost = round2(busbarWeightKg * pricePerKg + 24);
   items.push({
     id: 'bom_busbar',
-    category: '汇流系统',
-    name: `${busbarMatName}冲压汇流排`,
-    spec: `排厚 ${busbarConfig.thicknessMm.toFixed(1)}mm · 含 B+/B− 极耳`,
+    category: t('汇流系统', 'Busbar System'),
+    name: t(`${busbarMatName}冲压汇流排`, `Stamped ${busbarMatName} Busbar Set`),
+    spec: t(
+      `排厚 ${busbarConfig.thicknessMm.toFixed(1)}mm · 含 B+/B− 极耳`,
+      `${busbarConfig.thicknessMm.toFixed(1)}mm thick · incl. B+/B− tabs`,
+    ),
     qty: 1,
-    unit: '套',
+    unit: t('套', 'set'),
     unitPriceCny: busbarCost,
     subtotalCny: busbarCost,
     weightKg: busbarWeightKg,
@@ -603,15 +741,24 @@ export function computeBom(params: {
     (bmsModel ? bmsModel.priceCny : round2(115 + stats.seriesCount * 8.5 + bmsTierA * 1.4));
   items.push({
     id: 'bom_bms',
-    category: 'BMS 与线束',
+    category: t('BMS 与线束', 'BMS & Harness'),
     name: bmsModel
-      ? `保护板 BMS ${bmsModelTitle(bmsModel)}（${stats.seriesCount}S / ${bmsModel.currentA}A）`
-      : `智能保护板 BMS（${stats.seriesCount}S / ${bmsTierA}A）`,
+      ? t(
+          `保护板 BMS ${bmsModelTitle(bmsModel)}（${stats.seriesCount}S / ${bmsModel.currentA}A）`,
+          `BMS ${fmtBmsModelTitle(bmsModel, true)} (${stats.seriesCount}S / ${bmsModel.currentA}A)`,
+        )
+      : t(
+          `智能保护板 BMS（${stats.seriesCount}S / ${bmsTierA}A）`,
+          `Smart BMS (${stats.seriesCount}S / ${bmsTierA}A)`,
+        ),
     spec: bmsModel
-      ? `${bmsModel.seriesMin}–${bmsModel.seriesMax}S · ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}×${bmsModel.dimsMm.t}mm · ${bmsFeatureLabels(bmsModel).join(' · ')}（尺寸/价格待供应商校准）`
-      : `含铝散热片 · 均衡采样 · 蓝牙/CAN`,
+      ? t(
+          `${bmsModel.seriesMin}–${bmsModel.seriesMax}S · ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}×${bmsModel.dimsMm.t}mm · ${bmsFeatureLabels(bmsModel).join(' · ')}（尺寸/价格待供应商校准）`,
+          `${bmsModel.seriesMin}–${bmsModel.seriesMax}S · ${bmsModel.dimsMm.l}×${bmsModel.dimsMm.w}×${bmsModel.dimsMm.t}mm · ${fmtBmsFeatureLabels(bmsModel, true).join(' · ')}`,
+        )
+      : t(`含铝散热片 · 均衡采样 · 蓝牙/CAN`, `Heatsink · Balance leads · BT/CAN`),
     qty: 1,
-    unit: '块',
+    unit: t('块', 'pc'),
     unitPriceCny: bmsPrice,
     subtotalCny: bmsPrice,
     weightKg: bmsModel ? round2(bmsModel.weightG / 1000) : round2(0.32 + bmsTierA * 0.002),
@@ -620,11 +767,14 @@ export function computeBom(params: {
   const harnessPrice = round2(14 + stats.seriesCount * 1.8);
   items.push({
     id: 'bom_harness',
-    category: 'BMS 与线束',
-    name: `B0–B${stats.seriesCount} 采样排线 + NTC 探头`,
-    spec: `${stats.seriesCount + 1} 路硅胶线 + 2 路 10K NTC`,
+    category: t('BMS 与线束', 'BMS & Harness'),
+    name: t(`B0–B${stats.seriesCount} 采样排线 + NTC 探头`, `B0–B${stats.seriesCount} Sense Harness + NTC`),
+    spec: t(
+      `${stats.seriesCount + 1} 路硅胶线 + 2 路 10K NTC`,
+      `${stats.seriesCount + 1}-pin silicone leads + 2× 10K NTC`,
+    ),
     qty: 1,
-    unit: '套',
+    unit: t('套', 'set'),
     unitPriceCny: harnessPrice,
     subtotalCny: harnessPrice,
     weightKg: 0.14,
@@ -646,15 +796,21 @@ export function computeBom(params: {
   const shellPrice = round2(95 + shellKg * 46 + (lidExtraM2 > 0 ? 18 : 0));
   items.push({
     id: 'bom_shell',
-    category: '箱体与密封',
-    name: '铝合金钣金箱体 + 顶盖 + 胶条',
+    category: t('箱体与密封', 'Enclosure & Seal'),
+    name: t('铝合金钣金箱体 + 顶盖 + 胶条', 'Aluminum Enclosure + Lid + Gasket'),
     spec:
-      `外尺寸 ${Math.round(ow)}×${Math.round(od)}×${Math.round(oh)} mm · 壁厚 ${enclosure.wallT}mm` +
+      t(
+        `外尺寸 ${Math.round(ow)}×${Math.round(od)}×${Math.round(oh)} mm · 壁厚 ${enclosure.wallT}mm`,
+        `Outer ${Math.round(ow)}×${Math.round(od)}×${Math.round(oh)} mm · Wall ${enclosure.wallT}mm`,
+      ) +
       (lidExtraM2 > 0
-        ? ` · ${lidDescription(params.lid)}，盖板展开增量 ${(lidExtraM2 * 1_000_000).toFixed(0)} mm²（参考口径）`
+        ? t(
+            ` · ${lidDescription(params.lid)}，盖板展开增量 ${(lidExtraM2 * 1_000_000).toFixed(0)} mm²（参考口径）`,
+            ` · Extra lid area ${(lidExtraM2 * 1_000_000).toFixed(0)} mm²`,
+          )
         : ''),
     qty: 1,
-    unit: '套',
+    unit: t('套', 'set'),
     unitPriceCny: shellPrice,
     subtotalCny: shellPrice,
     weightKg: shellKg,
@@ -687,13 +843,17 @@ export function computeBom(params: {
     const meta = compPrices[sample.type] ?? { price: 20, kg: 0.05 };
     const unitPrice = variant?.priceCny ?? meta.price;
     const unitKg = variant?.weightKg ?? meta.kg;
+    const baseName = fmtComponentName(sample.type, isEn);
     items.push({
       id: `bom_comp_${key}`,
-      category: '面板组件',
-      name: variant ? `${COMPONENT_SPECS[sample.type].name} · ${variant.label}` : cs.name,
-      spec: `开孔 ${cs.widthMm}×${cs.heightMm} mm · 纵深 ${cs.internalDepthMm}mm`,
+      category: t('面板组件', 'Panel Components'),
+      name: variant ? `${baseName} · ${fmtVariantLabel(variant.id, variant.label, isEn)}` : baseName,
+      spec: t(
+        `开孔 ${cs.widthMm}×${cs.heightMm} mm · 纵深 ${cs.internalDepthMm}mm`,
+        `Cutout ${cs.widthMm}×${cs.heightMm} mm · Depth ${cs.internalDepthMm}mm`,
+      ),
       qty,
-      unit: '件',
+      unit: t('件', 'pcs'),
       unitPriceCny: unitPrice,
       subtotalCny: round2(qty * unitPrice),
       weightKg: round2(qty * unitKg),

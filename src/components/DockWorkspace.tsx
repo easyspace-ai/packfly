@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GripVertical, PanelBottom, PanelLeft, PanelRight, PictureInPicture2, X } from 'lucide-react';
+import { useI18n } from '../contexts/I18nContext';
 
 export type DockPanelId = 'layers' | 'projects' | 'properties' | 'health';
 export type DockZone = 'left' | 'right' | 'bottom' | 'floating';
@@ -33,6 +34,13 @@ export const PANEL_TITLES: Record<DockPanelId, string> = {
   projects: '工程库',
   properties: '属性',
   health: '体检',
+};
+
+const PANEL_TITLES_EN: Record<DockPanelId, string> = {
+  layers: 'Layers',
+  projects: 'Projects',
+  properties: 'Properties',
+  health: 'DFM Health',
 };
 
 export const DOCK_STORAGE_KEY = 'openpack_studio_dock_v2';
@@ -214,6 +222,7 @@ export function DockWorkspace({
   renderViewport,
   renderPanelBody,
 }: DockWorkspaceProps) {
+  const { isEn, tr } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<ActiveDrag | null>(null);
   const dragRef = useRef<ActiveDrag | null>(null);
@@ -473,7 +482,7 @@ export function DockWorkspace({
 
   const renderPanelCard = (cfg: DockPanelConfig, isFloating: boolean) => {
     const isDraggingThis = drag?.moved && drag.panelId === cfg.id;
-    const title = PANEL_TITLES[cfg.id];
+    const title = isEn ? PANEL_TITLES_EN[cfg.id] : PANEL_TITLES[cfg.id];
     const isProperties = cfg.id === 'properties';
 
     return (
@@ -509,7 +518,10 @@ export function DockWorkspace({
             if (isFloating) movePanelToZone(cfg.id, cfg.lastDockZone);
             else movePanelToZone(cfg.id, 'floating');
           }}
-          title="拖动标题栏可停靠到左 / 右 / 底部或拖出为浮动窗口（双击切换浮动）"
+          title={tr(
+            '拖动标题栏可停靠到左 / 右 / 底部或拖出为浮动窗口（双击切换浮动）',
+            'Drag header to dock left / right / bottom or float (double-click to toggle)',
+          )}
           className="flex h-9 shrink-0 cursor-grab select-none items-center justify-between gap-1 border-b border-(--divider) bg-(--header) px-2.5 active:cursor-grabbing"
         >
           <div className="flex min-w-0 items-center gap-1.5">
@@ -520,7 +532,10 @@ export function DockWorkspace({
             {isFloating ? (
               <button
                 type="button"
-                title={`停靠回${cfg.lastDockZone === 'left' ? '左侧' : cfg.lastDockZone === 'right' ? '右侧' : '底部'}`}
+                title={tr(
+                  `停靠回${cfg.lastDockZone === 'left' ? '左侧' : cfg.lastDockZone === 'right' ? '右侧' : '底部'}`,
+                  `Dock to ${cfg.lastDockZone}`,
+                )}
                 onClick={() => movePanelToZone(cfg.id, cfg.lastDockZone)}
                 className="rounded-md p-1 text-(--muted) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
               >
@@ -535,7 +550,7 @@ export function DockWorkspace({
             ) : (
               <button
                 type="button"
-                title="浮动窗口"
+                title={tr('浮动窗口', 'Float panel')}
                 onClick={() => movePanelToZone(cfg.id, 'floating')}
                 className="rounded-md p-1 text-(--muted) transition-colors hover:bg-(--accent-soft) hover:text-(--accent)"
               >
@@ -544,7 +559,7 @@ export function DockWorkspace({
             )}
             <button
               type="button"
-              title="关闭面板"
+              title={tr('关闭面板', 'Close panel')}
               onClick={() => toggleClosePanel(cfg.id)}
               className="rounded-md p-1 text-(--muted) transition-colors hover:bg-(--chip) hover:text-(--ink)"
             >
@@ -575,7 +590,7 @@ export function DockWorkspace({
               };
               document.body.style.cursor = 'nwse-resize';
             }}
-            title="拖动调整窗口大小"
+            title={tr('拖动调整窗口大小', 'Drag to resize')}
             className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize"
           >
             <svg viewBox="0 0 12 12" className="h-full w-full text-(--faint)">
@@ -681,7 +696,7 @@ export function DockWorkspace({
                 : 'border-(--border-strong)/60 bg-(--surface)/40 text-(--ink-2)'
             }`}
           >
-            <span className="rounded-lg bg-(--surface)/90 px-3 py-1.5 shadow-sm">停靠左侧</span>
+            <span className="rounded-lg bg-(--surface)/90 px-3 py-1.5 shadow-sm">{tr('停靠左侧', 'Dock left')}</span>
           </div>
 
           {/* Right Drop Zone */}
@@ -692,7 +707,7 @@ export function DockWorkspace({
                 : 'border-(--border-strong)/60 bg-(--surface)/40 text-(--ink-2)'
             }`}
           >
-            <span className="rounded-lg bg-(--surface)/90 px-3 py-1.5 shadow-sm">停靠右侧</span>
+            <span className="rounded-lg bg-(--surface)/90 px-3 py-1.5 shadow-sm">{tr('停靠右侧', 'Dock right')}</span>
           </div>
 
           {/* Bottom Drop Zone */}
@@ -703,13 +718,13 @@ export function DockWorkspace({
                 : 'border-(--border-strong)/60 bg-(--surface)/40 text-(--ink-2)'
             }`}
           >
-            <span className="rounded-lg bg-(--surface)/90 px-3 py-1.5 shadow-sm">停靠底部</span>
+            <span className="rounded-lg bg-(--surface)/90 px-3 py-1.5 shadow-sm">{tr('停靠底部', 'Dock bottom')}</span>
           </div>
 
           {/* Floating hint badge in center */}
           {dropZone === 'floating' && (
             <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-(--accent-border) bg-(--surface)/95 px-4 py-2 text-[13px] font-semibold text-(--accent) shadow-lg">
-              松开转为自由浮动窗口
+              {tr('松开转为自由浮动窗口', 'Release to float panel')}
             </div>
           )}
         </div>
@@ -722,7 +737,7 @@ export function DockWorkspace({
           className="pointer-events-none fixed z-[60] flex items-center gap-1.5 rounded-lg border border-(--accent) bg-(--surface)/95 px-3 py-1.5 text-[12.5px] font-semibold text-(--accent) shadow-[0_8px_24px_rgba(29,78,216,0.22)]"
         >
           <GripVertical className="h-3.5 w-3.5" />
-          <span>{PANEL_TITLES[drag.panelId]}</span>
+          <span>{isEn ? PANEL_TITLES_EN[drag.panelId] : PANEL_TITLES[drag.panelId]}</span>
         </div>
       )}
     </div>
