@@ -156,11 +156,31 @@ export function createBeveledPlateGeometry(
  * matching every placed cell in the current layout (works for rectangular, hex,
  * and arbitrary dragged/copied cell positions!).
  */
+/** 支架外形：异形轮廓内偏 margin（与箱体内壁留隙），无轮廓返回 null。 */
+export function holderOutlinePoints(
+  outline: Array<{ x: number; z: number }> | undefined,
+  marginMm = 2,
+): Array<{ x: number; z: number }> | null {
+  if (!outline || outline.length < 3) return null;
+  return offsetPolygonMm(outline, -Math.abs(marginMm));
+}
+export function pointInOutlineMm(
+  pt: { x: number; z: number },
+  outline: Array<{ x: number; z: number }>,
+): boolean {
+  let inside = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const a = outline[i], b = outline[j];
+    if ((a.z > pt.z) !== (b.z > pt.z) && pt.x < ((b.x - a.x) * (pt.z - a.z)) / (b.z - a.z) + a.x) inside = !inside;
+  }
+  return inside;
+}
 export function createCellHolderGeometry(
   cells: Array<{ x: number; z: number }>,
   cellRadiusMm: number,
   thicknessMm: number,
   padMm = 5,
+  outline?: Array<{ x: number; z: number }>,
 ): THREE.BufferGeometry | null {
   if (cells.length === 0) return null;
 
@@ -190,6 +210,22 @@ export function createCellHolderGeometry(
   const hh = d / 2;
   const r = Math.min(0.08, Math.min(w, d) * 0.14, hw * 0.45, hh * 0.45);
   const sy = -cz;
+  const holderPts = holderOutlinePoints(outline);
+  if (holderPts) {
+    const shape = outlineShape(holderPts);
+    for (const c of cells) {
+      if (!pointInOutlineMm(c, holderPts)) continue;
+      const hole = new THREE.Path();
+      hole.absarc(c.x * MM, -c.z * MM, rHole, 0, Math.PI * 2, true);
+      shape.holes.push(hole);
+    }
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: thicknessMm * MM, bevelEnabled: false, curveSegments: 16,
+    });
+    geo.rotateX(-Math.PI / 2);
+    geo.computeVertexNormals();
+    return geo;
+  }
   const shape = new THREE.Shape();
   shape.moveTo(cx - hw + r, sy - hh);
   shape.lineTo(cx + hw - r, sy - hh);

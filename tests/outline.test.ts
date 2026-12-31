@@ -333,3 +333,26 @@ describe('schema outline / keepOuts', () => {
     ).toBe(false);
   });
 });
+
+import { holderOutlinePoints, pointInOutlineMm, createCellHolderGeometry } from '../src/three/geometry';
+describe('holder outline clip', () => {
+  const L = [{x:-100,z:-100},{x:100,z:-100},{x:100,z:0},{x:0,z:0},{x:0,z:100},{x:-100,z:100}];
+  test('holder inset inside outline, notch excluded', () => {
+    const pts = holderOutlinePoints(L, 2)!;
+    expect(pts).not.toBeNull();
+    expect(pointInOutlineMm({x:50,z:50}, pts)).toBe(false);
+    expect(pointInOutlineMm({x:-50,z:50}, pts)).toBe(true);
+    expect(Math.max(...pts.map(p=>p.x))).toBeLessThan(100);
+  });
+  test('holder geometry bbox does not exceed outline', () => {
+    const cells=[{x:-50,z:-50},{x:50,z:-50},{x:-50,z:50}];
+    const geo=createCellHolderGeometry(cells,10,12,4.5,L)!;
+    geo.computeBoundingBox();
+    const bb=geo.boundingBox!;
+    expect(bb.max.x).toBeLessThanOrEqual(0.99);
+    expect(bb.min.x).toBeGreaterThanOrEqual(-0.99);
+  });
+  test('no outline returns null', () => {
+    expect(holderOutlinePoints(undefined)).toBeNull();
+  });
+});

@@ -61,6 +61,7 @@ import {
   createBeveledPlateGeometry,
   createBusbarCapsuleGeometry,
   createCellHolderGeometry,
+  holderOutlinePoints,
   createHollowFrameGeometry,
   createMountingFlangeGeometry,
   createOutlineFrameGeometry,
@@ -1556,7 +1557,7 @@ export function PackViewport3D(props: PackViewportProps) {
     function rebuildHolders() {
       disposeGroup(bottomHolderLayer);
       disposeGroup(topHolderLayer);
-      const { cells, spec, visibility } = propsRef.current;
+      const { cells, spec, visibility, outline } = propsRef.current;
       const show = visibility.holders && spec.form === 'cylindrical' && cells.length > 0;
       bottomHolderLayer.visible = show;
       topHolderLayer.visible = show;
@@ -1572,10 +1573,13 @@ export function PackViewport3D(props: PackViewportProps) {
           minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
         }
         const pad = spec.diameterMm / 2 + 4.5;
-        const frameGeo = new THREE.BoxGeometry((maxX - minX + pad * 2) * MM, 0.12, (maxZ - minZ + pad * 2) * MM);
+        const holderPts = holderOutlinePoints(outline);
+        const frameGeo = holderPts
+          ? createOutlinePlateGeometry(holderPts, 0.12)
+          : new THREE.BoxGeometry((maxX - minX + pad * 2) * MM, 0.12, (maxZ - minZ + pad * 2) * MM);
         for (const layer of [topHolderLayer, bottomHolderLayer]) {
           const m = new THREE.Mesh(frameGeo, sharedMats.holderMat);
-          m.position.set(((minX + maxX) / 2) * MM, 0, ((minZ + maxZ) / 2) * MM);
+          if (!holderPts) m.position.set(((minX + maxX) / 2) * MM, 0, ((minZ + maxZ) / 2) * MM);
           m.castShadow = !isSoftwareGl;
           m.receiveShadow = true;
           layer.add(m);
@@ -1583,7 +1587,7 @@ export function PackViewport3D(props: PackViewportProps) {
         requestRender();
         return;
       }
-      const geo = createCellHolderGeometry(baseCells, spec.diameterMm / 2, 12, 4.5);
+      const geo = createCellHolderGeometry(baseCells, spec.diameterMm / 2, 12, 4.5, outline);
       if (!geo) return;
       const topMesh = new THREE.Mesh(geo, sharedMats.holderMat);
       topMesh.castShadow = !isSoftwareGl;
@@ -2512,8 +2516,8 @@ export function PackViewport3D(props: PackViewportProps) {
         const key = `edge:${i}`;
         const lenMm = edgeLength(outline, i);
         const n = edgeOutwardNormal(outline, i);
-        const pillLen = Math.min(0.36, Math.max(0.14, lenMm * MM * 0.45));
-        const r = isSel('edge', i) || hoveredOutlineKey === key ? 0.052 : 0.042;
+        const pillLen = Math.min(0.9, Math.max(0.3, lenMm * MM * 0.75));
+        const r = isSel('edge', i) || hoveredOutlineKey === key ? 0.085 : 0.065;
         const m = new THREE.Mesh(
           new THREE.CylinderGeometry(r, r, pillLen, 18),
           matFor('edge', i, sharedMats.outlineEdgeMat),
@@ -2530,13 +2534,23 @@ export function PackViewport3D(props: PackViewportProps) {
         outlineLayer.add(m);
         // 隐形大命中代理：橙条本身细，双击/拖拽都要好点中
         const pick = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.13, 0.13, pillLen + 0.16, 10),
+          new THREE.CylinderGeometry(0.22, 0.22, Math.max(pillLen + 0.2, lenMm * MM * 0.95), 10),
           new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
         );
         pick.quaternion.copy(m.quaternion);
         pick.position.copy(m.position);
         pick.userData.outlineSel = m.userData.outlineSel;
         outlineLayer.add(pick);
+        if (isSel('edge', i) || hoveredOutlineKey === key) {
+          const bar = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.045, 0.045, lenMm * MM, 12),
+            sharedMats.outlineActiveMat,
+          );
+          bar.quaternion.copy(m.quaternion);
+          bar.position.set(((pt.x + q.x) / 2) * MM, topY + 0.1, ((pt.z + q.z) / 2) * MM);
+          bar.renderOrder = 22;
+          outlineLayer.add(bar);
+        }
         outlineHandles.push({
           key,
           sel: { kind: 'edge', index: i },
@@ -3916,7 +3930,7 @@ export function PackViewport3D(props: PackViewportProps) {
 
   useEffect(() => {
     rebuildHoldersRef.current();
-  }, [props.visibility.holders]);
+  }, [props.visibility.holders, props.outline]);
 
   useEffect(() => {
     rebuildBmsRef.current();
