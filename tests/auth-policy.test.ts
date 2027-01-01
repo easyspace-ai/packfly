@@ -30,6 +30,12 @@ describe('auth policy: no email verification for normal users', () => {
     );
   });
 
+  test('firebase init accepts a manually created project config (default database)', () => {
+    const init = read('src/lib/firebase.ts');
+    expect(init).toContain("firestoreDatabaseId !== '(default)'");
+    expect(init).toContain('getFirestore(app)');
+  });
+
   test('sign-in modal prefills the test account, no separate test box', () => {
     const modal = read('src/components/AuthModal.tsx');
     expect(modal).toContain('useState<string>(TEST_ACCOUNT.email)');
