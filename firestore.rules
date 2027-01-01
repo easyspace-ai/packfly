@@ -22,8 +22,12 @@ service cloud.firestore {
     function isVerifiedUser() {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
+    // Normal users register without email verification (not configured),
+    // so ownership only requires being signed in as that uid. Admin still
+    // requires a verified email so nobody can impersonate the admin
+    // address by registering it unverified.
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
     function isAdmin() {
       return isVerifiedUser() && request.auth.token.email == 'leven.zsh@gmail.com';

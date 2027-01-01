@@ -1665,7 +1665,7 @@ export default function App({
       // ignore
     }
     setSavedAt(formatTimeNow());
-    if (user && user.emailVerified && !readOnlyShare) {
+    if (user && !readOnlyShare) {
       setCloudSyncing(true);
       void saveCloudProject(user.uid, newEntry)
         .then(() => showToast(`已保存到本地与云端：${cleanName}`))
@@ -1871,7 +1871,7 @@ export default function App({
           // ignore
         }
       }
-      if (user && user.emailVerified && !readOnlyShare) {
+      if (user && !readOnlyShare) {
         void deleteCloudProject(user.uid, id).catch(() => {
           // ignore network errors on delete
         });
@@ -1881,9 +1881,9 @@ export default function App({
     [savedProjects, activeProjectId, showToast, user, readOnlyShare],
   );
 
-  // Hydrate cloud data once per authenticated verified user session
+  // Hydrate cloud data once per authenticated user session
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || readOnlyShare) return;
+    if (!authReady || !user || readOnlyShare) return;
     if (cloudHydratedUidRef.current === user.uid) return;
     cloudHydratedUidRef.current = user.uid;
 
@@ -1936,10 +1936,6 @@ export default function App({
 
   const handleSyncAllLocalToCloud = useCallback(async () => {
     if (!user || readOnlyShare) return;
-    if (!user.emailVerified) {
-      showToast('请先完成邮箱验证后再同步到云端');
-      return;
-    }
     setCloudSyncing(true);
     try {
       for (const proj of savedProjects.slice(0, 20)) {
@@ -3994,7 +3990,7 @@ export default function App({
                     onChangePrices={(p) => {
                       setPrices(p);
                       savePriceOverrides(p);
-                      if (user && user.emailVerified && !readOnlyShare) {
+                      if (user && !readOnlyShare) {
                         if (priceSyncTimerRef.current) window.clearTimeout(priceSyncTimerRef.current);
                         priceSyncTimerRef.current = window.setTimeout(() => {
                           void saveCloudPriceOverrides(user.uid, p).catch(() => {

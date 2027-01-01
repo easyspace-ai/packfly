@@ -27,60 +27,6 @@ function parseRouteFromHash(): { view: RouteView; isShare: boolean; wantsLogin: 
   return { view: 'landing', isShare: false, wantsLogin: false };
 }
 
-function EmailVerificationBanner() {
-  const { user, resendVerificationEmail, refreshEmailVerification, authLoading } = useAuth();
-  const { tr } = useI18n();
-  const [msg, setMsg] = useState<string | null>(null);
-
-  if (!user || user.emailVerified) return null;
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#fde68a] bg-[#fffbeb] px-4 py-2 text-[12.5px] text-[#92400e]">
-      <span>
-        {tr('你的邮箱 ', 'Your email ')}
-        <strong>{user.email}</strong>
-        {tr(
-          ' 尚未完成验证，验证后即可开启云端工程与询盘同步。',
-          ' is not verified yet. Verify it to enable cloud sync for projects and inquiries.',
-        )}
-        {msg && <span className="ml-2 font-medium text-[#065f46]">{msg}</span>}
-      </span>
-      <div className="flex items-center gap-2 shrink-0">
-        <button
-          type="button"
-          disabled={authLoading}
-          onClick={async () => {
-            const ok = await resendVerificationEmail();
-            setMsg(
-              ok
-                ? tr('验证邮件已重新发送', 'Verification email resent')
-                : tr('发送失败，请稍后重试', 'Failed to send, please retry later'),
-            );
-          }}
-          className="rounded border border-[#f59e0b]/40 bg-white px-2.5 py-1 text-[12px] font-medium text-[#92400e] hover:bg-[#fef3c7] disabled:opacity-50"
-        >
-          {tr('重发验证邮件', 'Resend email')}
-        </button>
-        <button
-          type="button"
-          disabled={authLoading}
-          onClick={async () => {
-            const verified = await refreshEmailVerification();
-            setMsg(
-              verified
-                ? tr('验证成功！', 'Verified!')
-                : tr('尚未检测到验证状态，请先点击邮件链接', 'Still unverified—please click the link in your email first'),
-            );
-          }}
-          className="rounded bg-[#d97706] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[#b45309] disabled:opacity-50"
-        >
-          {tr('我已验证，刷新', 'I verified, refresh')}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function ShellRouter() {
   const { user, authReady } = useAuth();
   const { tr } = useI18n();
@@ -164,7 +110,6 @@ function ShellRouter() {
   if (view === 'editor' && user) {
     return (
       <div className="flex h-full w-full flex-col overflow-hidden">
-        <EmailVerificationBanner />
         <div className="min-h-0 flex-1 overflow-hidden">
           <App
             key={`editor-${catalogVersion}`}

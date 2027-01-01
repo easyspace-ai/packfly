@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "gate": "npm run typecheck && npm run build"
+    "gate": "tsc --noEmit && bun test && vite build"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, ArrowRight } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useI18n } from '../contexts/I18nContext';
+import { TEST_ACCOUNT } from '../lib/testAccount';
 
 interface AuthModalProps {
   open: boolean;
@@ -17,6 +18,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
     signInWithEmail,
     registerWithEmail,
     sendPasswordReset,
+    signInWithTestAccount,
     authLoading,
     authError,
     clearAuthError,
@@ -44,6 +46,14 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
     setNotice(null);
     clearAuthError();
     onClose();
+  };
+
+  const handleTestAccountLogin = async () => {
+    setLocalError(null);
+    setNotice(null);
+    clearAuthError();
+    const testUser = await signInWithTestAccount();
+    if (testUser) onSuccess();
   };
 
   const handleGoogleLogin = async () => {
@@ -237,12 +247,37 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
                 : tab === 'login'
                   ? tr('邮箱登录并进入编辑器', 'Sign in & open studio')
                   : tab === 'register'
-                    ? tr('注册并发送验证邮件', 'Create account & verify email')
+                    ? tr('注册并直接进入编辑器', 'Create account & open studio')
                     : tr('发送密码重置邮件', 'Send reset email')}
             </span>
             {!authLoading && <ArrowRight className="h-4 w-4" />}
           </button>
         </form>
+
+        <div className="mt-4 rounded-lg border border-[#fde68a] bg-[#fffbeb] px-3.5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[12.5px] font-semibold text-[#92400e]">
+              {tr('测试账号（免注册体验）', 'Test account (no sign-up)')}
+            </span>
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={handleTestAccountLogin}
+              className="rounded-lg bg-[#d97706] px-3 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#b45309] disabled:opacity-60 whitespace-nowrap"
+            >
+              {tr('一键登录测试账号', 'Sign in as test user')}
+            </button>
+          </div>
+          <div className="mt-1.5 font-mono text-[12px] text-[#78350f]">
+            {TEST_ACCOUNT.email} / {TEST_ACCOUNT.password}
+          </div>
+          <p className="mt-1 text-[11.5px] leading-relaxed text-[#92400e]">
+            {tr(
+              '共享体验账号，工程与询盘所有人可见，请勿存放真实客户资料。',
+              'Shared sandbox account—projects are visible to everyone. Do not store real customer data.',
+            )}
+          </p>
+        </div>
 
         <div className="my-4 flex items-center gap-3 text-[12px] text-[#94a3b8]">
           <span className="h-px flex-1 bg-[#e2e8f0]" />
@@ -261,8 +296,8 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
 
         <p className="mt-4 text-center text-[11.5px] leading-relaxed text-[#64748b]">
           {tr(
-            '邮箱注册后需点击邮件中的验证链接以开启云端工程同步。',
-            'Please verify your email via the link we send to enable cloud project sync.',
+            '邮箱注册无需验证，填邮箱和密码即可直接进入编辑器并同步云端工程。',
+            'No email verification needed—register with email and password to open the studio right away.',
           )}
         </p>
       </div>

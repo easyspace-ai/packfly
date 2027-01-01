@@ -2,7 +2,6 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
-  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -12,6 +11,7 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 import { ensureUserProfile, type CloudUserProfile } from '../services/cloudStore';
+import { TEST_ACCOUNT } from '../lib/testAccount';
 
 const ADMIN_EMAIL = 'leven.zsh@gmail.com';
 
@@ -26,8 +26,7 @@ interface AuthContextValue {
   signInWithEmail: (email: string, password: string) => Promise<User | null>;
   registerWithEmail: (email: string, password: string, displayName: string) => Promise<User | null>;
   sendPasswordReset: (email: string) => Promise<boolean>;
-  resendVerificationEmail: () => Promise<boolean>;
-  refreshEmailVerification: () => Promise<boolean>;
+  signInWithTestAccount: () => Promise<User | null>;
   signOutUser: () => Promise<void>;
   clearAuthError: () => void;
 }
@@ -58,17 +57,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const syncProfileIfVerified = useCallback(async (nextUser: User) => {
-    if (!nextUser.emailVerified) {
-      setProfile({
-        uid: nextUser.uid,
-        displayName: nextUser.displayName || nextUser.email?.split('@')[0] || '用户',
-        email: nextUser.email || '',
-        photoURL: nextUser.photoURL || undefined,
-        plan: 'free',
-      });
-      return;
-    }
+  // Email verification is not configured: registration signs the user in
+  // directly and cloud sync works without a verification step.
+  const syncProfile = useCallback(async (nextUser: User) => {
     try {
       const p = await ensureUserProfile(nextUser);
       setProfile(p);
@@ -88,14 +79,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser) {
-        await syncProfileIfVerified(nextUser);
+        await syncProfile(nextUser);
       } else {
         setProfile(null);
       }
       setAuthReady(true);
     });
     return unsubscribe;
-  }, [syncProfileIfVerified]);
+  }, [syncProfile]);
 
   const signInWithGoogle = useCallback(async () => {
     setAuthLoading(true);
@@ -135,11 +126,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (cleanName) {
           await updateProfile(cred.user, { displayName: cleanName });
         }
-        try {
-          await sendEmailVerification(cred.user);
-        } catch {
-          // Non-fatal if SMTP/throttle blocks initial email; user can resend inside banner
-        }
         setUser(cred.user);
         setProfile({
           uid: cred.user.uid,
@@ -172,38 +158,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const resendVerificationEmail = useCallback(async () => {
-    if (!auth.currentUser) return false;
+  const signInWithTestAccount = useCallback(async () => {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await sendEmailVerification(auth.currentUser);
-      return true;
+      try {
+        const cred = await signInWithEmailAndPassword(
+          auth,
+          TEST_ACCOUNT.email,
+          TEST_ACCOUNT.password,
+        );
+        return cred.user;
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        const notProvisioned =
+          raw.includes('user-not-found') ||
+          raw.includes('invalid-credential') ||
+          raw.includes('invalid-login-credentials');
+        if (!notProvisioned) throw err;
+        // First use: provision the shared test account, then it exists for
+        // every later visitor. If it was already taken with another
+        // password, surface that instead of silently failing.
+        try {
+          const cred = await createUserWithEmailAndPassword(
+            auth,
+            TEST_ACCOUNT.email,
+            TEST_ACCOUNT.password,
+          );
+          await updateProfile(cred.user, { displayName: TEST_ACCOUNT.displayName });
+          return cred.user;
+        } catch (createErr) {
+          const createRaw = createErr instanceof Error ? createErr.message : String(createErr);
+          if (createRaw.includes('email-already-in-use')) {
+            setAuthError('测试账号密码已被更改，请联系管理员在 Firebase 控制台重置该账号');
+            return null;
+          }
+          throw createErr;
+        }
+      }
     } catch (err) {
       setAuthError(friendlyAuthError(err));
-      return false;
+      return null;
     } finally {
       setAuthLoading(false);
     }
   }, []);
-
-  const refreshEmailVerification = useCallback(async () => {
-    if (!auth.currentUser) return false;
-    setAuthLoading(true);
-    try {
-      await auth.currentUser.reload();
-      await auth.currentUser.getIdToken(true);
-      const refreshed = auth.currentUser;
-      if (refreshed?.emailVerified) {
-        setUser(refreshed);
-        await syncProfileIfVerified(refreshed);
-        return true;
-      }
-      return false;
-    } finally {
-      setAuthLoading(false);
-    }
-  }, [syncProfileIfVerified]);
 
   const signOutUser = useCallback(async () => {
     setAuthLoading(true);
@@ -217,6 +216,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
+  // Admin still requires a verified email (Google sign-in satisfies this):
+  // without it, anyone could register the admin address unverified and
+  // gain catalog write access. Normal users need no verification.
   const isAdmin = Boolean(user?.emailVerified && user.email?.toLowerCase() === ADMIN_EMAIL);
 
   return (
@@ -232,8 +234,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signInWithEmail,
         registerWithEmail,
         sendPasswordReset,
-        resendVerificationEmail,
-        refreshEmailVerification,
+        signInWithTestAccount,
         signOutUser,
         clearAuthError,
       }}
