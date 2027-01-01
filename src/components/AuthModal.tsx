@@ -27,8 +27,8 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
 
   const [tab, setTab] = useState<AuthTab>('login');
   const [displayName, setDisplayName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState<string>(TEST_ACCOUNT.email);
+  const [password, setPassword] = useState<string>(TEST_ACCOUNT.password);
   const [localError, setLocalError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -36,6 +36,13 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
 
   const switchTab = (next: AuthTab) => {
     setTab(next);
+    if (next === 'login') {
+      setEmail(TEST_ACCOUNT.email);
+      setPassword(TEST_ACCOUNT.password);
+    } else if (email === TEST_ACCOUNT.email) {
+      setEmail('');
+      setPassword('');
+    }
     setLocalError(null);
     setNotice(null);
     clearAuthError();
@@ -46,14 +53,6 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
     setNotice(null);
     clearAuthError();
     onClose();
-  };
-
-  const handleTestAccountLogin = async () => {
-    setLocalError(null);
-    setNotice(null);
-    clearAuthError();
-    const testUser = await signInWithTestAccount();
-    if (testUser) onSuccess();
   };
 
   const handleGoogleLogin = async () => {
@@ -105,7 +104,10 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
       return;
     }
 
-    const signedIn = await signInWithEmail(cleanEmail, password);
+    const signedIn =
+      cleanEmail === TEST_ACCOUNT.email && password === TEST_ACCOUNT.password
+        ? await signInWithTestAccount()
+        : await signInWithEmail(cleanEmail, password);
     if (signedIn) {
       onSuccess();
     }
@@ -173,6 +175,19 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
             {tr('忘记密码', 'Reset')}
           </button>
         </div>
+
+        {tab === 'login' && (
+          <p className="mt-4 rounded-lg bg-[#fffbeb] px-3 py-2 text-[12px] leading-relaxed text-[#92400e]">
+            {tr('测试账号已填好：', 'Test account prefilled: ')}
+            <span className="font-mono font-semibold">
+              {TEST_ACCOUNT.email} / {TEST_ACCOUNT.password}
+            </span>
+            {tr(
+              '，点击下方登录即可体验（共享账号，勿放真实客户资料）；也可改成自己的账号登录。',
+              '—just click sign in below (shared account, no real customer data), or replace it with your own.',
+            )}
+          </p>
+        )}
 
         <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-3.5">
           {tab === 'register' && (
@@ -253,31 +268,6 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
             {!authLoading && <ArrowRight className="h-4 w-4" />}
           </button>
         </form>
-
-        <div className="mt-4 rounded-lg border border-[#fde68a] bg-[#fffbeb] px-3.5 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[12.5px] font-semibold text-[#92400e]">
-              {tr('测试账号（免注册体验）', 'Test account (no sign-up)')}
-            </span>
-            <button
-              type="button"
-              disabled={authLoading}
-              onClick={handleTestAccountLogin}
-              className="rounded-lg bg-[#d97706] px-3 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#b45309] disabled:opacity-60 whitespace-nowrap"
-            >
-              {tr('一键登录测试账号', 'Sign in as test user')}
-            </button>
-          </div>
-          <div className="mt-1.5 font-mono text-[12px] text-[#78350f]">
-            {TEST_ACCOUNT.email} / {TEST_ACCOUNT.password}
-          </div>
-          <p className="mt-1 text-[11.5px] leading-relaxed text-[#92400e]">
-            {tr(
-              '共享体验账号，工程与询盘所有人可见，请勿存放真实客户资料。',
-              'Shared sandbox account—projects are visible to everyone. Do not store real customer data.',
-            )}
-          </p>
-        </div>
 
         <div className="my-4 flex items-center gap-3 text-[12px] text-[#94a3b8]">
           <span className="h-px flex-1 bg-[#e2e8f0]" />

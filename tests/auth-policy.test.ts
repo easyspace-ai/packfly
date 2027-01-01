@@ -30,9 +30,11 @@ describe('auth policy: no email verification for normal users', () => {
     );
   });
 
-  test('sign-in modal shows the test account with one-click entry', () => {
+  test('sign-in modal prefills the test account, no separate test box', () => {
     const modal = read('src/components/AuthModal.tsx');
-    expect(modal).toContain('TEST_ACCOUNT.email');
+    expect(modal).toContain('useState<string>(TEST_ACCOUNT.email)');
+    expect(modal).toContain('useState<string>(TEST_ACCOUNT.password)');
+    expect(modal).not.toContain('一键登录测试账号');
     expect(modal).toContain('signInWithTestAccount');
     expect(modal).not.toContain('注册并发送验证邮件');
   });
